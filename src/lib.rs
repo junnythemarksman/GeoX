@@ -4,7 +4,9 @@
 
 pub mod diagnostics;
 pub mod ir;
+pub mod job;
 pub mod manifest;
 pub mod registry;
 pub mod semantics;
+pub mod sql;
 pub mod syntax;

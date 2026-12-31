@@ -41,6 +41,10 @@ pub enum Phase {
     Manifest,
     /// Building the logical plan.
     Plan,
+    /// Checking what a run may read and write.
+    Policy,
+    /// Executing the plan and writing its result.
+    Run,
 }
 
 /// Every code GeoX can report. A published code never changes its meaning.
@@ -114,11 +118,29 @@ pub enum Code {
     ManifestPath,
     /// The output fields of all stages together are too large to list.
     PlanTooLarge,
+    /// A declared column is missing or cannot be read as its declared type.
+    SchemaMismatch,
+    /// A read or write that the policy does not allow.
+    PolicyPath,
+    /// The input is larger than the policy allows.
+    PolicyInputSize,
+    /// The engine or its worker failed while executing.
+    RunFailed,
+    /// The worker program or the DuckDB library is not available.
+    RunUnavailable,
+    /// The result has more rows than the policy allows.
+    RunRowLimit,
+    /// The run exceeded its time or memory limit.
+    RunTimeout,
+    /// The program needs behavior that the language does not define yet.
+    RunUnspecified,
+    /// The result cannot be written. An existing file is left unchanged.
+    RunOutput,
 }
 
 impl Code {
     /// The whole catalog. Add each new code here and to the JSON schema.
-    pub const ALL: [Self; 34] = [
+    pub const ALL: [Self; 43] = [
         Self::CliUsage,
         Self::CliNotImplemented,
         Self::CliUnreadableSource,
@@ -153,10 +175,19 @@ impl Code {
         Self::ManifestInvalidName,
         Self::ManifestPath,
         Self::PlanTooLarge,
+        Self::SchemaMismatch,
+        Self::PolicyPath,
+        Self::PolicyInputSize,
+        Self::RunFailed,
+        Self::RunUnavailable,
+        Self::RunRowLimit,
+        Self::RunTimeout,
+        Self::RunUnspecified,
+        Self::RunOutput,
     ];
 
     const fn entry(self) -> (&'static str, Phase, ExitCode) {
-        use ExitCode::{InvalidProgram, LimitOrCanceled, RunFailed, Unsupported};
+        use ExitCode::{InvalidProgram, LimitOrCanceled, PolicyDenied, RunFailed, Unsupported};
         match self {
             Self::CliUsage => ("GX-CLI-001", Phase::Cli, InvalidProgram),
             Self::CliNotImplemented => ("GX-CLI-002", Phase::Cli, Unsupported),
@@ -192,6 +223,15 @@ impl Code {
             Self::ManifestInvalidName => ("GX-MANIFEST-008", Phase::Manifest, InvalidProgram),
             Self::ManifestPath => ("GX-MANIFEST-009", Phase::Manifest, InvalidProgram),
             Self::PlanTooLarge => ("GX-PLAN-001", Phase::Plan, LimitOrCanceled),
+            Self::SchemaMismatch => ("GX-SCHEMA-002", Phase::Input, ExitCode::RunFailed),
+            Self::PolicyPath => ("GX-POLICY-001", Phase::Policy, PolicyDenied),
+            Self::PolicyInputSize => ("GX-POLICY-002", Phase::Policy, LimitOrCanceled),
+            Self::RunFailed => ("GX-RUN-001", Phase::Run, ExitCode::RunFailed),
+            Self::RunUnavailable => ("GX-RUN-002", Phase::Run, Unsupported),
+            Self::RunRowLimit => ("GX-RUN-003", Phase::Run, LimitOrCanceled),
+            Self::RunTimeout => ("GX-RUN-004", Phase::Run, LimitOrCanceled),
+            Self::RunUnspecified => ("GX-RUN-005", Phase::Run, Unsupported),
+            Self::RunOutput => ("GX-RUN-006", Phase::Run, ExitCode::RunFailed),
         }
     }
 

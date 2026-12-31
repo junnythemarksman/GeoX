@@ -5,6 +5,11 @@ edition = "2021"
 description = "Compiler for GeoX, a small declarative spatial language"
 publish = false
 
+# The worker links DuckDB, so only `-p geox-worker` builds it.
+[workspace]
+members = ["worker"]
+default-members = ["."]
+
 [dependencies]
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.149"

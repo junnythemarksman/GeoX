@@ -1,0 +1,112 @@
+//! What `geox run` sends to the worker program and what comes back.
+//!
+//! The parent writes one [`Job`] as JSON to the worker's standard input and
+//! closes it. The worker writes one [`Reply`] as JSON to standard output and
+//! exits with status 0, also when the reply is a failure. Any other exit means
+//! the worker itself broke. The parent enforces the timeout by ending it.
+//!
+//! The worker copies the input into a table named `input` that has exactly the
+//! columns of [`Query::input_columns`] in that order, then disables file access
+//! and locks the configuration before it runs any SQL of the query. It defines
+//! two functions for that SQL:
+//!
+//! - `geox_h3(lat DOUBLE, lon DOUBLE, resolution INTEGER) -> UBIGINT`
+//! - `geox_degrees(value DOUBLE, max DOUBLE) -> DOUBLE`, which returns `value`
+//!   and fails when it is outside `[-max, max]` or not finite.
+//!
+//! Both return null for a null argument and report a bad value as
+//! [`Failure::Coordinate`].
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+pub const JOB_VERSION: u32 = 1;
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Job {
+    pub version: u32,
+    pub input: Input,
+    pub query: Query,
+    /// More result rows than this is [`Failure::RowLimit`].
+    pub max_rows: u64,
+    pub memory_limit_bytes: u64,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Input {
+    /// The resolved path, already checked against the policy.
+    pub path: String,
+    pub format: InputFormat,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum InputFormat {
+    Csv,
+    Parquet,
+}
+
+/// The SQL of one program. It depends on the program and not on any data.
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Query {
+    /// The declared dataset fields. The input may hold them in any order.
+    pub input_columns: Vec<Column>,
+    /// The result. Its columns are BIGINT, DOUBLE, BOOLEAN or VARCHAR only.
+    pub sql: String,
+    /// One BIGINT: the input rows that pass every filter before the first
+    /// aggregation.
+    pub processed_sql: String,
+    /// One BIGINT: the rows that the aggregation produces. `None` without one.
+    pub groups_sql: Option<String>,
+    /// The result columns, in the order of `sql`.
+    pub output: Vec<OutputColumn>,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Column {
+    pub name: String,
+    pub ty: ColumnType,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ColumnType {
+    Float64,
+    Int64,
+    Bool,
+    String,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OutputColumn {
+    pub name: String,
+    /// The column is VARCHAR that holds a JSON value, which the worker embeds.
+    pub json: bool,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub enum Reply {
+    Done {
+        /// One array per row, in the order of [`Query::output`].
+        rows: Vec<Vec<Value>>,
+        input_rows: u64,
+        processed_rows: u64,
+        groups: Option<u64>,
+    },
+    Failed {
+        failure: Failure,
+        message: String,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Failure {
+    /// The input names a column twice.
+    DuplicateHeader,
+    /// A declared column is missing or cannot be read as its declared type.
+    Schema,
+    /// A coordinate is outside its range.
+    Coordinate,
+    RowLimit,
+    Memory,
+    /// Any other error of the engine or of the input.
+    Engine,
+}
