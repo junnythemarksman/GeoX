@@ -1,0 +1,6 @@
+from pings
+|> filter is_present(lon) and is_present(lat)
+|> derive position = point(lon: lng, lat: lat)
+|> derive cell = h3(position, resolution: 2)
+|> summarize events = count() by cell
+|> sort cell

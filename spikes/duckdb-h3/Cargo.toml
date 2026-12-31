@@ -1,0 +1,13 @@
+[package]
+name = "geox-h3-probe"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+h3o = { version = "=0.7.1", default-features = false }
+
+[workspace]

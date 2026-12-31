@@ -1,0 +1,19 @@
+[project]
+name = "first-run"
+language = "0.1"
+
+[datasets.pings]
+path = "pings.csv"
+format = "csv"
+
+[datasets.pings.schema]
+lon = "Float64?"
+lat = "Float64?"
+
+[policy]
+read_roots = ["."]
+write_roots = ["out"]
+network = false
+max_input_bytes = 10485760
+max_output_rows = 10000
+timeout_ms = 10000
