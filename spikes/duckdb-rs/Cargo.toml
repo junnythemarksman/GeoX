@@ -1,0 +1,23 @@
+[package]
+name = "geox-duckdb-probe"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[features]
+# Adds the H3 C library 4.1.0 through h3ron-h3-sys, for the comparison only.
+h3c = ["dep:h3ron-h3-sys"]
+
+[dependencies]
+# Version 1.20001.0 targets DuckDB 2.0.1. The default features are off because
+# they would let the build script download a library without a checksum.
+duckdb = { version = "=1.20001.0", default-features = false, features = ["vscalar"] }
+h3o = { version = "=0.12.0", default-features = false }
+h3ron-h3-sys = { version = "=0.17.0", optional = true }
+serde_json = "=1.0.149"
+
+[profile.dev]
+debug = 0
+incremental = false
+
+[workspace]
