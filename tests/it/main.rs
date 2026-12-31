@@ -8,3 +8,4 @@ mod lexer;
 mod manifest;
 mod parser;
 mod position;
+mod semantics;

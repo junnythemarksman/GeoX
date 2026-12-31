@@ -1,0 +1,91 @@
+# Names, types and nulls
+
+`geox check <file>` checks a program against the `geox.toml` in the current directory. It follows the rules on this page and never opens the data. The [grammar](grammar.ebnf) defines the syntax, and the table of builtin functions in [`src/registry.rs`](../src/registry.rs) defines the signatures.
+
+A program with a syntax error is not checked any further. The same holds when the manifest has an error.
+
+## Types
+
+| Type | Values |
+|---|---|
+| `Bool`, `Int64`, `Float64`, `String` | the scalar types that a manifest can declare |
+| `Point<OGC:CRS84>` | a point with longitude and latitude in degrees |
+| `H3Cell<R>` | an H3 cell at the resolution `R` from 0 to 15 |
+
+A `?` after a type means that the value can be null. Cells of different resolutions have different types.
+
+GeoX converts a value only when no information can be lost. An integer constant next to a Float64 becomes the Float64 with the same value, and it is an error when none exists. No other operand is converted, so an Int64 field cannot be combined with a Float64.
+
+An integer constant consists of integer literals, `+`, `-`, `*` and parentheses. A field is never a constant, even when it was derived from one. A constant must fit Int64 at every step.
+
+## Fields
+
+A name refers to a field of the current stage. Names match exactly.
+
+| Stage | Fields after it |
+|---|---|
+| `from` | the declared fields in the order of the manifest |
+| `filter` | the same fields, where some may have become non-null |
+| `derive` | the same fields and then the new one |
+| `select` | the listed fields in the listed order |
+| `summarize` | the `by` fields in the listed order and then the aggregates in the listed order |
+| `sort` | the same fields |
+
+`derive` cannot replace a field. The names after a `summarize` must all differ, and `select`, `by` and `sort` cannot list a field twice. An aggregate may take the name of a field that is not listed after `by`. Fields, functions, arguments and datasets have separate names, so `count = count()` is allowed.
+
+## Expressions
+
+| Expression | Operands | Result |
+|---|---|---|
+| `and`, `or`, `not` | Bool | Bool |
+| `==`, `!=`, `<`, `<=`, `>`, `>=` | two values of one type other than Point | Bool |
+| `+`, `-`, `*` | two Int64 or two Float64 values | the type of the operands |
+| `/` | two Float64 values | Float64 |
+| unary `-` | Int64 or Float64 | the type of the operand |
+
+The result can be null when any operand can be null. A `filter` takes a Bool that may be null and keeps only the rows where it is true. Fields after `by` and `sort` can have any type except Point.
+
+## Functions
+
+| Call | Arguments | Result |
+|---|---|---|
+| `is_present(value)` | any value | Bool |
+| `point(lon, lat)` | non-null Int64 or Float64 values, with `lon` from -180 to 180 and `lat` from -90 to 90 | Point |
+| `h3(position, resolution)` | a non-null Point and an integer constant from 0 to 15 | H3Cell of that resolution |
+| `count()` | none | Int64 |
+
+Arguments can be given by position or by name. No function returns null.
+
+`point` accepts Int64 because every whole number in the two ranges has an equal Float64. The range must be checked before the conversion. A literal coordinate outside its range is rejected by `check`, and every other coordinate has to be checked during the run.
+
+`count()` counts rows. It is allowed only as the whole value of a `summarize` field, and every such value must be an aggregate.
+
+## Non-null fields
+
+`filter is_present(x)` makes the field `x` non-null in all later stages. The call can also be one of several conditions joined by `and`, with or without parentheses. A call under `or`, `not` or a comparison changes nothing, and neither does a call on anything but a field. The filter does not change the type of `x` within its own condition.
+
+A field derived from `x` before the filter keeps its own type.
+
+## Errors
+
+Every error exits with 2. One run reports all independent errors in the order of their position. An expression that contains an error has no type, so nothing that depends on it is reported.
+
+| Code | Condition | Span |
+|---|---|---|
+| GX-BIND-001 | There is no such field at this stage. | the field |
+| GX-BIND-002 | The manifest declares no such dataset. | the dataset |
+| GX-BIND-003 | There is no such function. | the function name |
+| GX-BIND-004 | A field name is repeated or already taken. | the later name, or the aggregate when it collides with a `by` field |
+| GX-BIND-005 | The function has no argument of this name. | the argument name |
+| GX-BIND-006 | Arguments are missing. This is not reported when the call also has GX-BIND-005. | the call |
+| GX-BIND-007 | The call has too many arguments. | the first one too many |
+| GX-BIND-008 | An argument is given both by position and by name. | the argument name |
+| GX-TYPE-001 | A constant is outside the range of its argument. | the constant |
+| GX-TYPE-002 | An argument can be null and must not be. | the value of the argument |
+| GX-TYPE-003 | A value has the wrong type, or two operands have different types. | the value, or the operation up to the second operand |
+| GX-TYPE-004 | A resolution is not an integer constant. | the value of the argument |
+| GX-TYPE-005 | An aggregate is used outside `summarize` or inside a larger expression. | the call |
+| GX-TYPE-006 | The value of a `summarize` field is not an aggregate. | the value |
+| GX-TYPE-007 | An integer constant does not fit Int64. | the operation that overflows |
+
+Spans leave out parentheses around a value.

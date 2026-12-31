@@ -14,14 +14,7 @@ use crate::cli::Success;
 /// Formats `file`, or with `check` only compares it to its canonical layout.
 /// Any error leaves the file unchanged.
 pub fn run(file: &str, check: bool) -> Result<Success, Vec<Diagnostic>> {
-    // Resolving symbolic links first means that a link keeps pointing to the
-    // file and the file is the one replaced.
-    let unreadable = |error: io::Error| {
-        let message = format!("Cannot read `{file}`: {error}.");
-        vec![Diagnostic::error(Code::CliUnreadableSource, message)]
-    };
-    let path = fs::canonicalize(file).map_err(unreadable)?;
-    let bytes = read_regular_file(&path).map_err(unreadable)?;
+    let (path, bytes) = read_source(file)?;
     let source = decode(&bytes, file).map_err(|error| vec![error])?;
     let formatted = format(source, file)?;
     let changed = formatted != source;
@@ -53,6 +46,17 @@ pub fn run(file: &str, check: bool) -> Result<Success, Vec<Diagnostic>> {
         text: format!("`{file}` {outcome} in the canonical layout."),
         field: ("fmt", json!({ "file": file, "changed": changed })),
     })
+}
+
+/// The resolved path and the bytes of a source file. Resolving symbolic links
+/// first means that `fmt` replaces the file and a link keeps pointing to it.
+pub fn read_source(file: &str) -> Result<(PathBuf, Vec<u8>), Vec<Diagnostic>> {
+    fs::canonicalize(file)
+        .and_then(|path| read_regular_file(&path).map(|bytes| (path, bytes)))
+        .map_err(|error| {
+            let message = format!("Cannot read `{file}`: {error}.");
+            vec![Diagnostic::error(Code::CliUnreadableSource, message)]
+        })
 }
 
 /// Refuses devices and pipes, which could block or never end.

@@ -6,12 +6,12 @@ use std::ffi::OsString;
 use geox::diagnostics::{Code, Diagnostic, Report, SCHEMA_VERSION};
 use serde_json::{json, Value};
 
-use crate::fmt;
+use crate::{check, fmt};
 
 /// The commands of roadmap section 6.1 that this build lacks.
-const PLANNED_COMMANDS: [&str; 13] = [
-    "init", "doctor", "docs", "schema", "check", "lint", "plan", "test", "preview", "run",
-    "explain", "agent", "mcp",
+const PLANNED_COMMANDS: [&str; 12] = [
+    "init", "doctor", "docs", "schema", "lint", "plan", "test", "preview", "run", "explain",
+    "agent", "mcp",
 ];
 
 /// The result of a successful command in both output forms.
@@ -45,10 +45,14 @@ pub fn execute(args: &[OsString]) -> Result<Success, Report> {
         ["--version" | "-V"] => Ok(version()),
         ["--help" | "-h"] => Ok(help()),
         ["fmt", ref args @ ..] => fmt_command(args),
+        ["check", ref args @ ..] => {
+            let (file, _) = one_file("check", args, None)?;
+            check::run(file).map_err(Report::new)
+        }
         [command, ..] if PLANNED_COMMANDS.contains(&command) => {
             Err(Report::new(vec![Diagnostic {
                 actual: Some(json!({"command": command})),
-                hint: Some("This build supports only --version, --help and fmt.".into()),
+                hint: Some("This build supports only --version, --help, fmt and check.".into()),
                 ..Diagnostic::error(
                     Code::CliNotImplemented,
                     format!("The command `{command}` is not implemented yet."),
@@ -65,26 +69,35 @@ pub fn execute(args: &[OsString]) -> Result<Success, Report> {
     }
 }
 
-/// Reads `[--check] [--] <file>` in any order. Only an operand after `--` may
-/// start with a dash.
 fn fmt_command(args: &[&str]) -> Result<Success, Report> {
-    let mut check = false;
+    let (file, check) = one_file("fmt", args, Some("--check"))?;
+    fmt::run(file, check).map_err(Report::new)
+}
+
+/// Reads `[flag] [--] <file>` in any order and says whether the flag is there.
+/// Only an operand after `--` may start with a dash.
+fn one_file<'a>(
+    command: &str,
+    args: &[&'a str],
+    flag: Option<&str>,
+) -> Result<(&'a str, bool), Report> {
+    let mut flagged = false;
     let mut files = Vec::new();
     let mut args = args.iter();
     while let Some(&arg) = args.next() {
         match arg {
             "--" => files.extend(args.by_ref()),
-            "--check" => check = true,
+            _ if Some(arg) == flag => flagged = true,
             _ if arg.starts_with('-') => {
-                return Err(usage_error(format!("`fmt` has no option `{arg}`.")));
+                return Err(usage_error(format!("`{command}` has no option `{arg}`.")));
             }
             _ => files.push(arg),
         }
     }
     match files[..] {
-        [file] => fmt::run(file, check).map_err(Report::new),
+        [file] => Ok((file, flagged)),
         _ => Err(usage_error(format!(
-            "`fmt` takes one file, and {} were given.",
+            "`{command}` takes one file, and {} were given.",
             files.len()
         ))),
     }
@@ -131,6 +144,9 @@ fn help() -> Success {
          \x20 fmt [--check] <file>\n\
          \x20     Rewrite the file in the canonical layout. With --check, write\n\
          \x20     nothing and fail if the layout differs.\n\
+         \x20 check <file>\n\
+         \x20     Check syntax, names and types against geox.toml in the current\n\
+         \x20     directory. The data is not opened.\n\
          \n\
          Planned commands, not implemented in this build:\n\
          \x20 {}",

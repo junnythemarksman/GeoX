@@ -58,10 +58,34 @@ pub enum Code {
     ParseSyntax,
     /// A field that the schema does not declare.
     BindUnknownField,
+    /// A dataset that the manifest does not declare.
+    BindUnknownDataset,
+    /// A function that GeoX does not define.
+    BindUnknownFunction,
+    /// A field name that is already taken or listed.
+    BindRepeatedField,
+    /// An argument name that the function does not have.
+    BindUnknownArgument,
+    /// A call that lacks one or more arguments.
+    BindMissingArgument,
+    /// A call with more positional arguments than parameters.
+    BindTooManyArguments,
+    /// A parameter given both by position and by name.
+    BindArgumentGivenTwice,
     /// A literal outside the range its parameter accepts.
     TypeOutOfRange,
     /// A nullable value where a non-null one is required.
     TypeNullable,
+    /// An operand, argument, filter or key of the wrong type.
+    TypeMismatch,
+    /// A value that must be known at compile time and is not.
+    TypeNotConstant,
+    /// An aggregate that is not the whole value of a `summarize` field.
+    TypeAggregateNotAllowed,
+    /// A `summarize` value that is not an aggregate.
+    TypeNotAggregate,
+    /// An integer constant whose value does not fit Int64.
+    TypeIntegerOverflow,
     /// The input has two columns with the same name.
     SchemaDuplicateHeader,
     /// A coordinate in the input is outside its allowed range.
@@ -88,7 +112,7 @@ pub enum Code {
 
 impl Code {
     /// The whole catalog. Add each new code here and to the JSON schema.
-    pub const ALL: [Self; 20] = [
+    pub const ALL: [Self; 32] = [
         Self::CliUsage,
         Self::CliNotImplemented,
         Self::CliUnreadableSource,
@@ -96,8 +120,20 @@ impl Code {
         Self::FmtNotCanonical,
         Self::ParseSyntax,
         Self::BindUnknownField,
+        Self::BindUnknownDataset,
+        Self::BindUnknownFunction,
+        Self::BindRepeatedField,
+        Self::BindUnknownArgument,
+        Self::BindMissingArgument,
+        Self::BindTooManyArguments,
+        Self::BindArgumentGivenTwice,
         Self::TypeOutOfRange,
         Self::TypeNullable,
+        Self::TypeMismatch,
+        Self::TypeNotConstant,
+        Self::TypeAggregateNotAllowed,
+        Self::TypeNotAggregate,
+        Self::TypeIntegerOverflow,
         Self::SchemaDuplicateHeader,
         Self::DataCoordinateOutOfRange,
         Self::ManifestUnreadable,
@@ -121,8 +157,20 @@ impl Code {
             Self::FmtNotCanonical => ("GX-FMT-001", Phase::Cli, InvalidProgram),
             Self::ParseSyntax => ("GX-PARSE-001", Phase::Parse, InvalidProgram),
             Self::BindUnknownField => ("GX-BIND-001", Phase::Bind, InvalidProgram),
+            Self::BindUnknownDataset => ("GX-BIND-002", Phase::Bind, InvalidProgram),
+            Self::BindUnknownFunction => ("GX-BIND-003", Phase::Bind, InvalidProgram),
+            Self::BindRepeatedField => ("GX-BIND-004", Phase::Bind, InvalidProgram),
+            Self::BindUnknownArgument => ("GX-BIND-005", Phase::Bind, InvalidProgram),
+            Self::BindMissingArgument => ("GX-BIND-006", Phase::Bind, InvalidProgram),
+            Self::BindTooManyArguments => ("GX-BIND-007", Phase::Bind, InvalidProgram),
+            Self::BindArgumentGivenTwice => ("GX-BIND-008", Phase::Bind, InvalidProgram),
             Self::TypeOutOfRange => ("GX-TYPE-001", Phase::Typecheck, InvalidProgram),
             Self::TypeNullable => ("GX-TYPE-002", Phase::Typecheck, InvalidProgram),
+            Self::TypeMismatch => ("GX-TYPE-003", Phase::Typecheck, InvalidProgram),
+            Self::TypeNotConstant => ("GX-TYPE-004", Phase::Typecheck, InvalidProgram),
+            Self::TypeAggregateNotAllowed => ("GX-TYPE-005", Phase::Typecheck, InvalidProgram),
+            Self::TypeNotAggregate => ("GX-TYPE-006", Phase::Typecheck, InvalidProgram),
+            Self::TypeIntegerOverflow => ("GX-TYPE-007", Phase::Typecheck, InvalidProgram),
             Self::SchemaDuplicateHeader => ("GX-SCHEMA-001", Phase::Input, RunFailed),
             Self::DataCoordinateOutOfRange => ("GX-DATA-001", Phase::Input, RunFailed),
             Self::ManifestUnreadable => ("GX-MANIFEST-001", Phase::Manifest, InvalidProgram),

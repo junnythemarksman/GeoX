@@ -1,0 +1,194 @@
+//! The typed program and the checks that produce it, described in
+//! spec/types.md.
+//!
+//! In a typed program every name is resolved, every expression has a type and
+//! every rule of spec/grammar.ebnf, section 6, holds. It has no groups, and an
+//! integer constant expression is one literal.
+
+mod check;
+
+use std::fmt;
+
+pub use crate::syntax::ast::{CompareOp, SortDirection};
+
+use crate::diagnostics::Span;
+use crate::manifest::ScalarType;
+use crate::registry::BuiltinId;
+
+pub use check::check;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Type {
+    Bool,
+    Int64,
+    Float64,
+    String,
+    /// A point in OGC:CRS84.
+    Point,
+    /// An H3 cell with its resolution in `[0, 15]`.
+    H3Cell(u8),
+}
+
+impl From<ScalarType> for Type {
+    fn from(scalar: ScalarType) -> Self {
+        match scalar {
+            ScalarType::Bool => Self::Bool,
+            ScalarType::Int64 => Self::Int64,
+            ScalarType::Float64 => Self::Float64,
+            ScalarType::String => Self::String,
+        }
+    }
+}
+
+impl fmt::Display for Type {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Bool => f.write_str("Bool"),
+            Self::Int64 => f.write_str("Int64"),
+            Self::Float64 => f.write_str("Float64"),
+            Self::String => f.write_str("String"),
+            Self::Point => f.write_str("Point<OGC:CRS84>"),
+            Self::H3Cell(resolution) => write!(f, "H3Cell<{resolution}>"),
+        }
+    }
+}
+
+/// A type with its nullability, written like a manifest type such as `Int64?`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ValueType {
+    pub ty: Type,
+    pub nullable: bool,
+}
+
+impl fmt::Display for ValueType {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}{}", self.ty, if self.nullable { "?" } else { "" })
+    }
+}
+
+/// Names one field of one [`Program`]. Two fields can share a name when a
+/// stage drops the first one, and they still have different IDs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct FieldId(usize);
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FieldDef {
+    pub name: String,
+    /// The type where the field is created. A later filter can make the field
+    /// non-null, so use the type of the reference or the output instead.
+    pub ty: ValueType,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Program {
+    pub dataset: String,
+    /// The declared fields of the dataset in the order of the manifest.
+    pub scan: Vec<FieldId>,
+    pub stages: Vec<Stage>,
+    /// The fields of the result in order.
+    pub output: Vec<OutputField>,
+    fields: Vec<FieldDef>,
+}
+
+impl Program {
+    /// `id` must come from this program.
+    pub fn field(&self, id: FieldId) -> &FieldDef {
+        &self.fields[id.0]
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OutputField {
+    pub field: FieldId,
+    pub ty: ValueType,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Stage {
+    pub operation: Operation,
+    pub span: Span,
+}
+
+/// Each operation holds only what it changes, because a full schema for each
+/// stage would take quadratic space.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Operation {
+    Filter {
+        /// A Bool that may be null. Only true keeps the row.
+        predicate: Expr,
+        /// The nullable fields that are non-null after this stage.
+        refined: Vec<FieldId>,
+    },
+    /// Adds `field` after the existing ones.
+    Derive {
+        field: FieldId,
+        value: Expr,
+    },
+    /// Keeps these fields in this order.
+    Select(Vec<FieldId>),
+    /// The output holds the keys and then the aggregates.
+    Summarize {
+        keys: Vec<FieldId>,
+        aggregates: Vec<Aggregate>,
+    },
+    Sort(Vec<SortKey>),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Aggregate {
+    pub field: FieldId,
+    /// A call of an aggregate builtin.
+    pub value: Expr,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SortKey {
+    pub field: FieldId,
+    pub direction: SortDirection,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Expr {
+    pub kind: ExprKind,
+    pub ty: ValueType,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum ExprKind {
+    Bool(bool),
+    Integer(i64),
+    Float(f64),
+    Str(String),
+    Field(FieldId),
+    Call {
+        function: BuiltinId,
+        /// One for each parameter, in the order of the registry.
+        args: Vec<Expr>,
+    },
+    Neg(Box<Expr>),
+    Not(Box<Expr>),
+    /// Both sides have the same type.
+    Compare {
+        left: Box<Expr>,
+        op: CompareOp,
+        right: Box<Expr>,
+    },
+    And(Vec<Expr>),
+    Or(Vec<Expr>),
+    /// Applies each operator in turn from left to right, whatever its
+    /// precedence. All operands have the type of the result.
+    Arithmetic {
+        first: Box<Expr>,
+        rest: Vec<(ArithmeticOp, Expr)>,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ArithmeticOp {
+    Add,
+    Sub,
+    Mul,
+    /// Float64 only.
+    Div,
+}
