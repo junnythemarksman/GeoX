@@ -39,6 +39,8 @@ pub enum Phase {
     Input,
     /// Loading the project manifest.
     Manifest,
+    /// Building the logical plan.
+    Plan,
 }
 
 /// Every code GeoX can report. A published code never changes its meaning.
@@ -110,11 +112,13 @@ pub enum Code {
     ManifestInvalidName,
     /// A manifest path that is malformed or not allowed by the project or its policy.
     ManifestPath,
+    /// The output fields of all stages together are too large to list.
+    PlanTooLarge,
 }
 
 impl Code {
     /// The whole catalog. Add each new code here and to the JSON schema.
-    pub const ALL: [Self; 33] = [
+    pub const ALL: [Self; 34] = [
         Self::CliUsage,
         Self::CliNotImplemented,
         Self::CliUnreadableSource,
@@ -148,10 +152,11 @@ impl Code {
         Self::ManifestOutOfRange,
         Self::ManifestInvalidName,
         Self::ManifestPath,
+        Self::PlanTooLarge,
     ];
 
     const fn entry(self) -> (&'static str, Phase, ExitCode) {
-        use ExitCode::{InvalidProgram, RunFailed, Unsupported};
+        use ExitCode::{InvalidProgram, LimitOrCanceled, RunFailed, Unsupported};
         match self {
             Self::CliUsage => ("GX-CLI-001", Phase::Cli, InvalidProgram),
             Self::CliNotImplemented => ("GX-CLI-002", Phase::Cli, Unsupported),
@@ -186,6 +191,7 @@ impl Code {
             Self::ManifestOutOfRange => ("GX-MANIFEST-007", Phase::Manifest, InvalidProgram),
             Self::ManifestInvalidName => ("GX-MANIFEST-008", Phase::Manifest, InvalidProgram),
             Self::ManifestPath => ("GX-MANIFEST-009", Phase::Manifest, InvalidProgram),
+            Self::PlanTooLarge => ("GX-PLAN-001", Phase::Plan, LimitOrCanceled),
         }
     }
 

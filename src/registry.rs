@@ -242,6 +242,14 @@ pub const BUILTINS: &[Builtin] = &[
     },
 ];
 
+impl BuiltinId {
+    pub fn builtin(self) -> &'static Builtin {
+        let mut builtins = BUILTINS.iter();
+        let found = builtins.find(|builtin| builtin.id == self);
+        found.expect("the table holds every builtin")
+    }
+}
+
 pub fn lookup(name: &str) -> Option<&'static Builtin> {
     BUILTINS.iter().find(|builtin| builtin.name == name)
 }

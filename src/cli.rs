@@ -4,13 +4,14 @@
 use std::ffi::OsString;
 
 use geox::diagnostics::{Code, Diagnostic, Report, SCHEMA_VERSION};
+use geox::ir::IR_VERSION;
 use serde_json::{json, Value};
 
-use crate::{check, docs, fmt};
+use crate::{check, docs, fmt, plan};
 
 /// The commands of roadmap section 6.1 that this build lacks.
-const PLANNED_COMMANDS: [&str; 11] = [
-    "init", "doctor", "schema", "lint", "plan", "test", "preview", "run", "explain", "agent", "mcp",
+const PLANNED_COMMANDS: [&str; 10] = [
+    "init", "doctor", "schema", "lint", "test", "preview", "run", "explain", "agent", "mcp",
 ];
 
 /// The result of a successful command in both output forms.
@@ -48,12 +49,16 @@ pub fn execute(args: &[OsString]) -> Result<Success, Report> {
             let (file, _) = one_file("check", args, None)?;
             check::run(file).map_err(Report::new)
         }
+        ["plan", ref args @ ..] => {
+            let (file, _) = one_file("plan", args, None)?;
+            plan::run(file).map_err(Report::new)
+        }
         ["docs", ref args @ ..] => docs_command(args),
         [command, ..] if PLANNED_COMMANDS.contains(&command) => {
             Err(Report::new(vec![Diagnostic {
                 actual: Some(json!({"command": command})),
                 hint: Some(
-                    "This build supports only --version, --help, fmt, check and docs.".into(),
+                    "This build supports only --version, --help, fmt, check, plan and docs.".into(),
                 ),
                 ..Diagnostic::error(
                     Code::CliNotImplemented,
@@ -136,7 +141,7 @@ fn version() -> Success {
             "geox {compiler}\n\
              diagnostics protocol: {SCHEMA_VERSION}\n\
              language: not implemented\n\
-             IR: not implemented"
+             IR: {IR_VERSION}"
         ),
         field: (
             "versions",
@@ -144,7 +149,7 @@ fn version() -> Success {
                 "compiler": compiler,
                 "diagnostics": SCHEMA_VERSION,
                 "language": null,
-                "ir": null,
+                "ir": IR_VERSION,
             }),
         ),
     }
@@ -166,6 +171,9 @@ fn help() -> Success {
          \x20 check <file>\n\
          \x20     Check syntax, names and types against geox.toml in the current\n\
          \x20     directory. The data is not opened.\n\
+         \x20 plan <file>\n\
+         \x20     Run the same checks and print the logical plan with its semantic\n\
+         \x20     hash, effects and requested policy. The data is not opened.\n\
          \x20 docs search <query>\n\
          \x20     List the builtins whose documentation has every word of the\n\
          \x20     query. Quote a query of several words.\n\

@@ -8,5 +8,6 @@ mod format;
 mod lexer;
 mod manifest;
 mod parser;
+mod plan;
 mod position;
 mod semantics;

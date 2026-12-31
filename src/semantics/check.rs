@@ -61,6 +61,7 @@ pub fn check(
     match (stages, output) {
         (Some(stages), Some(output)) if diagnostics.is_empty() => Ok(Program {
             dataset: program.source.name.clone(),
+            source_span: program.source.span,
             scan,
             stages,
             output,
