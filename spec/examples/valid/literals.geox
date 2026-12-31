@@ -1,0 +1,10 @@
+from pings
+|> derive largest = 9223372036854775807
+|> derive zero = 0
+|> derive ratio = 0.25
+|> derive large = 1e5
+|> derive small = 2.5E-03
+|> derive yes = true
+|> derive no = false
+|> derive text = "緯度 # \"quoted\" \\ \n \r \t"
+|> derive empty = ""

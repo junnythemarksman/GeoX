@@ -1,0 +1,109 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GeoX report, version 1",
+  "description": "The object that every GeoX command prints on stdout with --json. A command may add its own fields. New codes, phases and fields may appear without a new schema_version, so consumers must ignore fields they do not know. Use the schema that ships with the compiler version in use.",
+  "type": "object",
+  "required": ["schema_version", "ok", "diagnostics"],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "ok": {
+      "description": "False when at least one diagnostic is an error.",
+      "type": "boolean"
+    },
+    "diagnostics": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/diagnostic" }
+    }
+  },
+  "$defs": {
+    "diagnostic": {
+      "type": "object",
+      "required": [
+        "code", "severity", "phase", "message", "span", "expected", "actual", "hint", "fixes"
+      ],
+      "properties": {
+        "code": {
+          "description": "The stable identifier. Its meaning never changes.",
+          "enum": [
+            "GX-CLI-001",
+            "GX-CLI-002",
+            "GX-PARSE-001",
+            "GX-BIND-001",
+            "GX-TYPE-001",
+            "GX-TYPE-002",
+            "GX-SCHEMA-001",
+            "GX-DATA-001"
+          ]
+        },
+        "severity": { "enum": ["error", "warning"] },
+        "phase": { "enum": ["cli", "parse", "bind", "typecheck", "input"] },
+        "message": {
+          "description": "Text for people. The wording may change.",
+          "type": "string"
+        },
+        "span": {
+          "description": "Null when the diagnostic has no place in a source file.",
+          "anyOf": [{ "$ref": "#/$defs/span" }, { "type": "null" }]
+        },
+        "expected": {
+          "description": "What the compiler accepts here. The fields depend on the code.",
+          "type": ["object", "null"]
+        },
+        "actual": {
+          "description": "What it found instead. The fields depend on the code. Never holds raw input data.",
+          "type": ["object", "null"]
+        },
+        "hint": {
+          "description": "Advice for people. The wording may change.",
+          "type": ["string", "null"]
+        },
+        "fixes": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/fix" }
+        }
+      }
+    },
+    "span": {
+      "description": "The half-open range [start, end) of UTF-8 byte offsets, with start <= end <= file length. An empty range marks a point, such as the end of the file.",
+      "type": "object",
+      "required": ["file", "start", "end"],
+      "properties": {
+        "file": { "type": "string" },
+        "start": { "type": "integer", "minimum": 0 },
+        "end": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "fix": {
+      "description": "A proposed source change. Apply all of its edits or none.",
+      "type": "object",
+      "required": ["description", "source_digest", "semantics_preserving", "edits"],
+      "properties": {
+        "description": { "type": "string" },
+        "source_digest": {
+          "description": "The digest of the file the edits apply to. Do not apply the fix to a file with another digest.",
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        },
+        "semantics_preserving": {
+          "description": "True only when the program means the same before and after the fix.",
+          "type": "boolean"
+        },
+        "edits": {
+          "description": "Edits of one file, ordered by start offset and not overlapping. All offsets refer to the file before any edit.",
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/edit" }
+        }
+      }
+    },
+    "edit": {
+      "description": "Replaces the text of the span. An empty span inserts.",
+      "type": "object",
+      "required": ["span", "replacement"],
+      "properties": {
+        "span": { "$ref": "#/$defs/span" },
+        "replacement": { "type": "string" }
+      }
+    }
+  }
+}

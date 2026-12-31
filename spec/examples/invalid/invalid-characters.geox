@@ -1,0 +1,3 @@
+# 緯度
+from pings
+|> filter true && false

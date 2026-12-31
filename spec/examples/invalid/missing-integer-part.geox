@@ -1,0 +1,2 @@
+from pings
+|> derive half = .5

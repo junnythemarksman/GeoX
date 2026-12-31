@@ -1,0 +1,2 @@
+# Byte offsets in README.md depend on these files staying unchanged.
+*.geox -text

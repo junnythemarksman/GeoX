@@ -1,0 +1,2 @@
+from pings
+|> Filter is_present(lon)

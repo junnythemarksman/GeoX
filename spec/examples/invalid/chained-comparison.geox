@@ -1,0 +1,2 @@
+from pings
+|> filter 0 < lon < 180

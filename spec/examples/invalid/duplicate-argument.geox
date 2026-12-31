@@ -1,0 +1,2 @@
+from pings
+|> derive position = point(lon: lon, lon: lat)

@@ -1,0 +1,54 @@
+mod cli;
+
+use std::io::{self, Write};
+use std::process;
+
+use geox::diagnostics::{ExitCode, Report};
+use serde_json::{Map, Value};
+
+fn main() -> process::ExitCode {
+    let args: Vec<String> = std::env::args_os()
+        .skip(1)
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect();
+    run(&args)
+        // The output stream failed, so the exit code is all that is left.
+        .unwrap_or(ExitCode::Internal)
+        .into()
+}
+
+/// Executes the command and prints its result. In JSON mode stdout gets one
+/// object. In text mode stdout gets the result or stderr gets the diagnostics.
+fn run(args: &[String]) -> io::Result<ExitCode> {
+    let (report, success) = match cli::execute(args) {
+        Ok(success) => (Report::new(Vec::new()), Some(success)),
+        Err(report) => (report, None),
+    };
+    if cli::wants_json(args) {
+        let added: Map<String, Value> = success
+            .map(|s| (s.field.0.to_owned(), s.field.1))
+            .into_iter()
+            .collect();
+        print_json(&report, added)?;
+    } else if let Some(success) = success {
+        writeln!(io::stdout(), "{}", success.text)?;
+    } else {
+        for diagnostic in report.diagnostics() {
+            writeln!(io::stderr(), "{diagnostic}")?;
+        }
+    }
+    Ok(report.exit_code())
+}
+
+/// Prints the report on one line, followed by the fields the command added.
+fn print_json(report: &Report, added: Map<String, Value>) -> io::Result<()> {
+    #[derive(serde::Serialize)]
+    struct Output<'a> {
+        #[serde(flatten)]
+        report: &'a Report,
+        #[serde(flatten)]
+        added: Map<String, Value>,
+    }
+    let json = serde_json::to_string(&Output { report, added })?;
+    writeln!(io::stdout(), "{json}")
+}

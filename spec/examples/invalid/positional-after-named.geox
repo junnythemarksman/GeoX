@@ -1,0 +1,2 @@
+from pings
+|> derive cell = h3(resolution: 2, position)

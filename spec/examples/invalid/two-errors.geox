@@ -1,0 +1,4 @@
+from pings
+|> select lon lat
+|> derive x == 1
+|> sort lon

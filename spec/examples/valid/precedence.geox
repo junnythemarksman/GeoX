@@ -1,0 +1,5 @@
+from pings
+# This means (not (lon == lat)) or ((lon < (1 + (2 * (-lat)))) and (lat > 0)).
+|> filter not lon == lat or lon < 1 + 2 * -lat and lat > 0
+|> filter not (lon == lat or lat == 0)
+|> derive left = lon - lat - 1
