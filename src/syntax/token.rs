@@ -64,6 +64,9 @@ pub struct Token {
 pub struct Lexed {
     /// Ordered by span, never overlapping, and always ending with one `Eof`.
     pub tokens: Vec<Token>,
+    /// The span of each comment, ordered and never overlapping a token. It runs
+    /// from the `#` up to the line ending or the end of the file.
+    pub comments: Vec<Span>,
     /// Lexical errors, ordered by start offset.
     pub diagnostics: Vec<Diagnostic>,
 }

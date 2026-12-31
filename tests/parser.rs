@@ -58,6 +58,7 @@ fn kind(word: &str) -> TokenKind {
 fn tokens(source: &str) -> Lexed {
     let mut lexed = Lexed {
         tokens: Vec::new(),
+        comments: Vec::new(),
         diagnostics: Vec::new(),
     };
     let mut offset = 0;

@@ -31,7 +31,7 @@ pub fn decode<'a>(bytes: &'a [u8], file: &str) -> Result<&'a str, Diagnostic> {
 /// Accepts any string and never panics. Errors do not stop the lexer, so the
 /// result covers the whole file. Every error lies inside one `BadLiteral` or
 /// `Invalid` token, and every such token holds at least one error. All other
-/// tokens are free of errors. Only whitespace and comments lie between tokens.
+/// tokens are free of errors. Only whitespace lies between tokens and comments.
 ///
 /// Takes O(n) time and space for n bytes of source, with `file` of constant
 /// length because each diagnostic holds a copy of it.
@@ -43,6 +43,7 @@ pub fn lex(source: &str, file: &str) -> Lexed {
     };
     let bytes = source.as_bytes();
     let mut tokens = Vec::new();
+    let mut comments = Vec::new();
     let mut start = 0;
     // Every step below consumes at least one whole character, so `start` stays
     // on a character boundary and the loop ends.
@@ -58,7 +59,9 @@ pub fn lex(source: &str, file: &str) -> Lexed {
             }
             [b'#', ..] => {
                 let length = source[start..].find(['\r', '\n']);
-                start = length.map_or(bytes.len(), |length| start + length);
+                let end = length.map_or(bytes.len(), |length| start + length);
+                comments.push(Span::new(start, end));
+                start = end;
                 continue;
             }
             [b'A'..=b'Z' | b'a'..=b'z' | b'_', ..] => lexer.word(start),
@@ -81,6 +84,7 @@ pub fn lex(source: &str, file: &str) -> Lexed {
     });
     Lexed {
         tokens,
+        comments,
         diagnostics: lexer.diagnostics,
     }
 }

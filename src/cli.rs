@@ -1,12 +1,16 @@
-//! The command line. No compiler command exists yet, so each one reports
+//! The command line. Each planned command that does not exist yet reports
 //! `GX-CLI-002` and exits with 3.
+
+use std::ffi::OsString;
 
 use geox::diagnostics::{Code, Diagnostic, Report, SCHEMA_VERSION};
 use serde_json::{json, Value};
 
-/// The commands of roadmap section 6.1.
-const PLANNED_COMMANDS: [&str; 14] = [
-    "init", "doctor", "docs", "schema", "fmt", "check", "lint", "plan", "test", "preview", "run",
+use crate::fmt;
+
+/// The commands of roadmap section 6.1 that this build lacks.
+const PLANNED_COMMANDS: [&str; 13] = [
+    "init", "doctor", "docs", "schema", "check", "lint", "plan", "test", "preview", "run",
     "explain", "agent", "mcp",
 ];
 
@@ -18,26 +22,33 @@ pub struct Success {
 }
 
 /// True when `--json` occurs before any `--`.
-pub fn wants_json(args: &[String]) -> bool {
+pub fn wants_json(args: &[OsString]) -> bool {
     let mut options = args.iter().take_while(|arg| *arg != "--");
     options.any(|arg| arg == "--json")
 }
 
 /// Runs one command line, given without the program name. A failure returns the
 /// report that explains it.
-pub fn execute(args: &[String]) -> Result<Success, Report> {
-    let words: Vec<&str> = args
+pub fn execute(args: &[OsString]) -> Result<Success, Report> {
+    // A lossy conversion could turn a path into the name of another file.
+    let args: Option<Vec<&str>> = args.iter().map(|arg| arg.to_str()).collect();
+    let args = args.ok_or_else(|| usage_error("Every argument must be valid UTF-8.".into()))?;
+    let options_end = args.iter().position(|arg| *arg == "--");
+    let (options, operands) = args.split_at(options_end.unwrap_or(args.len()));
+    let words: Vec<&str> = options
         .iter()
-        .map(String::as_str)
-        .filter(|arg| *arg != "--json")
+        .filter(|arg| **arg != "--json")
+        .chain(operands)
+        .copied()
         .collect();
     match words[..] {
         ["--version" | "-V"] => Ok(version()),
         ["--help" | "-h"] => Ok(help()),
+        ["fmt", ref args @ ..] => fmt_command(args),
         [command, ..] if PLANNED_COMMANDS.contains(&command) => {
             Err(Report::new(vec![Diagnostic {
                 actual: Some(json!({"command": command})),
-                hint: Some("This build supports only --version and --help.".into()),
+                hint: Some("This build supports only --version, --help and fmt.".into()),
                 ..Diagnostic::error(
                     Code::CliNotImplemented,
                     format!("The command `{command}` is not implemented yet."),
@@ -50,6 +61,31 @@ pub fn execute(args: &[String]) -> Result<Success, Report> {
         }
         [unknown, ..] => Err(usage_error(format!(
             "`{unknown}` is not a GeoX command or option."
+        ))),
+    }
+}
+
+/// Reads `[--check] [--] <file>` in any order. Only an operand after `--` may
+/// start with a dash.
+fn fmt_command(args: &[&str]) -> Result<Success, Report> {
+    let mut check = false;
+    let mut files = Vec::new();
+    let mut args = args.iter();
+    while let Some(&arg) = args.next() {
+        match arg {
+            "--" => files.extend(args.by_ref()),
+            "--check" => check = true,
+            _ if arg.starts_with('-') => {
+                return Err(usage_error(format!("`fmt` has no option `{arg}`.")));
+            }
+            _ => files.push(arg),
+        }
+    }
+    match files[..] {
+        [file] => fmt::run(file, check).map_err(Report::new),
+        _ => Err(usage_error(format!(
+            "`fmt` takes one file, and {} were given.",
+            files.len()
         ))),
     }
 }
@@ -90,6 +126,11 @@ fn help() -> Success {
          \x20 -V, --version  Print the versions of the compiler and its protocols\n\
          \x20 -h, --help     Print this help\n\
          \x20     --json     Print exactly one JSON object on stdout\n\
+         \n\
+         Commands:\n\
+         \x20 fmt [--check] <file>\n\
+         \x20     Rewrite the file in the canonical layout. With --check, write\n\
+         \x20     nothing and fail if the layout differs.\n\
          \n\
          Planned commands, not implemented in this build:\n\
          \x20 {}",

@@ -27,6 +27,9 @@
           "enum": [
             "GX-CLI-001",
             "GX-CLI-002",
+            "GX-CLI-003",
+            "GX-CLI-004",
+            "GX-FMT-001",
             "GX-PARSE-001",
             "GX-BIND-001",
             "GX-TYPE-001",

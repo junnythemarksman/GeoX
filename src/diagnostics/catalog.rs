@@ -46,6 +46,12 @@ pub enum Code {
     CliUsage,
     /// The command is planned but this build does not implement it.
     CliNotImplemented,
+    /// The source file named on the command line cannot be read.
+    CliUnreadableSource,
+    /// The source file cannot be replaced. It is left unchanged.
+    CliUnwritableSource,
+    /// `geox fmt --check` found a file that is not in the canonical layout.
+    FmtNotCanonical,
     /// Malformed syntax.
     ParseSyntax,
     /// A field that the schema does not declare.
@@ -62,9 +68,12 @@ pub enum Code {
 
 impl Code {
     /// The whole catalog. Add each new code here and to the JSON schema.
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 11] = [
         Self::CliUsage,
         Self::CliNotImplemented,
+        Self::CliUnreadableSource,
+        Self::CliUnwritableSource,
+        Self::FmtNotCanonical,
         Self::ParseSyntax,
         Self::BindUnknownField,
         Self::TypeOutOfRange,
@@ -78,6 +87,9 @@ impl Code {
         match self {
             Self::CliUsage => ("GX-CLI-001", Phase::Cli, InvalidProgram),
             Self::CliNotImplemented => ("GX-CLI-002", Phase::Cli, Unsupported),
+            Self::CliUnreadableSource => ("GX-CLI-003", Phase::Cli, InvalidProgram),
+            Self::CliUnwritableSource => ("GX-CLI-004", Phase::Cli, RunFailed),
+            Self::FmtNotCanonical => ("GX-FMT-001", Phase::Cli, InvalidProgram),
             Self::ParseSyntax => ("GX-PARSE-001", Phase::Parse, InvalidProgram),
             Self::BindUnknownField => ("GX-BIND-001", Phase::Bind, InvalidProgram),
             Self::TypeOutOfRange => ("GX-TYPE-001", Phase::Typecheck, InvalidProgram),

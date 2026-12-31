@@ -1,5 +1,7 @@
 mod cli;
+mod fmt;
 
+use std::ffi::OsString;
 use std::io::{self, Write};
 use std::process;
 
@@ -7,10 +9,7 @@ use geox::diagnostics::{ExitCode, Report};
 use serde_json::{Map, Value};
 
 fn main() -> process::ExitCode {
-    let args: Vec<String> = std::env::args_os()
-        .skip(1)
-        .map(|arg| arg.to_string_lossy().into_owned())
-        .collect();
+    let args: Vec<OsString> = std::env::args_os().skip(1).collect();
     run(&args)
         // The output stream failed, so the exit code is all that is left.
         .unwrap_or(ExitCode::Internal)
@@ -19,7 +18,7 @@ fn main() -> process::ExitCode {
 
 /// Executes the command and prints its result. In JSON mode stdout gets one
 /// object. In text mode stdout gets the result or stderr gets the diagnostics.
-fn run(args: &[String]) -> io::Result<ExitCode> {
+fn run(args: &[OsString]) -> io::Result<ExitCode> {
     let (report, success) = match cli::execute(args) {
         Ok(success) => (Report::new(Vec::new()), Some(success)),
         Err(report) => (report, None),

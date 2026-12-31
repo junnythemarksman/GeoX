@@ -82,8 +82,33 @@ fn check_invariants(source: &str, lexed: &Lexed) {
     assert_eq!(errors.next(), None, "an error is outside all tokens");
 }
 
+/// Tokens and comments cover everything but whitespace, in order.
+fn check_comments(source: &str, lexed: &Lexed) {
+    let tokens = lexed.tokens.iter().map(|token| (token.span, false));
+    let comments = lexed.comments.iter().map(|span| (*span, true));
+    let mut items: Vec<_> = tokens.chain(comments).collect();
+    items.sort_by_key(|(span, _)| (span.start(), span.end()));
+    let mut previous_end = 0;
+    for (span, is_comment) in items {
+        let gap = &source[previous_end..span.start()];
+        let is_space = |c| matches!(c, ' ' | '\t' | '\r' | '\n');
+        assert!(
+            gap.chars().all(is_space),
+            "{gap:?} was dropped in {source:?}"
+        );
+        if is_comment {
+            let text = &source[span.start()..span.end()];
+            assert!(text.starts_with('#') && !text.contains(['\r', '\n']));
+            let rest = &source[span.end()..];
+            assert!(rest.is_empty() || rest.starts_with(['\r', '\n']));
+        }
+        previous_end = span.end();
+    }
+}
+
 fn lex_checked(source: &str) -> Lexed {
     let lexed = lex(source, FILE);
+    check_comments(source, &lexed);
     check_invariants(source, &lexed);
     lexed
 }

@@ -1,11 +1,13 @@
 //! Behavior of the built `geox` executable.
 
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 use serde_json::{json, Value};
 
-const UNIMPLEMENTED: [&str; 14] = [
-    "init", "doctor", "docs", "schema", "fmt", "check", "lint", "plan", "test", "preview", "run",
+const UNIMPLEMENTED: [&str; 13] = [
+    "init", "doctor", "docs", "schema", "check", "lint", "plan", "test", "preview", "run",
     "explain", "agent", "mcp",
 ];
 
@@ -69,13 +71,14 @@ fn version_json() {
 }
 
 #[test]
-fn help_lists_every_command_as_unimplemented() {
+fn help_lists_every_command() {
     let output = geox(&["--help"]);
     assert_eq!(output.status.code(), Some(0));
     let help = String::from_utf8(output.stdout).unwrap();
-    assert!(help.contains("not implemented"));
+    let (implemented, planned) = help.split_once("not implemented").unwrap();
+    assert!(implemented.contains("fmt [--check] <file>"));
     for command in UNIMPLEMENTED {
-        assert!(help.contains(command), "{command}");
+        assert!(planned.contains(command), "{command}");
     }
 
     let (status, report) = geox_json(&["--json", "--help"]);
@@ -97,15 +100,15 @@ fn unimplemented_commands_exit_3() {
 
 #[test]
 fn unimplemented_run_writes_no_output() {
-    let output = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("unimplemented-run.json");
-    std::fs::write(&output, "prior").unwrap();
+    let output = Path::new(env!("CARGO_TARGET_TMPDIR")).join("unimplemented-run.json");
+    fs::write(&output, "prior").unwrap();
     let path = output.to_str().unwrap();
     assert_failure(
         &["run", "main.geox", "--output", path, "--json"],
         3,
         "GX-CLI-002",
     );
-    assert_eq!(std::fs::read_to_string(&output).unwrap(), "prior");
+    assert_eq!(fs::read_to_string(&output).unwrap(), "prior");
 }
 
 #[test]
@@ -115,6 +118,10 @@ fn usage_errors_exit_2() {
         &["compile", "--json"],
         &["--verbose", "--json"],
         &["--version", "extra", "--json"],
+        &["fmt", "--json"],
+        &["fmt", "a.geox", "b.geox", "--json"],
+        &["fmt", "--write", "a.geox", "--json"],
+        &["--check", "fmt", "a.geox", "--json"],
     ] {
         assert_failure(args, 2, "GX-CLI-001");
     }
@@ -157,4 +164,156 @@ fn failed_stdout_write_exits_1() {
         .status()
         .unwrap();
     assert_eq!(status.code(), Some(1));
+}
+
+/// A new empty directory for one test.
+fn fresh_directory(name: &str) -> PathBuf {
+    let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+    let _ = fs::remove_dir_all(&path);
+    fs::create_dir(&path).unwrap();
+    path
+}
+
+const MESSY: &str = "from a|>sort b";
+const CANONICAL: &str = "from a\n|> sort b\n";
+
+#[test]
+fn fmt_rewrites_a_file_once() {
+    let directory = fresh_directory("fmt-rewrites");
+    let path = directory.join("main.geox");
+    let file = path.to_str().unwrap();
+    fs::write(&path, MESSY).unwrap();
+
+    for changed in [true, false] {
+        let (status, report) = geox_json(&["fmt", file, "--json"]);
+        assert_eq!(status, Some(0));
+        assert_eq!(
+            report,
+            json!({
+                "schema_version": 1,
+                "ok": true,
+                "diagnostics": [],
+                "fmt": {"file": file, "changed": changed}
+            })
+        );
+        assert_eq!(fs::read_to_string(&path).unwrap(), CANONICAL);
+    }
+    let output = geox(&["fmt", "--check", file]);
+    assert_eq!(output.status.code(), Some(0));
+    assert!(output.stderr.is_empty());
+    // No temporary file is left.
+    assert_eq!(fs::read_dir(&directory).unwrap().count(), 1);
+}
+
+#[test]
+fn fmt_check_reports_and_never_writes() {
+    let path = fresh_directory("fmt-check").join("main.geox");
+    let file = path.to_str().unwrap();
+    fs::write(&path, MESSY).unwrap();
+    for args in [
+        ["fmt", "--check", file, "--json"],
+        ["--json", "fmt", file, "--check"],
+    ] {
+        let report = assert_failure(&args, 2, "GX-FMT-001");
+        assert_eq!(
+            report["diagnostics"][0]["span"],
+            json!({"file": file, "start": 0, "end": MESSY.len()})
+        );
+        assert_eq!(fs::read_to_string(&path).unwrap(), MESSY);
+    }
+}
+
+#[test]
+fn fmt_leaves_a_malformed_file_unchanged() {
+    let path = fresh_directory("fmt-malformed").join("main.geox");
+    let file = path.to_str().unwrap();
+    for (bytes, start, end) in [
+        (&b"from a|>sort by"[..], 13, 15),
+        (b"from a # \xff\n", 9, 10),
+        (b"", 0, 0),
+    ] {
+        fs::write(&path, bytes).unwrap();
+        for args in [
+            &["fmt", file, "--json"][..],
+            &["fmt", "--check", file, "--json"],
+        ] {
+            let report = assert_failure(args, 2, "GX-PARSE-001");
+            assert_eq!(
+                report["diagnostics"][0]["span"],
+                json!({"file": file, "start": start, "end": end})
+            );
+            assert_eq!(fs::read(&path).unwrap(), bytes);
+        }
+    }
+}
+
+#[test]
+fn fmt_reports_an_unreadable_file() {
+    let directory = fresh_directory("fmt-unreadable");
+    for path in [directory.join("missing.geox"), directory] {
+        let file = path.to_str().unwrap();
+        assert_failure(&["fmt", file, "--json"], 2, "GX-CLI-003");
+    }
+    #[cfg(target_os = "linux")]
+    assert_failure(&["fmt", "/dev/zero", "--json"], 2, "GX-CLI-003");
+}
+
+#[test]
+fn fmt_takes_a_file_name_that_looks_like_an_option() {
+    let directory = fresh_directory("fmt-dashes");
+    fs::write(directory.join("--json"), MESSY).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_geox"))
+        .args(["fmt", "--", "--json"])
+        .current_dir(&directory)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0));
+    assert!(output.stdout.starts_with(b"`--json` is now"));
+    let written = fs::read_to_string(directory.join("--json")).unwrap();
+    assert_eq!(written, CANONICAL);
+}
+
+#[cfg(unix)]
+#[test]
+fn fmt_keeps_permissions_and_symbolic_links() {
+    use std::os::unix::fs::{symlink, PermissionsExt};
+    let directory = fresh_directory("fmt-link");
+    let target = directory.join("target.geox");
+    let link = directory.join("link.geox");
+    fs::write(&target, MESSY).unwrap();
+    fs::set_permissions(&target, fs::Permissions::from_mode(0o754)).unwrap();
+    symlink("target.geox", &link).unwrap();
+
+    let (status, _) = geox_json(&["fmt", link.to_str().unwrap(), "--json"]);
+    assert_eq!(status, Some(0));
+    assert_eq!(fs::read_link(&link).unwrap(), Path::new("target.geox"));
+    assert_eq!(fs::read_to_string(&target).unwrap(), CANONICAL);
+    let mode = fs::metadata(&target).unwrap().permissions().mode();
+    assert_eq!(mode & 0o7777, 0o754);
+}
+
+/// The superuser may write anywhere, so the test shows nothing there.
+#[cfg(unix)]
+#[test]
+fn fmt_respects_a_read_only_file_or_directory() {
+    use std::os::unix::fs::PermissionsExt;
+    let directory = fresh_directory("fmt-read-only");
+    let path = directory.join("main.geox");
+    let file = path.to_str().unwrap();
+    fs::write(&path, MESSY).unwrap();
+    for read_only in [&path, &directory] {
+        let before = fs::metadata(read_only).unwrap().permissions();
+        fs::set_permissions(read_only, fs::Permissions::from_mode(0o555)).unwrap();
+        let is_superuser = fs::OpenOptions::new().write(true).open(&path).is_ok()
+            && fs::File::create(directory.join("probe")).is_ok();
+        if !is_superuser {
+            assert_failure(&["fmt", file, "--json"], 5, "GX-CLI-004");
+            assert_eq!(fs::read_to_string(&path).unwrap(), MESSY);
+        }
+        fs::set_permissions(read_only, before).unwrap();
+        if is_superuser {
+            return;
+        }
+        assert_eq!(fs::read_dir(&directory).unwrap().count(), 1);
+    }
 }
