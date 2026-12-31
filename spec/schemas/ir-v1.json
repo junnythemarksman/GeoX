@@ -1,0 +1,423 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GeoX logical IR, version 1",
+  "description": "The ir field inside the plan field that geox plan adds to the report of diagnostics-v1.json when it succeeds. The definition named plan describes the whole plan field. spec/plan.md explains the meaning and the semantic hash. Any change to the IR has a new ir_version, so consumers must reject a version they do not know. New fields may appear in the plan field outside the IR.",
+  "type": "object",
+  "required": ["ir_version", "language", "root", "nodes"],
+  "properties": {
+    "ir_version": { "const": 1 },
+    "language": { "description": "The language version of the manifest.", "const": "0.1" },
+    "root": { "$ref": "#/$defs/node_id" },
+    "nodes": {
+      "description": "In execution order. The first node is the only scan, the input of every other node is the node before it, and the last node is the root.",
+      "type": "array",
+      "items": { "$ref": "#/$defs/node" },
+      "minItems": 1
+    }
+  },
+  "$defs": {
+    "plan": {
+      "description": "The value of the plan field.",
+      "type": "object",
+      "required": ["file", "semantic_hash", "ir", "effects", "requested_policy", "unknowns"],
+      "properties": {
+        "file": { "description": "The path as the user gave it.", "type": "string" },
+        "semantic_hash": {
+          "description": "The hash that spec/plan.md defines.",
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        },
+        "ir": { "$ref": "#" },
+        "effects": { "description": "Every effect of any node, once.", "$ref": "#/$defs/effects" },
+        "requested_policy": { "$ref": "#/$defs/requested_policy" },
+        "unknowns": {
+          "description": "What the plan cannot say. It gives no estimates.",
+          "type": "array",
+          "items": {
+            "enum": [
+              "dataset_availability",
+              "input_bytes",
+              "input_rows",
+              "output_rows",
+              "duration",
+              "backend_support"
+            ]
+          }
+        }
+      }
+    },
+    "requested_policy": {
+      "description": "What the manifest asks for. It permits nothing.",
+      "type": "object",
+      "required": [
+        "granted",
+        "read_roots",
+        "write_roots",
+        "network",
+        "max_input_bytes",
+        "max_output_rows",
+        "timeout_ms"
+      ],
+      "properties": {
+        "granted": {
+          "description": "Always false. The manifest only asks, and an operator decides.",
+          "const": false
+        },
+        "read_roots": {
+          "description": "Relative to the project directory with symbolic links resolved. A dot is the project directory. The text is for people, with control characters escaped.",
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "write_roots": {
+          "description": "In the form of read_roots.",
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "network": { "type": "boolean" },
+        "max_input_bytes": { "type": "integer", "minimum": 1 },
+        "max_output_rows": { "type": "integer", "minimum": 1 },
+        "timeout_ms": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "node_id": { "type": "string", "pattern": "^n[1-9][0-9]*$" },
+    "node": {
+      "oneOf": [
+        { "$ref": "#/$defs/scan" },
+        { "$ref": "#/$defs/filter" },
+        { "$ref": "#/$defs/derive" },
+        { "$ref": "#/$defs/select" },
+        { "$ref": "#/$defs/aggregate" },
+        { "$ref": "#/$defs/sort" }
+      ]
+    },
+    "scan": {
+      "description": "Reads the declared fields, which are its output.",
+      "type": "object",
+      "required": ["id", "input", "op", "dataset", "format", "output", "effects", "unspecified", "span"],
+      "properties": {
+        "id": { "$ref": "#/$defs/node_id" },
+        "input": { "type": "null" },
+        "op": { "const": "scan" },
+        "dataset": { "description": "The name in the manifest.", "type": "string" },
+        "format": { "enum": ["csv", "parquet"] },
+        "output": { "$ref": "#/$defs/output" },
+        "effects": { "$ref": "#/$defs/effects" },
+        "unspecified": { "$ref": "#/$defs/unspecified" },
+        "span": { "$ref": "#/$defs/span" }
+      }
+    },
+    "filter": {
+      "description": "Keeps the rows where the predicate is true. False and null do not pass.",
+      "type": "object",
+      "required": ["id", "input", "op", "predicate", "output", "effects", "unspecified", "span"],
+      "properties": {
+        "id": { "$ref": "#/$defs/node_id" },
+        "input": { "$ref": "#/$defs/node_id" },
+        "op": { "const": "filter" },
+        "predicate": { "$ref": "#/$defs/expr" },
+        "output": { "$ref": "#/$defs/output" },
+        "effects": { "$ref": "#/$defs/effects" },
+        "unspecified": { "$ref": "#/$defs/unspecified" },
+        "span": { "$ref": "#/$defs/span" }
+      }
+    },
+    "derive": {
+      "description": "Adds one field after the existing ones.",
+      "type": "object",
+      "required": ["id", "input", "op", "field", "value", "output", "effects", "unspecified", "span"],
+      "properties": {
+        "id": { "$ref": "#/$defs/node_id" },
+        "input": { "$ref": "#/$defs/node_id" },
+        "op": { "const": "derive" },
+        "field": { "$ref": "#/$defs/field" },
+        "value": { "$ref": "#/$defs/expr" },
+        "output": { "$ref": "#/$defs/output" },
+        "effects": { "$ref": "#/$defs/effects" },
+        "unspecified": { "$ref": "#/$defs/unspecified" },
+        "span": { "$ref": "#/$defs/span" }
+      }
+    },
+    "select": {
+      "description": "Keeps these fields in this order.",
+      "type": "object",
+      "required": ["id", "input", "op", "fields", "output", "effects", "unspecified", "span"],
+      "properties": {
+        "id": { "$ref": "#/$defs/node_id" },
+        "input": { "$ref": "#/$defs/node_id" },
+        "op": { "const": "select" },
+        "fields": { "type": "array", "items": {"$ref": "#/$defs/field"}, "minItems": 1 },
+        "output": { "$ref": "#/$defs/output" },
+        "effects": { "$ref": "#/$defs/effects" },
+        "unspecified": { "$ref": "#/$defs/unspecified" },
+        "span": { "$ref": "#/$defs/span" }
+      }
+    },
+    "aggregate": {
+      "description": "Makes one row for each group. The output holds the keys and then the aggregates.",
+      "type": "object",
+      "required": ["id", "input", "op", "keys", "aggregates", "output", "effects", "unspecified", "span"],
+      "properties": {
+        "id": { "$ref": "#/$defs/node_id" },
+        "input": { "$ref": "#/$defs/node_id" },
+        "op": { "const": "aggregate" },
+        "keys": { "type": "array", "items": {"$ref": "#/$defs/field"}, "minItems": 1 },
+        "aggregates": { "type": "array", "items": {"$ref": "#/$defs/aggregate_field"}, "minItems": 1 },
+        "output": { "$ref": "#/$defs/output" },
+        "effects": { "$ref": "#/$defs/effects" },
+        "unspecified": { "$ref": "#/$defs/unspecified" },
+        "span": { "$ref": "#/$defs/span" }
+      }
+    },
+    "sort": {
+      "description": "Orders the rows by the first key, then by the next one.",
+      "type": "object",
+      "required": ["id", "input", "op", "keys", "output", "effects", "unspecified", "span"],
+      "properties": {
+        "id": { "$ref": "#/$defs/node_id" },
+        "input": { "$ref": "#/$defs/node_id" },
+        "op": { "const": "sort" },
+        "keys": { "type": "array", "items": {"$ref": "#/$defs/sort_key"}, "minItems": 1 },
+        "output": { "$ref": "#/$defs/output" },
+        "effects": { "$ref": "#/$defs/effects" },
+        "unspecified": { "$ref": "#/$defs/unspecified" },
+        "span": { "$ref": "#/$defs/span" }
+      }
+    },
+    "aggregate_field": {
+      "type": "object",
+      "required": ["field", "value"],
+      "properties": {
+        "field": { "$ref": "#/$defs/field" },
+        "value": { "description": "A call of an aggregate function.", "$ref": "#/$defs/call" }
+      }
+    },
+    "sort_key": {
+      "type": "object",
+      "required": ["field", "direction"],
+      "properties": { "field": {"$ref": "#/$defs/field"}, "direction": {"enum": ["asc", "desc"]} }
+    },
+    "field_id": {
+      "description": "Names one field in the whole IR. A name can be used again after a node drops its first field, and the new field then has another ID.",
+      "type": "string",
+      "pattern": "^f[1-9][0-9]*$"
+    },
+    "field": {
+      "type": "object",
+      "required": ["id", "name"],
+      "properties": { "id": {"$ref": "#/$defs/field_id"}, "name": {"type": "string"} }
+    },
+    "output": {
+      "description": "The fields after the node, in order and with unique names.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "name", "type", "nullable"],
+        "properties": {
+          "id": { "$ref": "#/$defs/field_id" },
+          "name": { "type": "string" },
+          "type": { "$ref": "#/$defs/type" },
+          "nullable": { "$ref": "#/$defs/nullable" }
+        }
+      }
+    },
+    "type": {
+      "description": "Without a nullability mark, since nullable holds that.",
+      "type": "string",
+      "pattern": "^(Bool|Int64|Float64|String|Point<OGC:CRS84>|H3Cell<([0-9]|1[0-5])>)$"
+    },
+    "nullable": { "description": "True when the value can be null.", "type": "boolean" },
+    "effects": {
+      "description": "What a run needs. Writing the result is an effect of the run command and not of the plan.",
+      "type": "array",
+      "items": { "enum": ["dataset_read", "compute"] }
+    },
+    "unspecified": {
+      "description": "The points that the language leaves open and that can change the result of this node. spec/plan.md explains each one.",
+      "type": "array",
+      "items": {
+        "enum": [
+          "null_operand",
+          "integer_overflow",
+          "float_non_finite",
+          "nan_comparison",
+          "value_order",
+          "null_group_key",
+          "null_placement",
+          "sort_ties",
+          "order_after_sort"
+        ]
+      }
+    },
+    "span": {
+      "description": "The half-open range of UTF-8 byte offsets in the source file. For a scan it is the dataset name.",
+      "type": "object",
+      "required": ["start", "end"],
+      "properties": { "start": {"type": "integer", "minimum": 0}, "end": {"type": "integer", "minimum": 0} }
+    },
+    "expr": {
+      "description": "A typed expression. Parentheses in the source can nest this value about 1,300 JSON levels deep.",
+      "oneOf": [
+        { "$ref": "#/$defs/literal" },
+        { "$ref": "#/$defs/field_value" },
+        { "$ref": "#/$defs/call" },
+        { "$ref": "#/$defs/negate" },
+        { "$ref": "#/$defs/not" },
+        { "$ref": "#/$defs/compare" },
+        { "$ref": "#/$defs/and" },
+        { "$ref": "#/$defs/or" },
+        { "$ref": "#/$defs/arithmetic" }
+      ]
+    },
+    "literal": {
+      "description": "A constant.",
+      "type": "object",
+      "required": ["op", "value", "type", "nullable", "span"],
+      "properties": {
+        "op": { "const": "literal" },
+        "value": {
+          "description": "The type field says how to read it. An Int64 can need all 64 bits.",
+          "type": ["boolean", "number", "string"]
+        },
+        "type": { "$ref": "#/$defs/type" },
+        "nullable": { "$ref": "#/$defs/nullable" },
+        "span": { "$ref": "#/$defs/span" }
+      }
+    },
+    "field_value": {
+      "description": "The value of a field of the input row.",
+      "type": "object",
+      "required": ["op", "id", "name", "type", "nullable", "span"],
+      "properties": {
+        "op": { "const": "field" },
+        "id": { "$ref": "#/$defs/field_id" },
+        "name": { "type": "string" },
+        "type": { "$ref": "#/$defs/type" },
+        "nullable": { "$ref": "#/$defs/nullable" },
+        "span": { "$ref": "#/$defs/span" }
+      }
+    },
+    "call": {
+      "description": "A call of a builtin function.",
+      "type": "object",
+      "required": ["op", "function", "args", "type", "nullable", "span"],
+      "properties": {
+        "op": { "const": "call" },
+        "function": {
+          "description": "The operator_id that geox docs show gives.",
+          "enum": ["is_present", "point", "h3", "count_rows"]
+        },
+        "args": {
+          "description": "One for each parameter in the order of the signature.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/argument" }
+        },
+        "type": { "$ref": "#/$defs/type" },
+        "nullable": { "$ref": "#/$defs/nullable" },
+        "span": { "$ref": "#/$defs/span" }
+      }
+    },
+    "argument": {
+      "type": "object",
+      "required": ["name", "value", "runtime_range"],
+      "properties": {
+        "name": { "type": "string" },
+        "value": { "$ref": "#/$defs/expr" },
+        "runtime_range": {
+          "description": "The closed range that a run must check before the call. NaN and the infinities lie outside. Null when nothing is left to check.",
+          "anyOf": [{"$ref": "#/$defs/range"}, {"type": "null"}]
+        }
+      }
+    },
+    "range": {
+      "type": "object",
+      "required": ["min", "max"],
+      "properties": { "min": {"type": "integer"}, "max": {"type": "integer"} }
+    },
+    "negate": {
+      "description": "Unary minus.",
+      "type": "object",
+      "required": ["op", "value", "type", "nullable", "span"],
+      "properties": {
+        "op": { "const": "negate" },
+        "value": { "$ref": "#/$defs/expr" },
+        "type": { "$ref": "#/$defs/type" },
+        "nullable": { "$ref": "#/$defs/nullable" },
+        "span": { "$ref": "#/$defs/span" }
+      }
+    },
+    "not": {
+      "description": "Logical negation.",
+      "type": "object",
+      "required": ["op", "value", "type", "nullable", "span"],
+      "properties": {
+        "op": { "const": "not" },
+        "value": { "$ref": "#/$defs/expr" },
+        "type": { "$ref": "#/$defs/type" },
+        "nullable": { "$ref": "#/$defs/nullable" },
+        "span": { "$ref": "#/$defs/span" }
+      }
+    },
+    "compare": {
+      "description": "Compares two values of one type.",
+      "type": "object",
+      "required": ["op", "comparison", "left", "right", "type", "nullable", "span"],
+      "properties": {
+        "op": { "const": "compare" },
+        "comparison": { "enum": ["eq", "not_eq", "lt", "lt_eq", "gt", "gt_eq"] },
+        "left": { "$ref": "#/$defs/expr" },
+        "right": { "$ref": "#/$defs/expr" },
+        "type": { "$ref": "#/$defs/type" },
+        "nullable": { "$ref": "#/$defs/nullable" },
+        "span": { "$ref": "#/$defs/span" }
+      }
+    },
+    "and": {
+      "description": "No operand is itself an and.",
+      "type": "object",
+      "required": ["op", "operands", "type", "nullable", "span"],
+      "properties": {
+        "op": { "const": "and" },
+        "operands": { "type": "array", "items": {"$ref": "#/$defs/expr"}, "minItems": 2 },
+        "type": { "$ref": "#/$defs/type" },
+        "nullable": { "$ref": "#/$defs/nullable" },
+        "span": { "$ref": "#/$defs/span" }
+      }
+    },
+    "or": {
+      "description": "No operand is itself an or.",
+      "type": "object",
+      "required": ["op", "operands", "type", "nullable", "span"],
+      "properties": {
+        "op": { "const": "or" },
+        "operands": { "type": "array", "items": {"$ref": "#/$defs/expr"}, "minItems": 2 },
+        "type": { "$ref": "#/$defs/type" },
+        "nullable": { "$ref": "#/$defs/nullable" },
+        "span": { "$ref": "#/$defs/span" }
+      }
+    },
+    "arithmetic": {
+      "description": "Applies the steps in turn to the first value, whatever their usual precedence. All values have the type of the result.",
+      "type": "object",
+      "required": ["op", "first", "steps", "type", "nullable", "span"],
+      "properties": {
+        "op": { "const": "arithmetic" },
+        "first": { "$ref": "#/$defs/expr" },
+        "steps": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["operator", "value"],
+            "properties": {
+              "operator": { "enum": ["add", "sub", "mul", "div"] },
+              "value": { "$ref": "#/$defs/expr" }
+            }
+          },
+          "minItems": 1
+        },
+        "type": { "$ref": "#/$defs/type" },
+        "nullable": { "$ref": "#/$defs/nullable" },
+        "span": { "$ref": "#/$defs/span" }
+      }
+    }
+  }
+}

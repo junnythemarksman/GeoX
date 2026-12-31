@@ -7,6 +7,8 @@
 //! the parser limits those. An expression is at most about 1,100 nodes deep.
 //! Code that walks a tree, including the derived traits, may therefore recurse.
 
+use serde::Serialize;
+
 use crate::diagnostics::Span;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -59,7 +61,8 @@ pub struct SortKey {
     pub span: Span,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum SortDirection {
     Asc,
     Desc,
@@ -116,7 +119,8 @@ pub struct NamedArg {
     pub span: Span,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum CompareOp {
     Eq,
     NotEq,

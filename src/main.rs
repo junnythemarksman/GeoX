@@ -2,6 +2,7 @@ mod check;
 mod cli;
 mod docs;
 mod fmt;
+mod plan;
 
 use std::ffi::OsString;
 use std::io::{self, Write};

@@ -57,11 +57,12 @@
             "GX-MANIFEST-006",
             "GX-MANIFEST-007",
             "GX-MANIFEST-008",
-            "GX-MANIFEST-009"
+            "GX-MANIFEST-009",
+            "GX-PLAN-001"
           ]
         },
         "severity": { "enum": ["error", "warning"] },
-        "phase": { "enum": ["cli", "parse", "bind", "typecheck", "input", "manifest"] },
+        "phase": { "enum": ["cli", "parse", "bind", "typecheck", "input", "manifest", "plan"] },
         "message": {
           "description": "Text for people. The wording may change.",
           "type": "string"

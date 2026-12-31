@@ -3,7 +3,8 @@
 use std::path::Path;
 
 use geox::diagnostics::Diagnostic;
-use geox::semantics::{check, OutputField};
+use geox::manifest::Manifest;
+use geox::semantics::{check, OutputField, Program};
 use geox::syntax::lexer::decode;
 use geox::syntax::parser::parse;
 use serde_json::json;
@@ -11,15 +12,20 @@ use serde_json::json;
 use crate::cli::Success;
 use crate::fmt::read_source;
 
-/// Checks `file` against `geox.toml` in the current directory. Syntax errors
+/// The checked `file` and the `geox.toml` in the current directory. Syntax errors
 /// come alone, and so do manifest errors. No dataset is opened.
-pub fn run(file: &str) -> Result<Success, Vec<Diagnostic>> {
+pub fn load(file: &str) -> Result<(Program, Manifest), Vec<Diagnostic>> {
     let (_, bytes) = read_source(file)?;
     let source = decode(&bytes, file).map_err(|error| vec![error])?;
     let syntax = parse(source, file)?;
     let manifest = geox::manifest::load(Path::new("geox.toml"))?;
     let program = check(&syntax, &manifest, file)?;
+    Ok((program, manifest))
+}
 
+/// Lists the fields that the program returns.
+pub fn run(file: &str) -> Result<Success, Vec<Diagnostic>> {
+    let (program, _) = load(file)?;
     let output: Vec<(&str, String)> = program
         .output
         .iter()

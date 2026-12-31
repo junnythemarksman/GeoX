@@ -6,8 +6,8 @@ use std::process::{Command, Output};
 
 use serde_json::{json, Value};
 
-const UNIMPLEMENTED: [&str; 11] = [
-    "init", "doctor", "schema", "lint", "plan", "test", "preview", "run", "explain", "agent", "mcp",
+const UNIMPLEMENTED: [&str; 10] = [
+    "init", "doctor", "schema", "lint", "test", "preview", "run", "explain", "agent", "mcp",
 ];
 
 pub fn geox(args: &[&str]) -> Output {
@@ -43,7 +43,7 @@ fn version_text() {
     assert_eq!(
         String::from_utf8(output.stdout).unwrap(),
         format!(
-            "geox {}\ndiagnostics protocol: 1\nlanguage: not implemented\nIR: not implemented\n",
+            "geox {}\ndiagnostics protocol: 1\nlanguage: not implemented\nIR: 1\n",
             env!("CARGO_PKG_VERSION")
         )
     );
@@ -63,7 +63,7 @@ fn version_json() {
                 "compiler": env!("CARGO_PKG_VERSION"),
                 "diagnostics": 1,
                 "language": null,
-                "ir": null
+                "ir": 1
             }
         })
     );
@@ -78,6 +78,7 @@ fn help_lists_every_command() {
     assert!(implemented.contains("check <file>"));
     for usage in [
         "fmt [--check] <file>",
+        "plan <file>",
         "docs search <query>",
         "docs show <name>",
     ] {
@@ -101,7 +102,7 @@ fn unimplemented_commands_exit_3() {
             json!({"command": command})
         );
     }
-    assert_failure(&["--json", "plan", "main.geox"], 3, "GX-CLI-002");
+    assert_failure(&["--json", "run", "main.geox"], 3, "GX-CLI-002");
 }
 
 #[test]
@@ -131,6 +132,9 @@ fn usage_errors_exit_2() {
         &["check", "--json"],
         &["check", "a.geox", "b.geox", "--json"],
         &["check", "--check", "a.geox", "--json"],
+        &["plan", "--json"],
+        &["plan", "a.geox", "b.geox", "--json"],
+        &["plan", "--check", "a.geox", "--json"],
     ] {
         assert_failure(args, 2, "GX-CLI-001");
     }
@@ -139,10 +143,10 @@ fn usage_errors_exit_2() {
 #[test]
 fn text_mode_sends_diagnostics_to_stderr() {
     for (args, exit, code) in [
-        (&["plan", "main.geox"][..], 3, "error[GX-CLI-002]"),
+        (&["run", "main.geox"][..], 3, "error[GX-CLI-002]"),
         (&[], 2, "error[GX-CLI-001]"),
         // After `--`, `--json` is an operand and not the option.
-        (&["plan", "--", "--json"], 3, "error[GX-CLI-002]"),
+        (&["run", "--", "--json"], 3, "error[GX-CLI-002]"),
     ] {
         let output = geox(args);
         assert_eq!(output.status.code(), Some(exit), "{args:?}");
@@ -176,7 +180,7 @@ fn failed_stdout_write_exits_1() {
 }
 
 /// A new empty directory for one test.
-fn fresh_directory(name: &str) -> PathBuf {
+pub fn fresh_directory(name: &str) -> PathBuf {
     let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
     let _ = fs::remove_dir_all(&path);
     fs::create_dir(&path).unwrap();
@@ -328,7 +332,7 @@ fn fmt_respects_a_read_only_file_or_directory() {
 }
 
 /// A copy of the first-run project without any data file.
-fn project_without_data(name: &str) -> PathBuf {
+pub fn project_without_data(name: &str) -> PathBuf {
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/first-run");
     let directory = fresh_directory(name);
     for entry in fs::read_dir(fixtures).unwrap() {

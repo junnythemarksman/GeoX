@@ -9,6 +9,8 @@ mod check;
 
 use std::fmt;
 
+use serde::{Serialize, Serializer};
+
 pub use crate::syntax::ast::{CompareOp, SortDirection};
 
 use crate::diagnostics::Span;
@@ -71,6 +73,20 @@ impl fmt::Display for ValueType {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct FieldId(usize);
 
+/// The first declared field of the dataset is `f1`. The others follow in the
+/// order in which the manifest and then the program define them.
+impl fmt::Display for FieldId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "f{}", self.0 + 1)
+    }
+}
+
+impl Serialize for FieldId {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(self)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FieldDef {
     pub name: String,
@@ -82,6 +98,8 @@ pub struct FieldDef {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Program {
     pub dataset: String,
+    /// The dataset name in the source.
+    pub source_span: Span,
     /// The declared fields of the dataset in the order of the manifest.
     pub scan: Vec<FieldId>,
     pub stages: Vec<Stage>,
@@ -184,7 +202,8 @@ pub enum ExprKind {
     },
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum ArithmeticOp {
     Add,
     Sub,
