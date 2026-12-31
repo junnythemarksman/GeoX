@@ -37,6 +37,8 @@ pub enum Phase {
     Typecheck,
     /// Opening the input data and validating its contents.
     Input,
+    /// Loading the project manifest.
+    Manifest,
 }
 
 /// Every code GeoX can report. A published code never changes its meaning.
@@ -64,11 +66,29 @@ pub enum Code {
     SchemaDuplicateHeader,
     /// A coordinate in the input is outside its allowed range.
     DataCoordinateOutOfRange,
+    /// The manifest is missing, unreadable or too large.
+    ManifestUnreadable,
+    /// The manifest is not valid TOML.
+    ManifestSyntax,
+    /// A manifest key that GeoX does not define.
+    ManifestUnknownKey,
+    /// A required manifest key is absent.
+    ManifestMissingKey,
+    /// A manifest value of the wrong TOML type.
+    ManifestWrongType,
+    /// A language version, dataset format or field type that GeoX does not support.
+    ManifestUnsupportedValue,
+    /// A policy limit outside its range.
+    ManifestOutOfRange,
+    /// A project, dataset or field name that is not allowed.
+    ManifestInvalidName,
+    /// A manifest path that is malformed or not allowed by the project or its policy.
+    ManifestPath,
 }
 
 impl Code {
     /// The whole catalog. Add each new code here and to the JSON schema.
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 20] = [
         Self::CliUsage,
         Self::CliNotImplemented,
         Self::CliUnreadableSource,
@@ -80,6 +100,15 @@ impl Code {
         Self::TypeNullable,
         Self::SchemaDuplicateHeader,
         Self::DataCoordinateOutOfRange,
+        Self::ManifestUnreadable,
+        Self::ManifestSyntax,
+        Self::ManifestUnknownKey,
+        Self::ManifestMissingKey,
+        Self::ManifestWrongType,
+        Self::ManifestUnsupportedValue,
+        Self::ManifestOutOfRange,
+        Self::ManifestInvalidName,
+        Self::ManifestPath,
     ];
 
     const fn entry(self) -> (&'static str, Phase, ExitCode) {
@@ -96,6 +125,15 @@ impl Code {
             Self::TypeNullable => ("GX-TYPE-002", Phase::Typecheck, InvalidProgram),
             Self::SchemaDuplicateHeader => ("GX-SCHEMA-001", Phase::Input, RunFailed),
             Self::DataCoordinateOutOfRange => ("GX-DATA-001", Phase::Input, RunFailed),
+            Self::ManifestUnreadable => ("GX-MANIFEST-001", Phase::Manifest, InvalidProgram),
+            Self::ManifestSyntax => ("GX-MANIFEST-002", Phase::Manifest, InvalidProgram),
+            Self::ManifestUnknownKey => ("GX-MANIFEST-003", Phase::Manifest, InvalidProgram),
+            Self::ManifestMissingKey => ("GX-MANIFEST-004", Phase::Manifest, InvalidProgram),
+            Self::ManifestWrongType => ("GX-MANIFEST-005", Phase::Manifest, InvalidProgram),
+            Self::ManifestUnsupportedValue => ("GX-MANIFEST-006", Phase::Manifest, InvalidProgram),
+            Self::ManifestOutOfRange => ("GX-MANIFEST-007", Phase::Manifest, InvalidProgram),
+            Self::ManifestInvalidName => ("GX-MANIFEST-008", Phase::Manifest, InvalidProgram),
+            Self::ManifestPath => ("GX-MANIFEST-009", Phase::Manifest, InvalidProgram),
         }
     }
 
