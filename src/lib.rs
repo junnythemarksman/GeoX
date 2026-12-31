@@ -3,5 +3,5 @@
 
 pub mod diagnostics;
 pub mod manifest;
-pub mod syntax;
 pub mod registry;
+pub mod syntax;
