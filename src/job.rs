@@ -6,7 +6,8 @@
 //! the worker itself broke. The parent enforces the timeout by ending it.
 //!
 //! The worker copies the input into a table named `input` that has exactly the
-//! columns of [`Query::input_columns`] in that order, then disables file access
+//! columns of [`Query::input_columns`] in that order, named `c1`, `c2` and so
+//! on, so the SQL must address them by position. It then disables file access
 //! and locks the configuration before it runs any SQL of the query. It defines
 //! two functions for that SQL:
 //!

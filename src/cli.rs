@@ -5,6 +5,7 @@ use std::ffi::OsString;
 
 use geox::diagnostics::{Code, Diagnostic, Report, SCHEMA_VERSION};
 use geox::ir::IR_VERSION;
+use geox::manifest::LANGUAGE_VERSION;
 use serde_json::{json, Value};
 
 use crate::{check, docs, fmt, plan, run_command};
@@ -163,7 +164,7 @@ fn version() -> Success {
         text: format!(
             "geox {compiler}\n\
              diagnostics protocol: {SCHEMA_VERSION}\n\
-             language: not implemented\n\
+             language: {LANGUAGE_VERSION}\n\
              IR: {IR_VERSION}"
         ),
         field: (
@@ -171,7 +172,7 @@ fn version() -> Success {
             json!({
                 "compiler": compiler,
                 "diagnostics": SCHEMA_VERSION,
-                "language": null,
+                "language": LANGUAGE_VERSION,
                 "ir": IR_VERSION,
             }),
         ),

@@ -666,7 +666,6 @@ fn run_reports_static_errors_first() {
 }
 
 #[test]
-#[ignore = "sql::compile is not implemented yet"]
 fn run_writes_the_first_run_result() {
     let directory = first_run("run-first");
     let done = DONE.replace("[2,\"a\"]", "[\"822d57fffffffff\",2]");
@@ -705,7 +704,6 @@ fn run_writes_the_first_run_result() {
 }
 
 #[test]
-#[ignore = "sql::compile is not implemented yet"]
 fn a_failed_run_exits_with_the_code_of_its_diagnostic() {
     let directory = first_run("run-failed");
     let reply = r#"{"Failed":{"failure":"Coordinate","message":""}}"#;
@@ -724,7 +722,6 @@ fn a_failed_run_exits_with_the_code_of_its_diagnostic() {
 }
 
 #[test]
-#[ignore = "sql::compile is not implemented yet"]
 fn an_unspecified_program_is_not_run() {
     let directory = first_run("run-unspecified");
     let source = "from pings\n|> sort lon\n";
