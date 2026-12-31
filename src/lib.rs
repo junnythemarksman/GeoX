@@ -1,4 +1,4 @@
-//! The GeoX compiler library. So far it holds only the diagnostic protocol.
+//! The GeoX compiler library. It holds the diagnostic protocol and the syntax.
 
 pub mod diagnostics;
 pub mod syntax;
