@@ -15,6 +15,7 @@ The first compiler milestone takes the [fixture program](../fixtures/first-run/m
 
 | Condition | Code | CLI exit | Test observation |
 |---|---|---:|---|
+| Malformed syntax | GX-PARSE-001 | 2 | Static diagnostic spans the token found where another was expected. |
 | Unknown field | GX-BIND-001 | 2 | Static diagnostic spans the field token. |
 | Resolution 16 | GX-TYPE-001 | 2 | Static diagnostic spans the integer literal. |
 | Nullable coordinate passed to point | GX-TYPE-002 | 2 | Static diagnostic identifies the unrefined argument. |
@@ -25,8 +26,8 @@ The first compiler milestone takes the [fixture program](../fixtures/first-run/m
 
 | Roadmap issues | First acceptance check |
 |---|---|
-| GX-003, GX-004, GX-005, GX-014 | Lock the working backend combination. Parse the canonical program and reject the malformed program with a half-open UTF-8 byte span. |
-| GX-006 through GX-013 | Run static checks with the dataset file unavailable. Reject the three static errors above. Formatting preserves the typed plan. |
+| GX-003, GX-004, GX-005, GX-014 | Lock the working backend combination. Parse the canonical program and reject the malformed program with `GX-PARSE-001` and a half-open UTF-8 byte span. |
+| GX-006 through GX-013 | Run static checks with the dataset file unavailable. Reject the binding and type errors above. Formatting preserves the typed plan. |
 | GX-015 through GX-018 | Run the same pipeline on CSV, reordered CSV and Parquet. Compare against the checked-in expected records. Use the two-cell case for sorting and seeded output for failure tests. |
 | GX-019, GX-020 | Repeat the fixture run offline from a clean setup with preinstalled dependencies and record versions and reconciled row counts. |
 

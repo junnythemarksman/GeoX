@@ -37,7 +37,7 @@ invalid dataset. Each failure must leave any existing output intact.
 
 | Fixture | Expected rejection |
 | --- | --- |
-| `invalid-syntax.geox` | Missing closing parenthesis in `h3` |
+| `invalid-syntax.geox` | `GX-PARSE-001` for the missing closing parenthesis in `h3` |
 | `unknown-field.geox` | `GX-BIND-001` for undeclared `lng` |
 | `invalid-resolution.geox` | `GX-TYPE-001` for resolution 16 |
 | `nullable-input.geox` | `GX-TYPE-002` because `lon` can still be null |
