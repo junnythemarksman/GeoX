@@ -10,4 +10,5 @@ mod manifest;
 mod parser;
 mod plan;
 mod position;
+mod run;
 mod semantics;

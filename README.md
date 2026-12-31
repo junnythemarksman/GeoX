@@ -1,6 +1,6 @@
 # GeoX
 
-GeoX is a proposed declarative language for spatial programs written by AI agents and people. It is at the design stage and **has no compiler yet**. A `geox` command-line shell exists. It formats, checks and plans GeoX source files and shows the documentation of the builtin functions. It does not run GeoX programs.
+GeoX is a proposed declarative language for spatial programs written by AI agents and people. It is at an early stage. The `geox` command-line program formats, checks, plans and runs GeoX source files and shows the documentation of the builtin functions. It runs programs on a local DuckDB engine. The language, the types and the commands can still change.
 
 ## The problem
 
@@ -40,7 +40,7 @@ The count covers input events and does not measure unique people or visits.
 
 ## Status
 
-The repository holds a plan, a compiler contract, test fixtures and a backend experiment. The `geox` shell implements `geox fmt [--check] <file>`, which rewrites a file in the canonical layout. It also implements `geox check <file>`, which checks names and types against the `geox.toml` in the current directory without opening the data. `geox plan <file>` runs the same checks and prints the typed [logical plan](spec/plan.md) with its semantic hash. It also implements `geox docs search <query>` and `geox docs show <name>`, which work offline. They describe the proposed contract of each builtin function, and [this schema](spec/schemas/docs-v1.json) gives the shape of their JSON output. It reports every other planned command as not implemented. GeoX is a working name that has not been cleared.
+The repository holds a plan, a compiler contract, the `geox` program, its worker, test fixtures and two backend experiments. The program implements `geox fmt [--check] <file>`, which rewrites a file in the canonical layout. It also implements `geox check <file>`, which checks names and types against the `geox.toml` in the current directory without opening the data. `geox plan <file>` runs the same checks and prints the typed [logical plan](spec/plan.md) with its semantic hash. `geox run <file> --output <path>` executes the program and writes a JSON array. It also implements `geox docs search <query>` and `geox docs show <name>`, which work offline. They describe the proposed contract of each builtin function, and [this schema](spec/schemas/docs-v1.json) gives the shape of their JSON output. It reports every other planned command as not implemented. GeoX is a working name that has not been cleared.
 
 Apache-2.0 is the proposed license. No license has been granted, and there is no LICENSE file.
 
@@ -52,12 +52,50 @@ Apache-2.0 is the proposed license. No license has been granted, and there is no
 - The [plan description](spec/plan.md) defines the logical plan and its semantic hash.
 - The [compiler contract](spec/first-run.md) fixes the behavior of the example program and its diagnostic codes.
 - The [fixtures](fixtures/first-run/README.md) hold inputs, expected outputs and programs that must be rejected.
-- The [acceptance script](fixtures/first-run/acceptance.py) checks a GeoX command-line tool. The current build passes its `check` and `plan` steps and stops at `run`.
+- The [acceptance script](fixtures/first-run/acceptance.py) checks a GeoX command-line tool. It covers `check`, `plan` and `run`.
 - The [backend spike](spikes/duckdb-h3/README.md) tests DuckDB, its Spatial extension and a Rust H3 function on the fixtures.
+
+## Run the example
+
+`geox run` starts a second program named `geox-worker`, which holds the DuckDB engine. The other commands work without it. The setup below was written for Linux x86-64 and needs Rust. The script downloads the DuckDB library once and prints the folder that holds it.
+
+```sh
+scripts/setup-duckdb.sh
+GEOX_DUCKDB_LIB_DIR=/absolute/path/to/that/folder cargo build -p geox -p geox-worker
+```
+
+Run the example in its project folder. The folder for the result must exist.
+
+```sh
+cd fixtures/first-run
+mkdir -p out
+../../target/debug/geox run main.geox --output out/result.json
+```
+
+GeoX looks for `geox-worker` in the folder of the `geox` program. Set `GEOX_WORKER` to an absolute path to use another one. GeoX never searches the current directory or `PATH` for it, and it downloads nothing during a run.
+
+The [acceptance script](fixtures/first-run/acceptance.py) runs every fixture.
+
+```sh
+python3 fixtures/first-run/acceptance.py target/debug/geox
+```
+
+### What a run may do
+
+The person who runs the command grants the current directory and no network. The [policy](spec/manifest.md#policy) in `geox.toml` can only narrow that grant.
+
+- The dataset must lead into `policy.read_roots` and the result into `policy.write_roots` after all symbolic links are followed.
+- The result never replaces the source file, the manifest or a dataset of the manifest.
+- `max_input_bytes`, `max_output_rows` and `timeout_ms` stop a run that exceeds them.
+- The engine may use 1 GiB of memory and its reply may hold 64 MiB. These two limits are fixed.
+- The result is written to a temporary file and then renamed. A failed run leaves an existing file unchanged.
+- A program whose result the language does not define yet is refused with `GX-RUN-005`. One example is a sort that leaves ties. The [plan description](spec/plan.md#unspecified-points) lists these points.
+
+These checks do not make it safe to run hostile programs or data. The worker has the rights of the user who starts it, and no sandbox of the operating system confines it. Another process that changes links or folders during a run can still redirect a read or a write.
 
 ## Run the backend spike
 
-The spike is the only part of the repository that does the example's computation. It runs one fixed query from Python and does not read GeoX source. It has no policy sandbox or output publisher.
+The spike runs one fixed query from Python and does not read GeoX source. It has no policy sandbox or output publisher.
 
 Start in `spikes/duckdb-h3` on Linux x86-64. The one-time bootstrap needs network access, Python 3.12 with venv, Cargo and a linker.
 
@@ -83,7 +121,7 @@ The probe exits with an error if a dependency is missing or does not match the t
 These milestones are plans, and each one has to pass its release gate in the roadmap.
 
 1. The compiler backbone holds the parser, formatter, type checks and typed plan. These parts exist, but the milestone has not been signed off.
-2. The local vertical slice runs the example through DuckDB and H3 with policy limits and safe output publication.
+2. The local vertical slice runs the example through DuckDB and H3 with policy limits and safe output publication. `geox run` exists, but the milestone has not been signed off.
 3. The spatial alpha adds coordinate reference systems, geometry types, spatial joins and GeoParquet support.
 
 The [milestone section of the roadmap](GeoX_ROADMAP.md#12-milestones-and-release-gates) gives the full list and the gates.

@@ -20,6 +20,7 @@ use crate::diagnostics::{Code, Diagnostic, Location, Span};
 use crate::syntax::lexer::lex;
 use crate::syntax::token::TokenKind;
 
+pub(crate) use policy::resolve;
 use policy::{resolve_in_project, PathProblem};
 pub use policy::{GrantedPolicy, OperatorGrant, PolicyTerms, RequestedPolicy};
 

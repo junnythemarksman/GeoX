@@ -32,7 +32,7 @@ A path may name something that does not exist. Loading a manifest never opens a 
 
 ## Policy
 
-The policy in a manifest is a request and permits nothing. The operator states a separate grant outside the manifest. The policy in effect holds only the directories that lie in both, the smaller of each pair of limits, and network access only when both allow it.
+The policy in a manifest is a request and permits nothing. The operator states a separate grant outside the manifest. For `geox run` the operator is the person who starts it, and the grant is the project directory without network access. The policy in effect holds only the directories that lie in both, the smaller of each pair of limits, and network access only when both allow it.
 
 ## Checks at open time
 
