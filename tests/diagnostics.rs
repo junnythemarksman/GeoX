@@ -119,12 +119,24 @@ fn catalog_ids_phases_and_exits() {
     let expected = [
         ("GX-CLI-001", Phase::Cli, 2),
         ("GX-CLI-002", Phase::Cli, 3),
+        ("GX-CLI-003", Phase::Cli, 2),
+        ("GX-CLI-004", Phase::Cli, 5),
+        ("GX-FMT-001", Phase::Cli, 2),
         ("GX-PARSE-001", Phase::Parse, 2),
         ("GX-BIND-001", Phase::Bind, 2),
         ("GX-TYPE-001", Phase::Typecheck, 2),
         ("GX-TYPE-002", Phase::Typecheck, 2),
         ("GX-SCHEMA-001", Phase::Input, 5),
         ("GX-DATA-001", Phase::Input, 5),
+        ("GX-MANIFEST-001", Phase::Manifest, 2),
+        ("GX-MANIFEST-002", Phase::Manifest, 2),
+        ("GX-MANIFEST-003", Phase::Manifest, 2),
+        ("GX-MANIFEST-004", Phase::Manifest, 2),
+        ("GX-MANIFEST-005", Phase::Manifest, 2),
+        ("GX-MANIFEST-006", Phase::Manifest, 2),
+        ("GX-MANIFEST-007", Phase::Manifest, 2),
+        ("GX-MANIFEST-008", Phase::Manifest, 2),
+        ("GX-MANIFEST-009", Phase::Manifest, 2),
     ];
     let actual: Vec<_> = Code::ALL
         .iter()

@@ -1,0 +1,61 @@
+# The project manifest
+
+Every GeoX project has one manifest named `geox.toml`. It names the project, binds datasets to files and requests a policy. The directory that holds it is the project directory. The [first-run manifest](../fixtures/first-run/geox.toml) is a complete example.
+
+The file is TOML in UTF-8 and holds at most 1,048,576 bytes. GeoX rejects every key that this page does not list. Every listed key is required except `datasets`.
+
+## Keys
+
+| Key | TOML type | Accepted values |
+|---|---|---|
+| `project.name` | string | ASCII letters, digits, `_` and `-`, starting with a letter |
+| `project.language` | string | `"0.1"` |
+| `datasets.<name>.path` | string | a path inside one of the read roots |
+| `datasets.<name>.format` | string | `"csv"` or `"parquet"` |
+| `datasets.<name>.schema` | table | one entry for each declared field, such as `lon = "Float64?"` |
+| `policy.read_roots` | array of strings | paths inside the project directory |
+| `policy.write_roots` | array of strings | paths inside the project directory |
+| `policy.network` | boolean | either value |
+| `policy.max_input_bytes` | integer | 1 to 9223372036854775807 |
+| `policy.max_output_rows` | integer | 1 to 9223372036854775807 |
+| `policy.timeout_ms` | integer | 1 to 9223372036854775807 |
+
+Dataset and field names must be an `IDENT` of the [grammar](grammar.ebnf), because a program could not refer to any other name. Keywords such as `from` are therefore not allowed.
+
+A field type is `Bool`, `Int64`, `Float64` or `String`. A `?` after the type makes the field nullable.
+
+## Paths
+
+Paths are relative to the project directory. An absolute path and a path with a `..` component are always rejected. GeoX follows symbolic links and rejects a path that leads out of the project directory. A dataset path must also lead into one of the read roots after its links are followed.
+
+A path may name something that does not exist. Loading a manifest never opens a dataset, so `check` and `plan` can run without the data. A path is rejected when the file system refuses to resolve it. This happens when a parent directory cannot be searched.
+
+## Policy
+
+The policy in a manifest is a request and permits nothing. The operator states a separate grant outside the manifest. The policy in effect holds only the directories that lie in both, the smaller of each pair of limits, and network access only when both allow it.
+
+## Checks at open time
+
+Loading a manifest cannot settle the points below. The code that opens a file must check them.
+
+- Links and directories can change after loading. The path must be resolved again and the check must apply to the file that was opened.
+- The dataset path was checked against the requested roots. It must be checked against the granted roots, which can be narrower.
+- Hard links and mount points look like ordinary files and directories here. Only isolation by the operating system can confine them.
+- The file must exist, be a regular file, respect the size limit and match the declared format and schema.
+- A path is one literal file name. An engine that expands characters such as `*` must be stopped from doing so.
+
+## Errors
+
+Each error exits with 2. It spans the key or value at fault in `geox.toml`. A missing key spans the name of the table that lacks it. There is no span when a whole top-level table is missing or when the file cannot be read.
+
+| Code | Condition |
+|---|---|
+| GX-MANIFEST-001 | The manifest is missing, unreadable or too large. |
+| GX-MANIFEST-002 | The file is not valid TOML in UTF-8. Repeated keys are included. |
+| GX-MANIFEST-003 | A key is unknown. |
+| GX-MANIFEST-004 | A required key is missing. |
+| GX-MANIFEST-005 | A value has the wrong TOML type. |
+| GX-MANIFEST-006 | The language version, dataset format or field type is not supported. |
+| GX-MANIFEST-007 | A limit is out of range. |
+| GX-MANIFEST-008 | A project, dataset or field name is not allowed. |
+| GX-MANIFEST-009 | A path is malformed or not allowed. The `problem` field in `actual` says why. |

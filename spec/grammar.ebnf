@@ -14,7 +14,7 @@
 
    A source file is a sequence of bytes that must be valid UTF-8. The lexer
    reads it from left to right and takes the longest match at each position.
-   Whitespace and comments separate tokens and are otherwise dropped, so a
+   Whitespace and comments separate tokens and have no other meaning, so a
    line break never ends a stage. The lexer adds one EOF token whose span is
    the empty range at the file length.
    ====================================================================== *)
@@ -177,4 +177,29 @@ named_arg    = IDENT, ":", expression ;
    - an aggregate outside summarize, or a summarize expression that is not an
      aggregate
    - a repeated or colliding field in derive, select, summarize, by or sort
+
+
+   7. CANONICAL LAYOUT
+
+   geox fmt writes this layout. It changes only the whitespace between tokens
+   and comments and the spaces and tabs that end a comment. Every token and
+   comment keeps its text and its order. Redundant parentheses, an explicit
+   asc and the spelling of numbers therefore stay as written.
+
+   Lines        The from clause and each stage start a line without indent.
+                A stage stays on one line however long it is, unless a comment
+                lies inside it. Lines end with LF, and one LF ends the file.
+   Spaces       One space separates two tokens. There is no space
+                - before ")", "," and ":"
+                - after "("
+                - between the function name and the "(" of a call
+                - after a unary minus
+   Comments     A comment that follows a token on its line stays there after
+                one space. Any other comment has a line of its own.
+                Before a "|>", before from or at the end of the file that line
+                has no indent. Inside a stage it has an indent of four spaces,
+                and so does the token after any comment inside a stage.
+   Blank lines  One or more blank lines before a "|>" or before a comment
+                outside a stage become one. All other blank lines go, which
+                includes those at the start and the end of the file.
    ====================================================================== *)

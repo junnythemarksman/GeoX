@@ -37,6 +37,8 @@ pub enum Phase {
     Typecheck,
     /// Opening the input data and validating its contents.
     Input,
+    /// Loading the project manifest.
+    Manifest,
 }
 
 /// Every code GeoX can report. A published code never changes its meaning.
@@ -46,6 +48,12 @@ pub enum Code {
     CliUsage,
     /// The command is planned but this build does not implement it.
     CliNotImplemented,
+    /// The source file named on the command line cannot be read.
+    CliUnreadableSource,
+    /// The source file cannot be replaced. It is left unchanged.
+    CliUnwritableSource,
+    /// `geox fmt --check` found a file that is not in the canonical layout.
+    FmtNotCanonical,
     /// Malformed syntax.
     ParseSyntax,
     /// A field that the schema does not declare.
@@ -58,19 +66,49 @@ pub enum Code {
     SchemaDuplicateHeader,
     /// A coordinate in the input is outside its allowed range.
     DataCoordinateOutOfRange,
+    /// The manifest is missing, unreadable or too large.
+    ManifestUnreadable,
+    /// The manifest is not valid TOML.
+    ManifestSyntax,
+    /// A manifest key that GeoX does not define.
+    ManifestUnknownKey,
+    /// A required manifest key is absent.
+    ManifestMissingKey,
+    /// A manifest value of the wrong TOML type.
+    ManifestWrongType,
+    /// A language version, dataset format or field type that GeoX does not support.
+    ManifestUnsupportedValue,
+    /// A policy limit outside its range.
+    ManifestOutOfRange,
+    /// A project, dataset or field name that is not allowed.
+    ManifestInvalidName,
+    /// A manifest path that is malformed or not allowed by the project or its policy.
+    ManifestPath,
 }
 
 impl Code {
     /// The whole catalog. Add each new code here and to the JSON schema.
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 20] = [
         Self::CliUsage,
         Self::CliNotImplemented,
+        Self::CliUnreadableSource,
+        Self::CliUnwritableSource,
+        Self::FmtNotCanonical,
         Self::ParseSyntax,
         Self::BindUnknownField,
         Self::TypeOutOfRange,
         Self::TypeNullable,
         Self::SchemaDuplicateHeader,
         Self::DataCoordinateOutOfRange,
+        Self::ManifestUnreadable,
+        Self::ManifestSyntax,
+        Self::ManifestUnknownKey,
+        Self::ManifestMissingKey,
+        Self::ManifestWrongType,
+        Self::ManifestUnsupportedValue,
+        Self::ManifestOutOfRange,
+        Self::ManifestInvalidName,
+        Self::ManifestPath,
     ];
 
     const fn entry(self) -> (&'static str, Phase, ExitCode) {
@@ -78,12 +116,24 @@ impl Code {
         match self {
             Self::CliUsage => ("GX-CLI-001", Phase::Cli, InvalidProgram),
             Self::CliNotImplemented => ("GX-CLI-002", Phase::Cli, Unsupported),
+            Self::CliUnreadableSource => ("GX-CLI-003", Phase::Cli, InvalidProgram),
+            Self::CliUnwritableSource => ("GX-CLI-004", Phase::Cli, RunFailed),
+            Self::FmtNotCanonical => ("GX-FMT-001", Phase::Cli, InvalidProgram),
             Self::ParseSyntax => ("GX-PARSE-001", Phase::Parse, InvalidProgram),
             Self::BindUnknownField => ("GX-BIND-001", Phase::Bind, InvalidProgram),
             Self::TypeOutOfRange => ("GX-TYPE-001", Phase::Typecheck, InvalidProgram),
             Self::TypeNullable => ("GX-TYPE-002", Phase::Typecheck, InvalidProgram),
             Self::SchemaDuplicateHeader => ("GX-SCHEMA-001", Phase::Input, RunFailed),
             Self::DataCoordinateOutOfRange => ("GX-DATA-001", Phase::Input, RunFailed),
+            Self::ManifestUnreadable => ("GX-MANIFEST-001", Phase::Manifest, InvalidProgram),
+            Self::ManifestSyntax => ("GX-MANIFEST-002", Phase::Manifest, InvalidProgram),
+            Self::ManifestUnknownKey => ("GX-MANIFEST-003", Phase::Manifest, InvalidProgram),
+            Self::ManifestMissingKey => ("GX-MANIFEST-004", Phase::Manifest, InvalidProgram),
+            Self::ManifestWrongType => ("GX-MANIFEST-005", Phase::Manifest, InvalidProgram),
+            Self::ManifestUnsupportedValue => ("GX-MANIFEST-006", Phase::Manifest, InvalidProgram),
+            Self::ManifestOutOfRange => ("GX-MANIFEST-007", Phase::Manifest, InvalidProgram),
+            Self::ManifestInvalidName => ("GX-MANIFEST-008", Phase::Manifest, InvalidProgram),
+            Self::ManifestPath => ("GX-MANIFEST-009", Phase::Manifest, InvalidProgram),
         }
     }
 
