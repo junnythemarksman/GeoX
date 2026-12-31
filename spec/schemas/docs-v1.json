@@ -1,0 +1,107 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GeoX docs field, version 1",
+  "description": "The value of the docs field that geox docs search and geox docs show add to the report of diagnostics-v1.json when they succeed. New fields may appear without a new schema_version, so consumers must ignore fields they do not know.",
+  "oneOf": [{ "$ref": "#/$defs/search" }, { "$ref": "#/$defs/show" }],
+  "$defs": {
+    "search": {
+      "description": "The result of geox docs search.",
+      "type": "object",
+      "required": ["schema_version", "query", "results"],
+      "properties": {
+        "schema_version": { "const": 1 },
+        "query": { "description": "The query as given.", "type": "string" },
+        "results": {
+          "description": "The builtins whose documentation contains every word of the query, ignoring case. Those with a word in their name come first. The order is fixed for one compiler version. Empty when nothing matches.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/result" }
+        }
+      }
+    },
+    "result": {
+      "type": "object",
+      "required": ["name", "operator_id", "signature", "summary"],
+      "properties": {
+        "name": { "description": "The name to pass to geox docs show.", "type": "string" },
+        "operator_id": { "type": "string" },
+        "signature": { "type": "string" },
+        "summary": { "type": "string" }
+      }
+    },
+    "show": {
+      "description": "The result of geox docs show.",
+      "type": "object",
+      "required": ["schema_version", "status", "builtin"],
+      "properties": {
+        "schema_version": { "const": 1 },
+        "status": {
+          "description": "Text for people that says what this build supports.",
+          "type": "string"
+        },
+        "builtin": { "$ref": "#/$defs/builtin" }
+      }
+    },
+    "builtin": {
+      "type": "object",
+      "required": [
+        "name", "operator_id", "signature", "summary", "aggregate", "params", "result_type",
+        "null_behavior", "semantics", "diagnostics", "effects", "examples"
+      ],
+      "properties": {
+        "name": { "description": "The name that programs use.", "type": "string" },
+        "operator_id": {
+          "description": "The stable identifier. It never changes, even if the name does.",
+          "type": "string"
+        },
+        "signature": { "type": "string" },
+        "summary": { "type": "string" },
+        "aggregate": {
+          "description": "True when a call is allowed only as a summarize value.",
+          "type": "boolean"
+        },
+        "params": {
+          "description": "In positional order. Every parameter is required.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/param" }
+        },
+        "result_type": { "type": "string" },
+        "null_behavior": { "type": "string" },
+        "semantics": { "type": "array", "items": { "type": "string" } },
+        "diagnostics": {
+          "description": "The codes specific to this builtin. Errors that any call can have are not listed.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/builtin_diagnostic" }
+        },
+        "effects": {
+          "description": "What a call does besides returning its result. Empty when it does nothing else.",
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "examples": {
+          "description": "Complete GeoX programs.",
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string" }
+        }
+      }
+    },
+    "param": {
+      "type": "object",
+      "required": ["name", "type", "description"],
+      "properties": {
+        "name": { "type": "string" },
+        "type": { "description": "A ? at the end marks a nullable type.", "type": "string" },
+        "description": { "type": "string" }
+      }
+    },
+    "builtin_diagnostic": {
+      "type": "object",
+      "required": ["code", "phase", "condition"],
+      "properties": {
+        "code": { "description": "A code of diagnostics-v1.json.", "type": "string" },
+        "phase": { "description": "A phase of diagnostics-v1.json.", "type": "string" },
+        "condition": { "type": "string" }
+      }
+    }
+  }
+}

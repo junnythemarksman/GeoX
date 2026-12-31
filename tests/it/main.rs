@@ -2,9 +2,11 @@
 
 mod cli;
 mod diagnostics;
+mod docs;
 mod examples;
 mod format;
 mod lexer;
 mod manifest;
 mod parser;
 mod position;
+mod semantics;

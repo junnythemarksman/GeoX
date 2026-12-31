@@ -6,12 +6,11 @@ use std::process::{Command, Output};
 
 use serde_json::{json, Value};
 
-const UNIMPLEMENTED: [&str; 13] = [
-    "init", "doctor", "docs", "schema", "check", "lint", "plan", "test", "preview", "run",
-    "explain", "agent", "mcp",
+const UNIMPLEMENTED: [&str; 11] = [
+    "init", "doctor", "schema", "lint", "plan", "test", "preview", "run", "explain", "agent", "mcp",
 ];
 
-fn geox(args: &[&str]) -> Output {
+pub fn geox(args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_geox"))
         .args(args)
         .output()
@@ -19,7 +18,7 @@ fn geox(args: &[&str]) -> Output {
 }
 
 /// Runs a JSON-mode command. Parsing fails unless stdout is exactly one value.
-fn geox_json(args: &[&str]) -> (Option<i32>, Value) {
+pub fn geox_json(args: &[&str]) -> (Option<i32>, Value) {
     let output = geox(args);
     assert!(output.stderr.is_empty(), "{args:?} wrote to stderr");
     let report: Value = serde_json::from_slice(&output.stdout).unwrap();
@@ -27,7 +26,7 @@ fn geox_json(args: &[&str]) -> (Option<i32>, Value) {
     (output.status.code(), report)
 }
 
-fn assert_failure(args: &[&str], exit: i32, code: &str) -> Value {
+pub fn assert_failure(args: &[&str], exit: i32, code: &str) -> Value {
     let (status, report) = geox_json(args);
     assert_eq!(status, Some(exit), "{args:?}");
     assert_eq!(report["ok"], false);
@@ -76,7 +75,14 @@ fn help_lists_every_command() {
     assert_eq!(output.status.code(), Some(0));
     let help = String::from_utf8(output.stdout).unwrap();
     let (implemented, planned) = help.split_once("not implemented").unwrap();
-    assert!(implemented.contains("fmt [--check] <file>"));
+    assert!(implemented.contains("check <file>"));
+    for usage in [
+        "fmt [--check] <file>",
+        "docs search <query>",
+        "docs show <name>",
+    ] {
+        assert!(implemented.contains(usage), "{usage}");
+    }
     for command in UNIMPLEMENTED {
         assert!(planned.contains(command), "{command}");
     }
@@ -95,7 +101,7 @@ fn unimplemented_commands_exit_3() {
             json!({"command": command})
         );
     }
-    assert_failure(&["--json", "check", "main.geox"], 3, "GX-CLI-002");
+    assert_failure(&["--json", "plan", "main.geox"], 3, "GX-CLI-002");
 }
 
 #[test]
@@ -122,6 +128,9 @@ fn usage_errors_exit_2() {
         &["fmt", "a.geox", "b.geox", "--json"],
         &["fmt", "--write", "a.geox", "--json"],
         &["--check", "fmt", "a.geox", "--json"],
+        &["check", "--json"],
+        &["check", "a.geox", "b.geox", "--json"],
+        &["check", "--check", "a.geox", "--json"],
     ] {
         assert_failure(args, 2, "GX-CLI-001");
     }
@@ -130,10 +139,10 @@ fn usage_errors_exit_2() {
 #[test]
 fn text_mode_sends_diagnostics_to_stderr() {
     for (args, exit, code) in [
-        (&["check", "main.geox"][..], 3, "error[GX-CLI-002]"),
+        (&["plan", "main.geox"][..], 3, "error[GX-CLI-002]"),
         (&[], 2, "error[GX-CLI-001]"),
         // After `--`, `--json` is an operand and not the option.
-        (&["check", "--", "--json"], 3, "error[GX-CLI-002]"),
+        (&["plan", "--", "--json"], 3, "error[GX-CLI-002]"),
     ] {
         let output = geox(args);
         assert_eq!(output.status.code(), Some(exit), "{args:?}");
@@ -315,5 +324,98 @@ fn fmt_respects_a_read_only_file_or_directory() {
             return;
         }
         assert_eq!(fs::read_dir(&directory).unwrap().count(), 1);
+    }
+}
+
+/// A copy of the first-run project without any data file.
+fn project_without_data(name: &str) -> PathBuf {
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/first-run");
+    let directory = fresh_directory(name);
+    for entry in fs::read_dir(fixtures).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().is_some_and(|e| e == "geox" || e == "toml") {
+            fs::copy(&path, directory.join(path.file_name().unwrap())).unwrap();
+        }
+    }
+    directory
+}
+
+fn check_json(directory: &Path, file: &str) -> (Option<i32>, Value) {
+    let output = Command::new(env!("CARGO_BIN_EXE_geox"))
+        .args(["check", file, "--json"])
+        .current_dir(directory)
+        .output()
+        .unwrap();
+    assert!(output.stderr.is_empty());
+    let report = serde_json::from_slice(&output.stdout).unwrap();
+    (output.status.code(), report)
+}
+
+#[test]
+fn check_accepts_the_first_run_program_without_its_data() {
+    let directory = project_without_data("check-valid");
+    let (status, report) = check_json(&directory, "main.geox");
+    assert_eq!(status, Some(0), "{report}");
+    assert_eq!(
+        report,
+        json!({
+            "schema_version": 1,
+            "ok": true,
+            "diagnostics": [],
+            "check": {
+                "file": "main.geox",
+                "dataset": "pings",
+                "output": [
+                    {"name": "cell", "type": "H3Cell<2>"},
+                    {"name": "events", "type": "Int64"}
+                ]
+            }
+        })
+    );
+    // Opening a pipe that nobody writes to would block forever.
+    #[cfg(unix)]
+    {
+        let made = Command::new("mkfifo")
+            .arg(directory.join("pings.csv"))
+            .status();
+        assert!(made.unwrap().success());
+        assert_eq!(check_json(&directory, "main.geox").0, Some(0));
+    }
+}
+
+#[test]
+fn check_rejects_the_invalid_first_run_programs() {
+    let directory = project_without_data("check-invalid");
+    for (file, code, text) in [
+        ("invalid-resolution.geox", "GX-TYPE-001", "16"),
+        ("unknown-field.geox", "GX-BIND-001", "lng"),
+        ("nullable-input.geox", "GX-TYPE-002", "lon"),
+        ("invalid-syntax.geox", "GX-PARSE-001", "|>"),
+    ] {
+        let (status, report) = check_json(&directory, file);
+        assert_eq!(status, Some(2), "{file}");
+        let diagnostics = report["diagnostics"].as_array().unwrap();
+        assert_eq!(diagnostics.len(), 1, "{report}");
+        assert_eq!(diagnostics[0]["code"], code);
+        assert_eq!(diagnostics[0]["fixes"], json!([]));
+        let span = &diagnostics[0]["span"];
+        assert_eq!(span["file"], file);
+        let source = fs::read_to_string(directory.join(file)).unwrap();
+        let offset = |key: &str| usize::try_from(span[key].as_u64().unwrap()).unwrap();
+        assert_eq!(&source[offset("start")..offset("end")], text, "{file}");
+    }
+}
+
+#[test]
+fn check_needs_a_source_file_and_a_manifest() {
+    let directory = project_without_data("check-missing");
+    for (file, code) in [
+        ("missing.geox", "GX-CLI-003"),
+        ("main.geox", "GX-MANIFEST-001"),
+    ] {
+        let _ = fs::remove_file(directory.join("geox.toml"));
+        let (status, report) = check_json(&directory, file);
+        assert_eq!(status, Some(2));
+        assert_eq!(report["diagnostics"][0]["code"], code);
     }
 }

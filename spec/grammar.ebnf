@@ -164,7 +164,8 @@ named_arg    = IDENT, ":", expression ;
    6. LATER SEMANTIC CHECKS
 
    The parser accepts the cases below. The binder or type checker decides
-   them. A code is named where spec/first-run.md defines one.
+   them. A code is named where spec/first-run.md defines one. The rules and
+   the other codes are in spec/types.md.
 
    - an unknown field (GX-BIND-001)
    - an H3 resolution outside 0 to 15 (GX-TYPE-001)
