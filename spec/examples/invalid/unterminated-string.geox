@@ -1,0 +1,3 @@
+from pings
+|> derive text = "open
+|> sort lon

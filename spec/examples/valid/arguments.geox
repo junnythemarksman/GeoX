@@ -1,0 +1,4 @@
+from pings
+|> derive nested = h3(point(lon: lon, lat: lat), resolution: 2)
+|> derive named = h3(resolution: 1 + 1, position: nested)
+|> derive positional = point(lon, (lat))

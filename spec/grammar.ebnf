@@ -1,0 +1,180 @@
+(* GeoX grammar for the v0.1 slice
+
+   This file is normative. The notation is ISO/IEC 14977 EBNF with underscores
+   allowed in names. Names in capitals are tokens. A quoted word or symbol in
+   section 2 is also one token. Text between question marks is described in
+   words.
+
+   Examples with their expected error spans are in spec/examples.
+*)
+
+
+(* ======================================================================
+   1. LEXICAL GRAMMAR
+
+   A source file is a sequence of bytes that must be valid UTF-8. The lexer
+   reads it from left to right and takes the longest match at each position.
+   Whitespace and comments separate tokens and are otherwise dropped, so a
+   line break never ends a stage. The lexer adds one EOF token whose span is
+   the empty range at the file length.
+   ====================================================================== *)
+
+token        = keyword | IDENT | INTEGER | FLOAT | STRING | symbol ;
+
+symbol       = "|>" | "==" | "!=" | "<=" | ">=" | "<" | ">" | "="
+             | "+" | "-" | "*" | "/" | "(" | ")" | "," | ":" ;
+
+(* Keywords are lowercase, case-sensitive and reserved everywhere. The word
+   null is reserved but no rule uses it. Builtin names such as point, h3,
+   count and is_present are ordinary identifiers. *)
+keyword      = "from" | "filter" | "derive" | "select" | "summarize" | "by"
+             | "sort" | "asc" | "desc" | "or" | "and" | "not"
+             | "true" | "false" | "null" ;
+
+(* Identifiers are ASCII and case-sensitive. There is no quoted form. *)
+IDENT        = word - keyword ;
+word         = ( letter | "_" ), { word_char } ;
+word_char    = letter | digit | "_" ;
+
+(* A number has no sign. The minus in -1 is the unary operator.
+   A number must not be followed directly by a word_char. That makes 007,
+   1_000, 10km and 1e malformed. Neither .5 nor 1. is a number.
+   An INTEGER is at most 9223372036854775807, the largest Int64.
+   A FLOAT is rounded to the nearest Float64 with ties to even. It must not
+   round to infinity. *)
+INTEGER      = "0" | nonzero_digit, { digit } ;
+FLOAT        = INTEGER, ".", digit, { digit }, [ exponent ]
+             | INTEGER, exponent ;
+exponent     = ( "e" | "E" ), [ "+" | "-" ], digit, { digit } ;
+
+(* A string stays on one line. *)
+STRING       = '"', { string_char | escape }, '"' ;
+string_char  = ? any Unicode scalar value except U+0022, U+005C,
+                 U+0000 to U+001F and U+007F ? ;
+escape       = "\", ( '"' | "\" | "n" | "r" | "t" ) ;
+
+(* A carriage return is allowed only as the first half of CR LF. A byte order
+   mark is not whitespace. *)
+whitespace   = " " | ? U+0009 ? | newline ;
+newline      = ? U+000A ? | ? U+000D followed by U+000A ? ;
+comment      = "#", { ? any Unicode scalar value except U+000A and U+000D ? } ;
+
+letter       = ? A to Z or a to z in ASCII ? ;
+digit        = "0" | nonzero_digit ;
+nonzero_digit = "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" ;
+
+
+(* ======================================================================
+   2. SYNTACTIC GRAMMAR
+   ====================================================================== *)
+
+program      = "from", IDENT, { "|>", operation }, EOF ;
+
+operation    = filter | derive | select | summarize | sort ;
+filter       = "filter", expression ;
+derive       = "derive", assignment ;
+select       = "select", IDENT, { ",", IDENT } ;
+summarize    = "summarize", assignment, { ",", assignment },
+               "by", IDENT, { ",", IDENT } ;
+sort         = "sort", sort_key, { ",", sort_key } ;
+sort_key     = IDENT, [ "asc" | "desc" ] ;
+assignment   = IDENT, "=", expression ;
+
+(* Binding strength rises from or to unary minus. The operators or, and, +, -,
+   * and / group to the left. Comparisons do not chain. Because not is looser
+   than comparison, not a == b means not (a == b). *)
+expression   = and_expr, { "or", and_expr } ;
+and_expr     = not_expr, { "and", not_expr } ;
+not_expr     = [ "not" ], compare_expr ;
+compare_expr = additive, [ compare_op, additive ] ;
+compare_op   = "==" | "!=" | "<" | "<=" | ">" | ">=" ;
+additive     = multiply, { ( "+" | "-" ), multiply } ;
+multiply     = unary, { ( "*" | "/" ), unary } ;
+unary        = [ "-" ], primary ;
+primary      = literal | reference | "(", expression, ")" ;
+reference    = IDENT, [ "(", [ arguments ], ")" ] ;
+literal      = INTEGER | FLOAT | STRING | "true" | "false" ;
+
+(* Positional arguments come before named arguments. *)
+arguments    = expression, { ",", expression }, { ",", named_arg }
+             | named_arg, { ",", named_arg } ;
+named_arg    = IDENT, ":", expression ;
+
+
+(* ======================================================================
+   3. LOOKAHEAD
+
+   The grammar is unambiguous. One token of lookahead decides every choice
+   except the start of an argument. There IDENT can begin either form, so the
+   parser looks at two tokens. IDENT followed by ":" begins a named argument
+   and anything else begins a positional one. The parser takes the comma
+   before it makes this choice.
+
+   A reference is a call when "(" follows the IDENT and a field otherwise.
+
+
+   4. SYNTAX ERRORS
+
+   Every violation of sections 1 and 2 is GX-PARSE-001. The parser also
+   applies two rules that the EBNF does not express. They need no schema and
+   no function registry.
+
+   a. One call must not use the same argument name twice.
+   b. Parentheses of groups and calls nest at most 128 deep.
+
+   Spans are half-open UTF-8 byte ranges. Each error has the span below.
+
+   Unexpected token        that token, or the empty range at the file length
+                           when the token is EOF
+   Positional after named  the first token of the positional argument
+   Duplicate argument name the second IDENT with that name
+   Nesting too deep        the 129th open "("
+   Malformed number        the number and all word_chars directly after it
+   Number out of range     the number
+   Unterminated string     from the opening quote up to the next CR, LF or
+                           the end of the file
+   Unknown escape          the backslash and the character after it
+   Control character       that character, inside a closed string
+   Invalid characters      the longest run of positions where no token,
+                           whitespace or comment can start
+   Invalid UTF-8           the first byte that cannot be decoded
+
+   An unterminated string hides any other error inside it. Invalid UTF-8 is
+   reported alone.
+
+
+   5. RECOVERY
+
+   Every "|>" is a recovery point, because it never occurs inside a stage.
+   After an unexpected token the parser reports it, skips to the next "|>" at
+   or after that token and parses the following operation. It stops at EOF.
+   A stage therefore reports at most one unexpected token.
+
+   The lexer reads the whole file and reports each lexical error once. A bad
+   number or string then counts as a literal. A run of invalid characters
+   counts as an unexpected token that has already been reported.
+   After an error in argument order or a duplicate argument name the parser
+   continues in place. After an error in nesting depth it skips to the next
+   "|>".
+
+   Diagnostics are ordered by start offset. A program with any syntax error
+   does not reach the semantic checks.
+
+
+   6. LATER SEMANTIC CHECKS
+
+   The parser accepts the cases below. The binder or type checker decides
+   them. A code is named where spec/first-run.md defines one.
+
+   - an unknown field (GX-BIND-001)
+   - an H3 resolution outside 0 to 15 (GX-TYPE-001)
+   - a nullable coordinate passed to point (GX-TYPE-002)
+   - an unknown dataset or function
+   - an unknown or missing argument, too many arguments, or one parameter
+     given both by position and by name
+   - operand, argument and filter types
+   - a resolution that is not a compile-time integer
+   - an aggregate outside summarize, or a summarize expression that is not an
+     aggregate
+   - a repeated or colliding field in derive, select, summarize, by or sort
+   ====================================================================== *)

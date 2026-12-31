@@ -1,0 +1,101 @@
+//! Stable diagnostic codes with the phase and process exit code of each.
+
+use serde::Serialize;
+
+/// Process exit codes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum ExitCode {
+    Success = 0,
+    /// An unexpected failure of GeoX itself.
+    Internal = 1,
+    /// A syntax, binding, type, specification or command-line usage error.
+    InvalidProgram = 2,
+    /// Failed discovery or a capability this build does not have.
+    Unsupported = 3,
+    PolicyDenied = 4,
+    /// A failure while reading data or executing.
+    RunFailed = 5,
+    /// A limit was reached or the command was canceled.
+    LimitOrCanceled = 6,
+    TestsFailed = 7,
+}
+
+impl From<ExitCode> for std::process::ExitCode {
+    fn from(code: ExitCode) -> Self {
+        Self::from(code as u8)
+    }
+}
+
+/// The part of GeoX that reports a diagnostic.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Phase {
+    Cli,
+    Parse,
+    Bind,
+    Typecheck,
+    /// Opening the input data and validating its contents.
+    Input,
+}
+
+/// Every code GeoX can report. A published code never changes its meaning.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Code {
+    /// The command line is malformed.
+    CliUsage,
+    /// The command is planned but this build does not implement it.
+    CliNotImplemented,
+    /// Malformed syntax.
+    ParseSyntax,
+    /// A field that the schema does not declare.
+    BindUnknownField,
+    /// A literal outside the range its parameter accepts.
+    TypeOutOfRange,
+    /// A nullable value where a non-null one is required.
+    TypeNullable,
+    /// The input has two columns with the same name.
+    SchemaDuplicateHeader,
+    /// A coordinate in the input is outside its allowed range.
+    DataCoordinateOutOfRange,
+}
+
+impl Code {
+    /// The whole catalog. Add each new code here and to the JSON schema.
+    pub const ALL: [Self; 8] = [
+        Self::CliUsage,
+        Self::CliNotImplemented,
+        Self::ParseSyntax,
+        Self::BindUnknownField,
+        Self::TypeOutOfRange,
+        Self::TypeNullable,
+        Self::SchemaDuplicateHeader,
+        Self::DataCoordinateOutOfRange,
+    ];
+
+    const fn entry(self) -> (&'static str, Phase, ExitCode) {
+        use ExitCode::{InvalidProgram, RunFailed, Unsupported};
+        match self {
+            Self::CliUsage => ("GX-CLI-001", Phase::Cli, InvalidProgram),
+            Self::CliNotImplemented => ("GX-CLI-002", Phase::Cli, Unsupported),
+            Self::ParseSyntax => ("GX-PARSE-001", Phase::Parse, InvalidProgram),
+            Self::BindUnknownField => ("GX-BIND-001", Phase::Bind, InvalidProgram),
+            Self::TypeOutOfRange => ("GX-TYPE-001", Phase::Typecheck, InvalidProgram),
+            Self::TypeNullable => ("GX-TYPE-002", Phase::Typecheck, InvalidProgram),
+            Self::SchemaDuplicateHeader => ("GX-SCHEMA-001", Phase::Input, RunFailed),
+            Self::DataCoordinateOutOfRange => ("GX-DATA-001", Phase::Input, RunFailed),
+        }
+    }
+
+    pub const fn as_str(self) -> &'static str {
+        self.entry().0
+    }
+
+    pub const fn phase(self) -> Phase {
+        self.entry().1
+    }
+
+    pub const fn exit_code(self) -> ExitCode {
+        self.entry().2
+    }
+}

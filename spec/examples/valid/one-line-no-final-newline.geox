@@ -1,0 +1,1 @@
+from pings|>filter is_present(lon)and is_present(lat)|>sort lon

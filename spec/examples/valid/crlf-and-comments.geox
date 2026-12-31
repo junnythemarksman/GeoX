@@ -1,0 +1,6 @@
+# A comment runs to the end of its line.
+from pings # 緯度 is allowed here
+
+	|> select
+	   lon, # A stage may span lines.
+	   lat

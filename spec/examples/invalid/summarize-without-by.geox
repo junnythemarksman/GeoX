@@ -1,0 +1,3 @@
+from pings
+|> summarize events = count()
+|> sort events

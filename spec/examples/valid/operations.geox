@@ -1,0 +1,6 @@
+from pings
+|> filter is_present(lon) and is_present(lat)
+|> derive shifted = lon + 1.5
+|> select lon, lat, shifted
+|> summarize count = count(), known = count(shifted) by lon, lat
+|> sort count desc, lon asc, lat

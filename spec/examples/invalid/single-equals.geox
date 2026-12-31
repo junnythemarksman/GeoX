@@ -1,0 +1,2 @@
+from pings
+|> filter lon = 0
