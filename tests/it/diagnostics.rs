@@ -44,7 +44,7 @@ fn fix() -> Fix {
 }
 
 fn schema() -> Value {
-    serde_json::from_str(include_str!("../spec/schemas/diagnostics-v1.json")).unwrap()
+    serde_json::from_str(include_str!("../../spec/schemas/diagnostics-v1.json")).unwrap()
 }
 
 fn strings(values: &Value) -> BTreeSet<&str> {
