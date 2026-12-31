@@ -48,7 +48,7 @@ def main():
             ("nullable-input.geox", "GX-TYPE-002"),
         ]:
             invoke("check", program, 2, code)
-        invoke("check", "invalid-syntax.geox", 2)
+        invoke("check", "invalid-syntax.geox", 2, "GX-PARSE-001")
 
         manifest = (project / "geox.toml").read_text()
         for dataset, expected in [

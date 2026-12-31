@@ -10,7 +10,7 @@
 
 > **North star:** Blood is the architectural and developer-experience reference, not a runtime dependency. GeoX should match its agent-first feedback philosophy and outperform general-purpose alternatives on measured geospatial tasks. No superiority or performance claim is established until independently reproducible benchmarks exist.
 
-This is a proposed plan for the owner and future contributors. No implementation, release, trademark clearance, GitHub configuration, or remote commit is represented as complete. The private repository was not readable from this session; inspect its actual state before following any bootstrap commands. The CLI, syntax, types, examples and performance goals below are design contracts to implement, not features available today.
+This is a proposed plan for the owner and future contributors. No implementation, release, trademark clearance, or GitHub configuration is represented as complete. The repository holds this plan, the first compiler contract, its fixtures and a backend spike, but no compiler yet. Inspect its current state before following any bootstrap commands. The CLI, syntax, types, examples and performance goals below are design contracts to implement, not features available today.
 
 **Preliminary verification (Linux x86-64).** The [backend spike](spikes/duckdb-h3/README.md) ran the first-run fixtures offline with DuckDB 1.4.3, Spatial and a resolution-2 h3o function. Canonical CSV, reordered CSV and Parquet produced the same cell counts. The two-cell case matched the independent h3-js reference. The GeoX compiler, production H3 adapter and clean-machine bootstrap remain open.
 
@@ -246,16 +246,19 @@ sort         = "sort", identifier, [ "asc" | "desc" ],
                { ",", identifier, [ "asc" | "desc" ] } ;
 expression   = or_expr ;
 or_expr      = and_expr, { "or", and_expr } ;
-and_expr     = compare_expr, { "and", compare_expr } ;
+and_expr     = not_expr, { "and", not_expr } ;
+not_expr     = [ "not" ], compare_expr ;
 compare_expr = additive, [ compare_op, additive ] ;
 additive     = multiply, { ("+" | "-"), multiply } ;
 multiply     = unary, { ("*" | "/"), unary } ;
-unary        = [ "not" | "-" ], primary ;
+unary        = [ "-" ], primary ;
 primary      = literal | identifier | call | "(", expression, ")" ;
 call         = identifier, "(", [ argument, { ",", argument } ], ")" ;
 argument     = [ identifier, ":" ], expression ;
 compare_op   = "==" | "!=" | "<" | "<=" | ">" | ">=" ;
 ```
+
+As in SQL, `not` binds more loosely than comparison, so `not a == b` means `not (a == b)`.
 
 Grammar implementation must define identifier/keyword rules, comments, escapes, numeric range, unit suffixes (phase-dependent), EOF handling, positional-before-named argument order, duplicate arguments and error recovery. Prefer a small handwritten lexer plus Pratt parser or a well-tested Rust parser crate. Decide after a two-day prototype. Define whitespace and line endings; use canonical formatting.
 
