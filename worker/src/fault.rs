@@ -1,0 +1,67 @@
+//! Why a job failed.
+
+use geox::job::Failure;
+
+pub type Outcome<T> = Result<T, Fault>;
+
+#[derive(Debug)]
+pub struct Fault {
+    pub failure: Failure,
+    pub message: String,
+}
+
+/// Start the messages that the worker itself raises inside a query, so that
+/// they can be told apart from errors of DuckDB.
+pub const COORDINATE_MARK: &str = "geox-coordinate: ";
+pub const SCHEMA_MARK: &str = "geox-schema: ";
+
+/// DuckDB can quote input lines of up to 2 MB in an error.
+const MAX_MESSAGE_CHARS: usize = 2000;
+
+impl Fault {
+    /// Control characters are escaped, because a message can quote the input
+    /// and may end up on a terminal.
+    pub fn new(failure: Failure, message: impl AsRef<str>) -> Self {
+        let mut chars = message.as_ref().chars();
+        let mut clean = String::new();
+        for char in chars.by_ref().take(MAX_MESSAGE_CHARS) {
+            if char.is_control() && char != '\n' {
+                clean.extend(char.escape_default());
+            } else {
+                clean.push(char);
+            }
+        }
+        if chars.next().is_some() {
+            clean.push_str("...");
+        }
+        Fault {
+            failure,
+            message: clean,
+        }
+    }
+
+    pub fn engine(message: impl AsRef<str>) -> Self {
+        Fault::new(Failure::Engine, message)
+    }
+
+    pub fn schema(message: impl AsRef<str>) -> Self {
+        Fault::new(Failure::Schema, message)
+    }
+
+    /// Classifies an error text of DuckDB. A mark counts only right after the
+    /// error type, where text quoted from the input cannot stand.
+    pub fn from_duckdb(text: &str) -> Self {
+        let raised = text.strip_prefix("Invalid Input Error: ").unwrap_or(text);
+        if let Some(message) = raised.strip_prefix(COORDINATE_MARK) {
+            Fault::new(Failure::Coordinate, message)
+        } else if let Some(message) = raised.strip_prefix(SCHEMA_MARK) {
+            Fault::new(Failure::Schema, message)
+        } else if text.starts_with("Out of Memory Error") {
+            Fault::new(Failure::Memory, text.lines().next().unwrap_or(text))
+        } else {
+            // What follows is advice on DuckDB options, which a user cannot set.
+            let end = text.find("\nPossible").unwrap_or(text.len());
+            Fault::engine(text[..end].trim_end())
+        }
+    }
+}
