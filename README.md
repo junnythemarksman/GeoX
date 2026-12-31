@@ -1,6 +1,6 @@
 # GeoX
 
-GeoX is a proposed declarative language for spatial programs written by AI agents and people. It is at the design stage and **has no compiler yet**. Nothing on this branch can run a GeoX program.
+GeoX is a proposed declarative language for spatial programs written by AI agents and people. It is at the design stage and **has no compiler yet**. A `geox` command-line shell exists. It prints its version and help but runs no GeoX programs.
 
 ## The problem
 
@@ -40,7 +40,7 @@ The count covers input events and does not measure unique people or visits.
 
 ## Status
 
-The repository holds a plan, a compiler contract, test fixtures and a backend experiment. The command-line tool `geox` is proposed and does not exist. GeoX is a working name that has not been cleared.
+The repository holds a plan, a compiler contract, test fixtures and a backend experiment. The `geox` shell reports every planned command as not implemented. GeoX is a working name that has not been cleared.
 
 Apache-2.0 is the proposed license. No license has been granted, and there is no LICENSE file.
 
