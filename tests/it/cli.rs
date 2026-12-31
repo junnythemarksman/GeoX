@@ -6,8 +6,8 @@ use std::process::{Command, Output};
 
 use serde_json::{json, Value};
 
-const UNIMPLEMENTED: [&str; 10] = [
-    "init", "doctor", "schema", "lint", "test", "preview", "run", "explain", "agent", "mcp",
+const UNIMPLEMENTED: [&str; 9] = [
+    "init", "doctor", "schema", "lint", "test", "preview", "explain", "agent", "mcp",
 ];
 
 pub fn geox(args: &[&str]) -> Output {
@@ -79,6 +79,7 @@ fn help_lists_every_command() {
     for usage in [
         "fmt [--check] <file>",
         "plan <file>",
+        "run <file> --output <path>",
         "docs search <query>",
         "docs show <name>",
     ] {
@@ -102,20 +103,7 @@ fn unimplemented_commands_exit_3() {
             json!({"command": command})
         );
     }
-    assert_failure(&["--json", "run", "main.geox"], 3, "GX-CLI-002");
-}
-
-#[test]
-fn unimplemented_run_writes_no_output() {
-    let output = Path::new(env!("CARGO_TARGET_TMPDIR")).join("unimplemented-run.json");
-    fs::write(&output, "prior").unwrap();
-    let path = output.to_str().unwrap();
-    assert_failure(
-        &["run", "main.geox", "--output", path, "--json"],
-        3,
-        "GX-CLI-002",
-    );
-    assert_eq!(fs::read_to_string(&output).unwrap(), "prior");
+    assert_failure(&["--json", "lint", "main.geox"], 3, "GX-CLI-002");
 }
 
 #[test]
@@ -143,10 +131,10 @@ fn usage_errors_exit_2() {
 #[test]
 fn text_mode_sends_diagnostics_to_stderr() {
     for (args, exit, code) in [
-        (&["run", "main.geox"][..], 3, "error[GX-CLI-002]"),
+        (&["lint", "main.geox"][..], 3, "error[GX-CLI-002]"),
         (&[], 2, "error[GX-CLI-001]"),
         // After `--`, `--json` is an operand and not the option.
-        (&["run", "--", "--json"], 3, "error[GX-CLI-002]"),
+        (&["lint", "--", "--json"], 3, "error[GX-CLI-002]"),
     ] {
         let output = geox(args);
         assert_eq!(output.status.code(), Some(exit), "{args:?}");

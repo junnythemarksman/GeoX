@@ -7,11 +7,11 @@ use geox::diagnostics::{Code, Diagnostic, Report, SCHEMA_VERSION};
 use geox::ir::IR_VERSION;
 use serde_json::{json, Value};
 
-use crate::{check, docs, fmt, plan};
+use crate::{check, docs, fmt, plan, run_command};
 
 /// The commands of roadmap section 6.1 that this build lacks.
-const PLANNED_COMMANDS: [&str; 10] = [
-    "init", "doctor", "schema", "lint", "test", "preview", "run", "explain", "agent", "mcp",
+const PLANNED_COMMANDS: [&str; 9] = [
+    "init", "doctor", "schema", "lint", "test", "preview", "explain", "agent", "mcp",
 ];
 
 /// The result of a successful command in both output forms.
@@ -53,12 +53,17 @@ pub fn execute(args: &[OsString]) -> Result<Success, Report> {
             let (file, _) = one_file("plan", args, None)?;
             plan::run(file).map_err(Report::new)
         }
+        ["run", ref args @ ..] => {
+            let (file, output) = file_and_output(args)?;
+            run_command::run(file, output).map_err(Report::new)
+        }
         ["docs", ref args @ ..] => docs_command(args),
         [command, ..] if PLANNED_COMMANDS.contains(&command) => {
             Err(Report::new(vec![Diagnostic {
                 actual: Some(json!({"command": command})),
                 hint: Some(
-                    "This build supports only --version, --help, fmt, check, plan and docs.".into(),
+                    "This build supports only --version, --help, fmt, check, plan, run and docs."
+                        .into(),
                 ),
                 ..Diagnostic::error(
                     Code::CliNotImplemented,
@@ -108,6 +113,24 @@ fn one_file<'a>(
             files.len()
         ))),
     }
+}
+
+/// Reads `<file> --output <path>` in any order. A path that starts with a dash
+/// needs `./` before it.
+fn file_and_output<'a>(args: &[&'a str]) -> Result<(&'a str, &'a str), Report> {
+    let options_end = args.iter().position(|arg| *arg == "--");
+    let options = &args[..options_end.unwrap_or(args.len())];
+    let Some(at) = options.iter().position(|arg| *arg == "--output") else {
+        return Err(usage_error("`run` needs `--output <path>`.".into()));
+    };
+    let output = match options.get(at + 1) {
+        Some(path) if !path.starts_with('-') => *path,
+        _ => return Err(usage_error("`--output` needs a path.".into())),
+    };
+    let rest = [&args[..at], &args[at + 2..]].concat();
+    // A second `--output` is an unknown option there.
+    let (file, _) = one_file("run", &rest, None)?;
+    Ok((file, output))
 }
 
 /// Reads `search [--] <query>` or `show [--] <name>`. Only an operand after
@@ -174,6 +197,12 @@ fn help() -> Success {
          \x20 plan <file>\n\
          \x20     Run the same checks and print the logical plan with its semantic\n\
          \x20     hash, effects and requested policy. The data is not opened.\n\
+         \x20 run <file> --output <path>\n\
+         \x20     Run the same checks, execute the program on its data with DuckDB\n\
+         \x20     and write the result as a JSON array. The policy of geox.toml\n\
+         \x20     applies. A failed run leaves an existing output file unchanged.\n\
+         \x20     GEOX_WORKER can hold the absolute path of the worker program,\n\
+         \x20     which is otherwise geox-worker beside geox.\n\
          \x20 docs search <query>\n\
          \x20     List the builtins whose documentation has every word of the\n\
          \x20     query. Quote a query of several words.\n\

@@ -170,7 +170,7 @@ const MAX_LINKS: usize = 40;
 ///
 /// Makes at most one or two file system calls for each component, and links
 /// add at most [`MAX_LINKS`] targets.
-fn resolve(base: &Path, path: &Path) -> io::Result<PathBuf> {
+pub(crate) fn resolve(base: &Path, path: &Path) -> io::Result<PathBuf> {
     let mut resolved = base.to_owned();
     let mut pending: VecDeque<OsString> = components(path);
     let mut links = 0;

@@ -3,6 +3,7 @@ mod cli;
 mod docs;
 mod fmt;
 mod plan;
+mod run_command;
 
 use std::ffi::OsString;
 use std::io::{self, Write};

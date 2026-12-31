@@ -12,7 +12,8 @@ default-members = ["."]
 
 [dependencies]
 serde = { version = "1.0.228", features = ["derive"] }
-serde_json = "1.0.149"
+# Without `float_roundtrip` a Float64 result could change in its last digit.
+serde_json = { version = "1.0.149", features = ["float_roundtrip"] }
 sha2 = { version = "0.11.3", default-features = false }
 toml = { version = "1.2.3", default-features = false, features = ["std", "parse"] }
 
