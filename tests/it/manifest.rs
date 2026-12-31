@@ -11,7 +11,7 @@ use geox::manifest::{
 };
 use serde_json::json;
 
-const FIXTURE: &str = include_str!("../fixtures/first-run/geox.toml");
+const FIXTURE: &str = include_str!("../../fixtures/first-run/geox.toml");
 
 /// An empty directory that belongs to one test, with links resolved.
 fn directory(test: &str) -> PathBuf {

@@ -11,7 +11,7 @@ use geox::syntax::parser::parse;
 /// The spans of each table row that names a program. A program that parses has
 /// a row without a span.
 fn expected_spans() -> BTreeMap<String, Vec<(usize, usize)>> {
-    let rows = include_str!("../spec/examples/README.md")
+    let rows = include_str!("../../spec/examples/README.md")
         .lines()
         .filter_map(|line| line.strip_prefix("| `")?.split_once(".geox` |"));
     let mut expected = BTreeMap::new();
