@@ -11,3 +11,4 @@ mod parser;
 mod plan;
 mod position;
 mod semantics;
+mod sql;

@@ -19,10 +19,10 @@ use crate::cli::{fresh_directory, project_without_data};
 const FIXTURE: &str = include_str!("../../fixtures/first-run/main.geox");
 
 /// Fields ending in `n` are nullable.
-const SCHEMA: &str = "b = \"Bool\"\ni = \"Int64\"\nf = \"Float64\"\ns = \"String\"\n\
+pub const SCHEMA: &str = "b = \"Bool\"\ni = \"Int64\"\nf = \"Float64\"\ns = \"String\"\n\
                       bn = \"Bool?\"\nin = \"Int64?\"\nfn = \"Float64?\"\nsn = \"String?\"\n";
 
-fn manifest_text(schema: &str) -> String {
+pub fn manifest_text(schema: &str) -> String {
     format!(
         "[project]\nname = \"test\"\nlanguage = \"0.1\"\n\
          [datasets.d]\npath = \"absent.csv\"\nformat = \"csv\"\n\
@@ -33,7 +33,7 @@ fn manifest_text(schema: &str) -> String {
 }
 
 /// `name` keeps tests that run at the same time apart.
-fn manifest(name: &str, text: &str) -> Manifest {
+pub fn manifest(name: &str, text: &str) -> Manifest {
     let path = fresh_directory(name).join("geox.toml");
     fs::write(&path, text).unwrap();
     load(&path).unwrap()
@@ -45,7 +45,7 @@ fn try_lower(manifest: &Manifest, source: &str) -> Result<Ir, Vec<Diagnostic>> {
     lower(&program, manifest, "t.geox")
 }
 
-fn ir(manifest: &Manifest, source: &str) -> Ir {
+pub fn ir(manifest: &Manifest, source: &str) -> Ir {
     try_lower(manifest, source).unwrap()
 }
 
