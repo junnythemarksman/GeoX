@@ -54,6 +54,8 @@ pub enum Code {
     CliUnwritableSource,
     /// `geox fmt --check` found a file that is not in the canonical layout.
     FmtNotCanonical,
+    /// `geox docs show` was given a name that no builtin has.
+    DocsUnknownName,
     /// Malformed syntax.
     ParseSyntax,
     /// A field that the schema does not declare.
@@ -88,12 +90,13 @@ pub enum Code {
 
 impl Code {
     /// The whole catalog. Add each new code here and to the JSON schema.
-    pub const ALL: [Self; 20] = [
+    pub const ALL: [Self; 21] = [
         Self::CliUsage,
         Self::CliNotImplemented,
         Self::CliUnreadableSource,
         Self::CliUnwritableSource,
         Self::FmtNotCanonical,
+        Self::DocsUnknownName,
         Self::ParseSyntax,
         Self::BindUnknownField,
         Self::TypeOutOfRange,
@@ -119,6 +122,7 @@ impl Code {
             Self::CliUnreadableSource => ("GX-CLI-003", Phase::Cli, InvalidProgram),
             Self::CliUnwritableSource => ("GX-CLI-004", Phase::Cli, RunFailed),
             Self::FmtNotCanonical => ("GX-FMT-001", Phase::Cli, InvalidProgram),
+            Self::DocsUnknownName => ("GX-DOCS-001", Phase::Cli, Unsupported),
             Self::ParseSyntax => ("GX-PARSE-001", Phase::Parse, InvalidProgram),
             Self::BindUnknownField => ("GX-BIND-001", Phase::Bind, InvalidProgram),
             Self::TypeOutOfRange => ("GX-TYPE-001", Phase::Typecheck, InvalidProgram),

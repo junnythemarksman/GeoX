@@ -6,12 +6,12 @@ use std::ffi::OsString;
 use geox::diagnostics::{Code, Diagnostic, Report, SCHEMA_VERSION};
 use serde_json::{json, Value};
 
-use crate::fmt;
+use crate::{docs, fmt};
 
 /// The commands of roadmap section 6.1 that this build lacks.
-const PLANNED_COMMANDS: [&str; 13] = [
-    "init", "doctor", "docs", "schema", "check", "lint", "plan", "test", "preview", "run",
-    "explain", "agent", "mcp",
+const PLANNED_COMMANDS: [&str; 12] = [
+    "init", "doctor", "schema", "check", "lint", "plan", "test", "preview", "run", "explain",
+    "agent", "mcp",
 ];
 
 /// The result of a successful command in both output forms.
@@ -45,10 +45,11 @@ pub fn execute(args: &[OsString]) -> Result<Success, Report> {
         ["--version" | "-V"] => Ok(version()),
         ["--help" | "-h"] => Ok(help()),
         ["fmt", ref args @ ..] => fmt_command(args),
+        ["docs", ref args @ ..] => docs_command(args),
         [command, ..] if PLANNED_COMMANDS.contains(&command) => {
             Err(Report::new(vec![Diagnostic {
                 actual: Some(json!({"command": command})),
-                hint: Some("This build supports only --version, --help and fmt.".into()),
+                hint: Some("This build supports only --version, --help, fmt and docs.".into()),
                 ..Diagnostic::error(
                     Code::CliNotImplemented,
                     format!("The command `{command}` is not implemented yet."),
@@ -87,6 +88,23 @@ fn fmt_command(args: &[&str]) -> Result<Success, Report> {
             "`fmt` takes one file, and {} were given.",
             files.len()
         ))),
+    }
+}
+
+/// Reads `search [--] <query>` or `show [--] <name>`. Only an operand after
+/// `--` may start with a dash.
+fn docs_command(args: &[&str]) -> Result<Success, Report> {
+    let (action, operand) = match *args {
+        [action, "--", operand] => (action, operand),
+        [action, operand] if !operand.starts_with('-') => (action, operand),
+        _ => ("", ""),
+    };
+    match action {
+        "search" if !operand.trim().is_empty() => Ok(docs::search_command(operand)),
+        "show" => docs::show_command(operand),
+        _ => Err(usage_error(
+            "`docs` takes `search` and one query that is not blank, or `show` and one name.".into(),
+        )),
     }
 }
 
@@ -131,6 +149,11 @@ fn help() -> Success {
          \x20 fmt [--check] <file>\n\
          \x20     Rewrite the file in the canonical layout. With --check, write\n\
          \x20     nothing and fail if the layout differs.\n\
+         \x20 docs search <query>\n\
+         \x20     List the builtins whose documentation has every word of the\n\
+         \x20     query. Quote a query of several words.\n\
+         \x20 docs show <name>\n\
+         \x20     Print the signature, rules and examples of one builtin.\n\
          \n\
          Planned commands, not implemented in this build:\n\
          \x20 {}",
