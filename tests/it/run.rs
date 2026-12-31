@@ -1,0 +1,739 @@
+//! `geox run` with a fake worker, which is a shell script. No test needs DuckDB.
+#![cfg(unix)]
+#![expect(
+    clippy::result_large_err,
+    reason = "the tests return the errors of the library"
+)]
+
+use std::ffi::OsStr;
+use std::fs;
+use std::os::unix::fs::{symlink, PermissionsExt};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::{Duration, Instant};
+
+use geox::diagnostics::{Diagnostic, Span};
+use geox::ir::Unspecified;
+use geox::job::{Column, ColumnType, OutputColumn, Query};
+use geox::manifest::{load, Manifest};
+use geox::run::{find_worker, refused, Counts, Run, MAX_REPLY_BYTES, MEMORY_LIMIT_BYTES};
+use geox::sql::Refusal;
+use serde_json::{json, Value};
+
+use crate::cli::{assert_failure, fresh_directory, project_without_data};
+
+const PRIOR: &str = "prior result";
+
+/// A successful reply that fits [`query`].
+const DONE: &str = r#"{"Done":{"rows":[[2,"a"]],"input_rows":3,"processed_rows":2,"groups":1}}"#;
+
+/// Writes an executable script. A child process writes it, because a file that
+/// another thread's new process still holds open cannot be executed.
+fn script(directory: &Path, body: &str) -> PathBuf {
+    let text = directory.join("worker.txt");
+    let worker = directory.join("fake-worker");
+    fs::write(
+        &text,
+        format!("#!/bin/sh\ncd '{}'\n{body}\n", directory.display()),
+    )
+    .unwrap();
+    let mut install = Command::new("install");
+    let status = install.args(["-m", "755"]).arg(&text).arg(&worker).status();
+    assert!(status.unwrap().success());
+    worker
+}
+
+/// A worker that reads its job and then sends `reply`.
+fn replies(reply: &str) -> String {
+    format!("cat > job.json\ncat <<'END'\n{reply}\nEND")
+}
+
+/// A test directory with a `project` that has a dataset and a prior result.
+struct Project {
+    directory: PathBuf,
+    root: PathBuf,
+}
+
+impl Project {
+    fn new(name: &str) -> Self {
+        let directory = fresh_directory(name).canonicalize().unwrap();
+        let root = directory.join("project");
+        fs::create_dir_all(root.join("out")).unwrap();
+        fs::create_dir(root.join("data")).unwrap();
+        fs::write(root.join("data/pings.csv"), "lon,lat\n1,2\n").unwrap();
+        fs::write(root.join("main.geox"), "from pings\n").unwrap();
+        fs::write(root.join("out/result.json"), PRIOR).unwrap();
+        let project = Self { directory, root };
+        project.limits(1000, 10, 20_000);
+        project
+    }
+
+    fn limits(&self, bytes: u64, rows: u64, timeout_ms: u64) {
+        let text = format!(
+            "[project]\nname = \"test\"\nlanguage = \"0.1\"\n\
+             [datasets.pings]\npath = \"data/pings.csv\"\nformat = \"csv\"\n\
+             [datasets.pings.schema]\nlon = \"Float64?\"\nlat = \"Float64?\"\n\
+             [datasets.other]\npath = \"data/other.csv\"\nformat = \"csv\"\n\
+             [datasets.other.schema]\nlon = \"Float64?\"\n\
+             [policy]\nread_roots = [\"data\"]\nwrite_roots = [\"out\", \"data\"]\n\
+             network = true\nmax_input_bytes = {bytes}\nmax_output_rows = {rows}\n\
+             timeout_ms = {timeout_ms}\n"
+        );
+        fs::write(self.root.join("geox.toml"), text).unwrap();
+    }
+
+    fn manifest(&self) -> Manifest {
+        load(&self.root.join("geox.toml")).unwrap()
+    }
+
+    fn execute(&self, manifest: &Manifest, output: &str, body: &str) -> Result<Counts, Diagnostic> {
+        self.execute_query(manifest, output, body, query())
+    }
+
+    fn execute_query(
+        &self,
+        manifest: &Manifest,
+        output: &str,
+        body: &str,
+        query: Query,
+    ) -> Result<Counts, Diagnostic> {
+        let worker = script(&self.directory, body);
+        Run {
+            project: &self.root,
+            manifest,
+            dataset: manifest.dataset("pings").unwrap(),
+            source: "main.geox",
+            output,
+            worker: &worker,
+        }
+        .execute(query)
+    }
+
+    /// Runs `body` and expects `code`, the prior result and no leftover file.
+    fn fails(&self, body: &str, code: &str) -> Diagnostic {
+        let error = self
+            .execute(&self.manifest(), "out/result.json", body)
+            .unwrap_err();
+        assert_eq!(error.code.as_str(), code, "{body}: {error}");
+        self.assert_untouched();
+        error
+    }
+
+    fn assert_untouched(&self) {
+        assert_eq!(self.read("out/result.json"), PRIOR);
+        assert_eq!(fs::read_dir(self.root.join("out")).unwrap().count(), 1);
+    }
+
+    fn read(&self, file: &str) -> String {
+        fs::read_to_string(self.root.join(file)).unwrap()
+    }
+}
+
+fn column(name: &str, ty: ColumnType) -> Column {
+    let name = name.into();
+    Column { name, ty }
+}
+
+fn output_column(name: &str, json: bool) -> OutputColumn {
+    let name = name.into();
+    OutputColumn { name, json }
+}
+
+fn query() -> Query {
+    Query {
+        input_columns: vec![
+            column("lon", ColumnType::Float64),
+            column("lat", ColumnType::Float64),
+        ],
+        sql: "SELECT 1".into(),
+        processed_sql: "SELECT 2".into(),
+        groups_sql: Some("SELECT 3".into()),
+        // Not in alphabetical order.
+        output: vec![output_column("events", false), output_column("cell", false)],
+    }
+}
+
+// A run that succeeds.
+
+#[test]
+fn a_run_sends_the_job_and_publishes_the_records() {
+    let project = Project::new("run-publishes");
+    let reply =
+        r#"{"Done":{"rows":[[2,"b"],[1,"a\"\n"]],"input_rows":9,"processed_rows":5,"groups":3}}"#;
+    let counts = project
+        .execute(&project.manifest(), "out/result.json", &replies(reply))
+        .unwrap();
+    assert_eq!(
+        json!(counts),
+        json!({"input": 9, "filtered": 4, "invalid": 0, "processed": 5, "groups": 3, "output": 2})
+    );
+    assert_eq!(
+        project.read("out/result.json"),
+        "[{\"events\":2,\"cell\":\"b\"},{\"events\":1,\"cell\":\"a\\\"\\n\"}]\n"
+    );
+    assert_eq!(fs::read_dir(project.root.join("out")).unwrap().count(), 1);
+
+    let job = fs::read(project.directory.join("job.json")).unwrap();
+    let job: Value = serde_json::from_slice(&job).unwrap();
+    let path = project.root.join("data/pings.csv");
+    assert_eq!(
+        job,
+        json!({
+            "version": 1,
+            "input": {"path": path.to_str().unwrap(), "format": "Csv"},
+            "query": query(),
+            "max_rows": 10,
+            "memory_limit_bytes": MEMORY_LIMIT_BYTES,
+        })
+    );
+}
+
+#[test]
+fn values_reach_the_file_unchanged() {
+    let project = Project::new("run-values");
+    let mut query = query();
+    query.groups_sql = None;
+    query.output[1].json = true;
+    // A parser with less care changes the last digit of this number.
+    let row = r#"[31.245270191439438,{"type":"Point","coordinates":[-0.0,9007199254740993]}]"#;
+    let reply =
+        format!(r#"{{"Done":{{"rows":[{row}],"input_rows":1,"processed_rows":1,"groups":null}}}}"#);
+    let counts = project
+        .execute_query(&project.manifest(), "out/new.json", &replies(&reply), query)
+        .unwrap();
+    // Without an aggregation the groups are the output rows.
+    assert_eq!((counts.groups, counts.output), (1, 1));
+    let written = project.read("out/new.json");
+    assert!(
+        written.starts_with(r#"[{"events":31.245270191439438,"cell":{"#),
+        "{written}"
+    );
+    assert!(written.contains("[-0.0,9007199254740993]"), "{written}");
+}
+
+#[test]
+fn an_empty_result_is_an_empty_array() {
+    let project = Project::new("run-empty");
+    let reply = r#"{"Done":{"rows":[],"input_rows":3,"processed_rows":0,"groups":0}}"#;
+    let manifest = project.manifest();
+    let counts = project.execute(&manifest, "out/result.json", &replies(reply));
+    assert_eq!(counts.unwrap().output, 0);
+    assert_eq!(project.read("out/result.json"), "[]\n");
+}
+
+#[test]
+fn a_replaced_file_keeps_its_permissions() {
+    let project = Project::new("run-permissions");
+    let result = project.root.join("out/result.json");
+    fs::set_permissions(&result, fs::Permissions::from_mode(0o640)).unwrap();
+    let manifest = project.manifest();
+    for output in ["out/result.json", "out/new.json"] {
+        let run = project.execute(&manifest, output, &replies(DONE));
+        run.unwrap();
+    }
+    let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode(&result), 0o640);
+    // A new file has the permissions that any new file gets.
+    let ordinary = project.directory.join("ordinary");
+    fs::write(&ordinary, "").unwrap();
+    assert_eq!(mode(&project.root.join("out/new.json")), mode(&ordinary));
+}
+
+// Failures of the worker.
+
+#[test]
+fn each_reported_failure_has_its_code() {
+    let project = Project::new("run-failures");
+    for (failure, code, exit) in [
+        ("DuplicateHeader", "GX-SCHEMA-001", 5),
+        ("Schema", "GX-SCHEMA-002", 5),
+        ("Coordinate", "GX-DATA-001", 5),
+        ("RowLimit", "GX-RUN-003", 6),
+        ("Memory", "GX-RUN-004", 6),
+        ("Engine", "GX-RUN-001", 5),
+    ] {
+        let reply = json!({"Failed": {"failure": failure, "message": "raw value 91.5"}});
+        let error = project.fails(&replies(&reply.to_string()), code);
+        assert_eq!(error.code.exit_code() as i32, exit);
+        // A diagnostic must not hold raw input data.
+        assert!(!json!(error).to_string().contains("91.5"), "{error}");
+    }
+}
+
+#[test]
+fn a_broken_worker_is_a_failed_run() {
+    let project = Project::new("run-broken");
+    let bad_status = format!("{}\nexit 3", replies(DONE));
+    for body in [
+        "exit 1",
+        "kill -9 $$",
+        "exit 0",
+        "cat",
+        "echo '{\"Done\":'",
+        // A reply does not count when the status says that the worker broke.
+        &bad_status,
+    ] {
+        project.fails(body, "GX-RUN-001");
+    }
+    let signal = project.fails("kill -9 $$", "GX-RUN-001");
+    assert!(signal.message.contains('9'), "{signal}");
+}
+
+#[test]
+fn a_missing_worker_or_library_is_unavailable() {
+    let project = Project::new("run-unavailable");
+    let error = project.fails("exit 127", "GX-RUN-002");
+    assert!(error.message.contains("DuckDB"));
+    assert_eq!(error.code.exit_code() as i32, 3);
+
+    let manifest = project.manifest();
+    let plain_file = project.root.join("main.geox");
+    for worker in [&project.directory.join("absent"), &plain_file] {
+        let run = Run {
+            project: &project.root,
+            manifest: &manifest,
+            dataset: manifest.dataset("pings").unwrap(),
+            source: "main.geox",
+            output: "out/result.json",
+            worker,
+        };
+        let error = run.execute(query()).unwrap_err();
+        assert_eq!(error.code.as_str(), "GX-RUN-002");
+    }
+    project.assert_untouched();
+}
+
+#[test]
+fn a_result_that_does_not_add_up_is_refused() {
+    let project = Project::new("run-inconsistent");
+    for (rows, input, processed, groups) in [
+        // More at a stage than before it.
+        ("[[1,2]]", 1, 2, "1"),
+        ("[[1,2]]", 5, 1, "2"),
+        ("[[1,2],[1,2]]", 5, 5, "1"),
+        // The query asked for the number of groups.
+        ("[[1,2]]", 1, 1, "null"),
+        // The query has two columns.
+        ("[[1]]", 1, 1, "1"),
+        ("[[1,2,3]]", 1, 1, "1"),
+    ] {
+        let reply = format!(
+            r#"{{"Done":{{"rows":{rows},"input_rows":{input},"processed_rows":{processed},"groups":{groups}}}}}"#
+        );
+        project.fails(&replies(&reply), "GX-RUN-001");
+    }
+}
+
+#[test]
+fn the_parent_checks_the_row_limit_itself() {
+    let project = Project::new("run-row-limit");
+    project.limits(1000, 1, 20_000);
+    let reply = r#"{"Done":{"rows":[[1,1],[2,2]],"input_rows":2,"processed_rows":2,"groups":2}}"#;
+    let error = project.fails(&replies(reply), "GX-RUN-003");
+    assert_eq!(error.expected, Some(json!({"max_output_rows": 1})));
+}
+
+#[test]
+fn a_worker_is_ended_at_the_timeout() {
+    let project = Project::new("run-timeout");
+    project.limits(1000, 10, 300);
+    let closes_early = format!("{}\nexec >&-\nexec sleep 60", replies(DONE));
+    for body in [
+        "echo $$ > pid\nexec sleep 60",
+        // The pipes stay open in a process that the kill does not reach.
+        "echo $$ > pid\nsleep 5 &\nwait",
+        &format!("echo $$ > pid\n{closes_early}"),
+    ] {
+        let started = Instant::now();
+        let error = project.fails(body, "GX-RUN-004");
+        assert!(started.elapsed() < Duration::from_secs(4), "{body}");
+        assert_eq!(error.expected, Some(json!({"timeout_ms": 300})));
+        let pid = fs::read_to_string(project.directory.join("pid")).unwrap();
+        let mut probe = Command::new("sh");
+        let probe = probe.args(["-c", &format!("kill -0 {pid}")]).output();
+        assert!(!probe.unwrap().status.success(), "{body}");
+    }
+}
+
+#[test]
+fn an_endless_reply_is_cut_off() {
+    let project = Project::new("run-endless");
+    let error = project.fails("exec yes", "GX-RUN-004");
+    assert_eq!(
+        error.expected,
+        Some(json!({"max_reply_bytes": MAX_REPLY_BYTES}))
+    );
+}
+
+#[test]
+fn full_pipes_do_not_block_the_run() {
+    let project = Project::new("run-pipes");
+    // Each amount is far more than a pipe holds.
+    let flood = "head -c 1000000 /dev/zero | tr '\\0' ' '";
+    let body = format!("{flood}\n{flood} >&2\n{}", replies(DONE));
+    let mut long = query();
+    long.sql = "x".repeat(1_000_000);
+    let manifest = project.manifest();
+    let counts = project.execute_query(&manifest, "out/result.json", &body, long);
+    assert_eq!(counts.unwrap().output, 1);
+
+    // This worker never reads its job.
+    let mut long = query();
+    long.sql = "x".repeat(1_000_000);
+    let body = format!("echo '{DONE}'");
+    let counts = project.execute_query(&manifest, "out/result.json", &body, long);
+    assert_eq!(counts.unwrap().output, 1);
+}
+
+// The policy.
+
+/// The worker of a run that the policy stops must never start.
+const MUST_NOT_START: &str = "touch started; exit 1";
+
+fn problem(error: &Diagnostic) -> &str {
+    error.actual.as_ref().unwrap()["problem"].as_str().unwrap()
+}
+
+#[test]
+fn the_output_must_lead_into_a_write_root() {
+    let project = Project::new("run-write-roots");
+    let outside = project.directory.join("outside");
+    fs::create_dir(&outside).unwrap();
+    fs::write(outside.join("kept.json"), PRIOR).unwrap();
+    let out = project.root.join("out");
+    symlink(&outside, out.join("parent")).unwrap();
+    symlink(outside.join("kept.json"), out.join("link.json")).unwrap();
+    symlink(outside.join("absent.json"), out.join("dangling.json")).unwrap();
+    symlink("loop.json", out.join("loop.json")).unwrap();
+    let absolute = outside.join("new.json");
+    let manifest = project.manifest();
+    for (output, expected) in [
+        ("result.json", "outside_write_roots"),
+        ("", "outside_write_roots"),
+        ("output/result.json", "outside_write_roots"),
+        ("out/../result.json", "outside_write_roots"),
+        ("out/../../outside/new.json", "outside_write_roots"),
+        (absolute.to_str().unwrap(), "outside_write_roots"),
+        ("out/parent/new.json", "outside_write_roots"),
+        ("out/link.json", "outside_write_roots"),
+        ("out/dangling.json", "outside_write_roots"),
+        ("out/loop.json", "unresolvable"),
+    ] {
+        let error = project
+            .execute(&manifest, output, MUST_NOT_START)
+            .unwrap_err();
+        assert_eq!(error.code.as_str(), "GX-POLICY-001", "{output}");
+        assert_eq!(error.code.exit_code() as i32, 4);
+        assert_eq!(problem(&error), expected, "{output}");
+    }
+    assert!(!project.directory.join("started").exists());
+    assert_eq!(fs::read_dir(&outside).unwrap().count(), 1);
+}
+
+#[test]
+fn the_output_never_replaces_a_project_file() {
+    let project = Project::new("run-project-files");
+    // Every directory of the project is a write root here.
+    let manifest = project.root.join("geox.toml");
+    let text = project.read("geox.toml");
+    let text = text.replace("[\"out\", \"data\"]", "[\".\"]");
+    fs::write(&manifest, text).unwrap();
+    let out = project.root.join("out");
+    symlink("../main.geox", out.join("link.json")).unwrap();
+    fs::hard_link(project.root.join("data/pings.csv"), out.join("hard.json")).unwrap();
+    let manifest = project.manifest();
+    for output in [
+        "main.geox",
+        "geox.toml",
+        "data/pings.csv",
+        "out/../data/pings.csv",
+        // This dataset does not exist and the program does not read it.
+        "data/other.csv",
+        "out/link.json",
+        "out/hard.json",
+    ] {
+        let error = project
+            .execute(&manifest, output, MUST_NOT_START)
+            .unwrap_err();
+        assert_eq!(error.code.as_str(), "GX-POLICY-001", "{output}");
+        assert_eq!(problem(&error), "project_file", "{output}");
+    }
+    assert!(!project.directory.join("started").exists());
+}
+
+#[test]
+fn a_link_inside_the_write_roots_stays_a_link() {
+    let project = Project::new("run-inner-link");
+    let out = project.root.join("out");
+    symlink("result.json", out.join("latest.json")).unwrap();
+    let manifest = project.manifest();
+    let run = project.execute(&manifest, "out/latest.json", &replies(DONE));
+    run.unwrap();
+    let link = fs::read_link(out.join("latest.json")).unwrap();
+    assert_eq!(link, Path::new("result.json"));
+    let expected = "[{\"events\":2,\"cell\":\"a\"}]\n";
+    assert_eq!(project.read("out/result.json"), expected);
+}
+
+#[test]
+fn an_impossible_output_fails_before_the_worker_starts() {
+    let project = Project::new("run-impossible-output");
+    fs::create_dir(project.root.join("out/folder")).unwrap();
+    let manifest = project.manifest();
+    for output in ["out", "out/folder", "out/absent/result.json"] {
+        let error = project
+            .execute(&manifest, output, MUST_NOT_START)
+            .unwrap_err();
+        assert_eq!(error.code.as_str(), "GX-RUN-006", "{output}");
+    }
+    assert!(!project.directory.join("started").exists());
+}
+
+#[test]
+fn an_output_directory_that_changes_during_the_run_is_noticed() {
+    let project = Project::new("run-swapped");
+    let outside = project.directory.join("outside");
+    fs::create_dir(&outside).unwrap();
+    let done = replies(DONE);
+    let body = format!("{done}\nmv project/out moved\nln -s \"$PWD/outside\" project/out");
+    let manifest = project.manifest();
+    let error = project.execute(&manifest, "out/result.json", &body);
+    assert_eq!(error.unwrap_err().code.as_str(), "GX-POLICY-001");
+    assert_eq!(fs::read_dir(&outside).unwrap().count(), 0);
+    let moved = fs::read_to_string(project.directory.join("moved/result.json"));
+    assert_eq!(moved.unwrap(), PRIOR);
+}
+
+/// The superuser may write anywhere, so the test shows nothing there.
+#[test]
+fn a_read_only_output_is_kept() {
+    let project = Project::new("run-read-only");
+    let done = replies(DONE);
+    for read_only in ["out/result.json", "out"] {
+        let path = project.root.join(read_only);
+        let before = fs::metadata(&path).unwrap().permissions();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o555)).unwrap();
+        let mut write = fs::OpenOptions::new();
+        let is_superuser = read_only != "out" && write.write(true).open(&path).is_ok();
+        if !is_superuser {
+            project.fails(&done, "GX-RUN-006");
+        }
+        fs::set_permissions(&path, before).unwrap();
+        if is_superuser {
+            return;
+        }
+    }
+}
+
+#[test]
+fn the_dataset_must_lead_into_a_read_root() {
+    let project = Project::new("run-read-roots");
+    let secret = project.root.join("secret.csv");
+    fs::write(&secret, "lon,lat\n").unwrap();
+    // The manifest was loaded before the file became a link.
+    let manifest = project.manifest();
+    let dataset = project.root.join("data/pings.csv");
+    for target in [secret.as_path(), Path::new("/etc/passwd")] {
+        fs::remove_file(&dataset).unwrap();
+        symlink(target, &dataset).unwrap();
+        let run = project.execute(&manifest, "out/result.json", MUST_NOT_START);
+        let error = run.unwrap_err();
+        assert_eq!(error.code.as_str(), "GX-POLICY-001");
+        assert_eq!(problem(&error), "outside_read_roots");
+    }
+    assert!(!project.directory.join("started").exists());
+    project.assert_untouched();
+}
+
+#[test]
+fn the_dataset_must_be_a_file_of_the_allowed_size() {
+    let project = Project::new("run-input");
+    let dataset = project.root.join("data/pings.csv");
+    let size = fs::metadata(&dataset).unwrap().len();
+    project.limits(size - 1, 10, 20_000);
+    let error = project.fails(MUST_NOT_START, "GX-POLICY-002");
+    assert_eq!(error.expected, Some(json!({"max_input_bytes": size - 1})));
+    assert_eq!(error.code.exit_code() as i32, 6);
+    assert!(!project.directory.join("started").exists());
+    // A file of exactly the limit is read.
+    project.limits(size, 10, 20_000);
+    project.fails("touch started; exit 1", "GX-RUN-001");
+    assert!(project.directory.join("started").exists());
+
+    fs::remove_file(project.directory.join("started")).unwrap();
+    fs::remove_file(&dataset).unwrap();
+    project.fails(MUST_NOT_START, "GX-RUN-001");
+    // Opening a pipe that nobody writes to would block forever.
+    let made = Command::new("mkfifo").arg(&dataset).status();
+    assert!(made.unwrap().success());
+    project.fails(MUST_NOT_START, "GX-RUN-001");
+    assert!(!project.directory.join("started").exists());
+}
+
+// The worker path, the refusal and the command line.
+
+#[test]
+fn the_worker_comes_from_the_variable_or_the_program_directory() {
+    let executable = Path::new("/opt/geox/geox");
+    let found = find_worker(None, executable).unwrap();
+    assert_eq!(found, Path::new("/opt/geox/geox-worker"));
+    let found = find_worker(Some(OsStr::new("/x/worker")), executable).unwrap();
+    assert_eq!(found, Path::new("/x/worker"));
+    // These would be looked up in PATH or in the current directory.
+    for relative in ["", "geox-worker", "./geox-worker"] {
+        let error = find_worker(Some(OsStr::new(relative)), executable).unwrap_err();
+        assert_eq!(error.code.as_str(), "GX-RUN-002", "{relative}");
+    }
+}
+
+#[test]
+fn a_refusal_names_the_unspecified_points() {
+    let refusal = Refusal {
+        span: Span::new(3, 9),
+        unspecified: vec![Unspecified::NullOperand, Unspecified::SortTies],
+    };
+    let error = refused("main.geox", &refusal);
+    assert_eq!(error.code.as_str(), "GX-RUN-005");
+    assert_eq!(error.code.exit_code() as i32, 3);
+    assert_eq!(
+        json!(error)["span"],
+        json!({"file": "main.geox", "start": 3, "end": 9})
+    );
+    let names = json!({"unspecified": ["null_operand", "sort_ties"]});
+    assert_eq!(error.actual, Some(names));
+}
+
+#[test]
+fn run_needs_one_file_and_one_output() {
+    for args in [
+        &["run"][..],
+        &["run", "a.geox"],
+        &["run", "--output", "o.json"],
+        &["run", "a.geox", "--output"],
+        &["run", "a.geox", "--output", "-o.json"],
+        &["run", "--output", "--", "a.geox"],
+        &["run", "a.geox", "b.geox", "--output", "o.json"],
+        &["run", "a.geox", "--output", "o.json", "--output", "p.json"],
+        &["run", "a.geox", "--output", "o.json", "--force"],
+        // After `--` it is a file name.
+        &["run", "a.geox", "--", "--output", "o.json"],
+    ] {
+        assert_failure(&[&["--json"], args].concat(), 2, "GX-CLI-001");
+    }
+}
+
+/// Runs the built program in `directory`.
+fn geox_run(directory: &Path, worker: &OsStr, args: &[&str]) -> (Option<i32>, Value) {
+    let output = Command::new(env!("CARGO_BIN_EXE_geox"))
+        .args(["run", "--json"])
+        .args(args)
+        .env("GEOX_WORKER", worker)
+        .current_dir(directory)
+        .output()
+        .unwrap();
+    let report = serde_json::from_slice(&output.stdout)
+        .unwrap_or_else(|_| panic!("{}", String::from_utf8_lossy(&output.stderr)));
+    (output.status.code(), report)
+}
+
+/// The first-run project with its data and a prior result.
+fn first_run(name: &str) -> PathBuf {
+    let directory = project_without_data(name);
+    let data = include_str!("../../fixtures/first-run/pings.csv");
+    fs::write(directory.join("pings.csv"), data).unwrap();
+    fs::create_dir(directory.join("out")).unwrap();
+    fs::write(directory.join("out/result.json"), PRIOR).unwrap();
+    directory
+}
+
+const FIRST_RUN: [&str; 3] = ["main.geox", "--output", "out/result.json"];
+
+#[test]
+fn run_reports_static_errors_first() {
+    let directory = first_run("run-static");
+    for (file, code) in [
+        ("invalid-syntax.geox", "GX-PARSE-001"),
+        ("unknown-field.geox", "GX-BIND-001"),
+        ("missing.geox", "GX-CLI-003"),
+    ] {
+        let args = ["--output", "out/result.json", file];
+        let (status, report) = geox_run(&directory, OsStr::new("/absent"), &args);
+        assert_eq!(status, Some(2));
+        assert_eq!(report["diagnostics"][0]["code"], code);
+    }
+    let result = fs::read_to_string(directory.join("out/result.json"));
+    assert_eq!(result.unwrap(), PRIOR);
+}
+
+#[test]
+fn run_writes_the_first_run_result() {
+    let directory = first_run("run-first");
+    let done = DONE.replace("[2,\"a\"]", "[\"822d57fffffffff\",2]");
+    let worker = script(&directory, &replies(&done));
+    let (status, report) = geox_run(&directory, worker.as_os_str(), &FIRST_RUN);
+    assert_eq!(status, Some(0), "{report}");
+    assert_eq!(
+        report,
+        json!({
+            "schema_version": 1,
+            "ok": true,
+            "diagnostics": [],
+            "counts": {
+                "input": 3, "filtered": 1, "invalid": 0, "processed": 2, "groups": 1, "output": 1
+            }
+        })
+    );
+    let result = fs::read(directory.join("out/result.json")).unwrap();
+    let expected = include_str!("../../fixtures/first-run/expected.json");
+    assert_eq!(
+        serde_json::from_slice::<Value>(&result).unwrap(),
+        serde_json::from_str::<Value>(expected).unwrap()
+    );
+
+    let output = Command::new(env!("CARGO_BIN_EXE_geox"))
+        .arg("run")
+        .args(FIRST_RUN)
+        .env("GEOX_WORKER", &worker)
+        .current_dir(&directory)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0));
+    assert!(output.stderr.is_empty());
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(text.contains("out/result.json") && text.contains("filtered: 1"));
+}
+
+#[test]
+fn a_failed_run_exits_with_the_code_of_its_diagnostic() {
+    let directory = first_run("run-failed");
+    let reply = r#"{"Failed":{"failure":"Coordinate","message":""}}"#;
+    let failing = script(&directory, &replies(reply));
+    for (worker, exit, code) in [
+        (failing.as_os_str(), 5, "GX-DATA-001"),
+        (OsStr::new("/absent/geox-worker"), 3, "GX-RUN-002"),
+        (OsStr::new("fake-worker"), 3, "GX-RUN-002"),
+    ] {
+        let (status, report) = geox_run(&directory, worker, &FIRST_RUN);
+        assert_eq!(status, Some(exit), "{report}");
+        assert_eq!(report["diagnostics"][0]["code"], code);
+        let result = fs::read_to_string(directory.join("out/result.json"));
+        assert_eq!(result.unwrap(), PRIOR);
+    }
+}
+
+#[test]
+fn an_unspecified_program_is_not_run() {
+    let directory = first_run("run-unspecified");
+    let source = "from pings\n|> sort lon\n";
+    fs::write(directory.join("main.geox"), source).unwrap();
+    let worker = script(&directory, "touch started");
+    let (status, report) = geox_run(&directory, worker.as_os_str(), &FIRST_RUN);
+    assert_eq!(status, Some(3), "{report}");
+    let error = &report["diagnostics"][0];
+    assert_eq!(error["code"], "GX-RUN-005");
+    let start = source.find("|> sort").unwrap() as u64;
+    assert!(error["span"]["start"].as_u64().unwrap() >= start);
+    let names = error["actual"]["unspecified"].as_array().unwrap();
+    assert!(names.contains(&json!("null_placement")), "{names:?}");
+    assert!(!directory.join("started").exists());
+}

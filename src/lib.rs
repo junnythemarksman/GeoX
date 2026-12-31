@@ -1,10 +1,14 @@
 //! The GeoX compiler library. It holds the diagnostic protocol, the
-//! project manifest, the registry of builtins, the syntax, the semantic checks
-//! and the logical IR.
+//! project manifest, the registry of builtins, the syntax, the semantic checks,
+//! the logical IR and the parent side of `geox run`.
 
 pub mod diagnostics;
 pub mod ir;
+pub mod job;
 pub mod manifest;
+pub mod publish;
 pub mod registry;
+pub mod run;
 pub mod semantics;
+pub mod sql;
 pub mod syntax;

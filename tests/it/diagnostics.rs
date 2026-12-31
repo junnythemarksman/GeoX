@@ -151,6 +151,15 @@ fn catalog_ids_phases_and_exits() {
         ("GX-MANIFEST-008", Phase::Manifest, 2),
         ("GX-MANIFEST-009", Phase::Manifest, 2),
         ("GX-PLAN-001", Phase::Plan, 6),
+        ("GX-SCHEMA-002", Phase::Input, 5),
+        ("GX-POLICY-001", Phase::Policy, 4),
+        ("GX-POLICY-002", Phase::Policy, 6),
+        ("GX-RUN-001", Phase::Run, 5),
+        ("GX-RUN-002", Phase::Run, 3),
+        ("GX-RUN-003", Phase::Run, 6),
+        ("GX-RUN-004", Phase::Run, 6),
+        ("GX-RUN-005", Phase::Run, 3),
+        ("GX-RUN-006", Phase::Run, 5),
     ];
     let actual: Vec<_> = Code::ALL
         .iter()

@@ -58,11 +58,20 @@
             "GX-MANIFEST-007",
             "GX-MANIFEST-008",
             "GX-MANIFEST-009",
-            "GX-PLAN-001"
+            "GX-PLAN-001",
+            "GX-SCHEMA-002",
+            "GX-POLICY-001",
+            "GX-POLICY-002",
+            "GX-RUN-001",
+            "GX-RUN-002",
+            "GX-RUN-003",
+            "GX-RUN-004",
+            "GX-RUN-005",
+            "GX-RUN-006"
           ]
         },
         "severity": { "enum": ["error", "warning"] },
-        "phase": { "enum": ["cli", "parse", "bind", "typecheck", "input", "manifest", "plan"] },
+        "phase": { "enum": ["cli", "parse", "bind", "typecheck", "input", "manifest", "plan", "policy", "run"] },
         "message": {
           "description": "Text for people. The wording may change.",
           "type": "string"

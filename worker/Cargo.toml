@@ -1,0 +1,15 @@
+[package]
+name = "geox-worker"
+version = "0.1.0-dev"
+edition = "2021"
+description = "Runs one GeoX job on DuckDB"
+publish = false
+
+[dependencies]
+geox = { path = ".." }
+h3o = { version = "=0.12.0", default-features = false }
+# The raw C API of DuckDB 2.0.1. Without the default features it neither
+# downloads nor compiles DuckDB.
+libduckdb-sys = { version = "=1.20001.0", default-features = false, features = ["capi-v1"] }
+# Without this feature a parsed double can be off by one in the last place.
+serde_json = { version = "1.0.149", features = ["float_roundtrip"] }
