@@ -1,6 +1,6 @@
 # GeoX
 
-GeoX is a proposed declarative language for spatial programs written by AI agents and people. It is at the design stage and **has no compiler yet**. A `geox` command-line shell exists. It formats and checks GeoX source files but does not run GeoX programs.
+GeoX is a proposed declarative language for spatial programs written by AI agents and people. It is at the design stage and **has no compiler yet**. A `geox` command-line shell exists. It formats and checks GeoX source files and shows the documentation of the builtin functions. It does not run GeoX programs.
 
 ## The problem
 
@@ -40,7 +40,7 @@ The count covers input events and does not measure unique people or visits.
 
 ## Status
 
-The repository holds a plan, a compiler contract, test fixtures and a backend experiment. The `geox` shell implements `geox fmt [--check] <file>`, which rewrites a file in the canonical layout. It also implements `geox check <file>`, which checks names and types against the `geox.toml` in the current directory without opening the data. It reports every other planned command as not implemented. GeoX is a working name that has not been cleared.
+The repository holds a plan, a compiler contract, test fixtures and a backend experiment. The `geox` shell implements `geox fmt [--check] <file>`, which rewrites a file in the canonical layout. It also implements `geox check <file>`, which checks names and types against the `geox.toml` in the current directory without opening the data. It also implements `geox docs search <query>` and `geox docs show <name>`, which work offline. They describe the proposed contract of each builtin function, and [this schema](spec/schemas/docs-v1.json) gives the shape of their JSON output. It reports every other planned command as not implemented. GeoX is a working name that has not been cleared.
 
 Apache-2.0 is the proposed license. No license has been granted, and there is no LICENSE file.
 
@@ -81,7 +81,7 @@ The probe exits with an error if a dependency is missing or does not match the t
 
 These milestones are plans, and each one has to pass its release gate in the roadmap.
 
-1. The compiler backbone adds a typed plan to the existing parser, formatter and type checks. It also adds the `plan` and `docs` commands.
+1. The compiler backbone adds a typed plan to the existing parser, formatter and type checks. It also adds the `plan` command.
 2. The local vertical slice runs the example through DuckDB and H3 with policy limits and safe output publication.
 3. The spatial alpha adds coordinate reference systems, geometry types, spatial joins and GeoParquet support.
 

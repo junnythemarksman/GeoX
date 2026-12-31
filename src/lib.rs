@@ -1,5 +1,6 @@
 //! The GeoX compiler library. It holds the diagnostic protocol, the
-//! project manifest, the syntax and the semantic checks.
+//! project manifest, the registry of builtins, the syntax and the semantic
+//! checks.
 
 pub mod diagnostics;
 pub mod manifest;

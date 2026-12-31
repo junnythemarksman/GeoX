@@ -6,12 +6,11 @@ use std::process::{Command, Output};
 
 use serde_json::{json, Value};
 
-const UNIMPLEMENTED: [&str; 12] = [
-    "init", "doctor", "docs", "schema", "lint", "plan", "test", "preview", "run", "explain",
-    "agent", "mcp",
+const UNIMPLEMENTED: [&str; 11] = [
+    "init", "doctor", "schema", "lint", "plan", "test", "preview", "run", "explain", "agent", "mcp",
 ];
 
-fn geox(args: &[&str]) -> Output {
+pub fn geox(args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_geox"))
         .args(args)
         .output()
@@ -19,7 +18,7 @@ fn geox(args: &[&str]) -> Output {
 }
 
 /// Runs a JSON-mode command. Parsing fails unless stdout is exactly one value.
-fn geox_json(args: &[&str]) -> (Option<i32>, Value) {
+pub fn geox_json(args: &[&str]) -> (Option<i32>, Value) {
     let output = geox(args);
     assert!(output.stderr.is_empty(), "{args:?} wrote to stderr");
     let report: Value = serde_json::from_slice(&output.stdout).unwrap();
@@ -27,7 +26,7 @@ fn geox_json(args: &[&str]) -> (Option<i32>, Value) {
     (output.status.code(), report)
 }
 
-fn assert_failure(args: &[&str], exit: i32, code: &str) -> Value {
+pub fn assert_failure(args: &[&str], exit: i32, code: &str) -> Value {
     let (status, report) = geox_json(args);
     assert_eq!(status, Some(exit), "{args:?}");
     assert_eq!(report["ok"], false);
@@ -76,8 +75,14 @@ fn help_lists_every_command() {
     assert_eq!(output.status.code(), Some(0));
     let help = String::from_utf8(output.stdout).unwrap();
     let (implemented, planned) = help.split_once("not implemented").unwrap();
-    assert!(implemented.contains("fmt [--check] <file>"));
     assert!(implemented.contains("check <file>"));
+    for usage in [
+        "fmt [--check] <file>",
+        "docs search <query>",
+        "docs show <name>",
+    ] {
+        assert!(implemented.contains(usage), "{usage}");
+    }
     for command in UNIMPLEMENTED {
         assert!(planned.contains(command), "{command}");
     }

@@ -6,7 +6,7 @@ use std::sync::LazyLock;
 
 use geox::diagnostics::Diagnostic;
 use geox::manifest::{load, Manifest};
-use geox::registry::BuiltinId;
+use geox::registry::{BuiltinId, BUILTINS};
 use geox::semantics::{check, Expr, ExprKind, Operation, Program, SortDirection};
 use geox::syntax::parser::parse;
 use serde_json::json;
@@ -695,4 +695,17 @@ fn random_programs_keep_the_invariants() {
         }
     }
     assert!(accepted > 1000 && rejected > 1000, "{accepted} {rejected}");
+}
+
+#[test]
+fn every_documented_example_type_checks() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let fixture = load(&root.join("fixtures/first-run/geox.toml")).unwrap();
+    for builtin in BUILTINS {
+        for example in builtin.examples {
+            let program = parse(example, "t.geox").unwrap();
+            let result = check(&program, &fixture, "t.geox");
+            assert!(result.is_ok(), "{}: {result:?}", builtin.name);
+        }
+    }
 }

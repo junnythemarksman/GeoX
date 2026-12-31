@@ -122,6 +122,7 @@ fn catalog_ids_phases_and_exits() {
         ("GX-CLI-003", Phase::Cli, 2),
         ("GX-CLI-004", Phase::Cli, 5),
         ("GX-FMT-001", Phase::Cli, 2),
+        ("GX-DOCS-001", Phase::Cli, 3),
         ("GX-PARSE-001", Phase::Parse, 2),
         ("GX-BIND-001", Phase::Bind, 2),
         ("GX-BIND-002", Phase::Bind, 2),

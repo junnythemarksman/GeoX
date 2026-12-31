@@ -1,5 +1,6 @@
 mod check;
 mod cli;
+mod docs;
 mod fmt;
 
 use std::ffi::OsString;
