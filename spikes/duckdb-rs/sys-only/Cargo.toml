@@ -1,0 +1,18 @@
+[package]
+name = "geox-duckdb-sys-probe"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+# The raw C API of DuckDB 2.0.1, without the `duckdb` crate and its Arrow
+# dependencies.
+libduckdb-sys = { version = "=1.20001.0", default-features = false, features = ["capi-v1"] }
+h3o = { version = "=0.12.0", default-features = false }
+serde_json = "=1.0.149"
+
+[profile.dev]
+debug = 0
+incremental = false
+
+[workspace]
