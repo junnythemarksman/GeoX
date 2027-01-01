@@ -1,7 +1,7 @@
 # M4 fresh Ubuntu installation on Hyper-V
 
 This is a test procedure, not a completed gate decision. Run it in a newly
-installed **Ubuntu 24.04 x86-64** guest on a user-managed Hyper-V VM. A fresh
+installed **Ubuntu 26.04 x86-64** guest on a user-managed Hyper-V VM. A fresh
 VM is useful evidence for that guest profile; it does not establish support
 for other Linux versions, CPUs or hypervisors. GeoX requires Linux 6.3 or
 newer, Landlock ABI 3 or newer, seccomp, cgroup v2, procfs and output on a
@@ -16,7 +16,7 @@ the repository or the test logs.
 
 ## Prepare the guest
 
-Install Git, the compiler and the Ubuntu 24.04 GEOS and reference packages:
+Install Git, the compiler and the Ubuntu 26.04 GEOS and reference packages:
 
 ```sh
 sudo apt update
@@ -24,6 +24,13 @@ sudo apt install -y --no-install-recommends \
   build-essential ca-certificates curl git libgeos-c1t64 util-linux \
   proj-bin python3-venv python3-gdal python3-jsonschema python3-mpmath
 ```
+
+Ubuntu 26.04 supplies GEOS 3.14, while the current worker and CI scripts
+require GEOS 3.12.1 at specific system paths. The pinned PyArrow wheel also
+targets Python 3.12, while Ubuntu 26.04 uses Python 3.14. Installing the
+packages above does not yet make the verification jobs compatible with this
+guest. Update and validate these dependencies before using their results as
+M4 evidence.
 
 Install Rust with [rustup](https://rustup.rs/) as the ordinary guest user,
 then open a new terminal. Do not run GeoX or its build as root. Retrieve the
