@@ -82,6 +82,8 @@ pub enum ScalarType {
     Int64,
     Float64,
     String,
+    Point,
+    WebMercator,
 }
 
 /// Loads and validates the manifest at `path`. Its directory is the project
@@ -362,7 +364,7 @@ impl Loader<'_> {
             }
             for (name, span, item) in section.entries() {
                 self.identifier("field", name, span);
-                schema.extend(self.field(name, &section, item));
+                schema.extend(self.field(name, &section, item, format));
             }
         }
         let (path, declared_path) = path?;
@@ -375,22 +377,31 @@ impl Loader<'_> {
         })
     }
 
-    fn field(&mut self, name: &str, section: &Section, item: Item) -> Option<Field> {
+    fn field(
+        &mut self,
+        name: &str,
+        section: &Section,
+        item: Item,
+        format: Option<Format>,
+    ) -> Option<Field> {
         use ScalarType::{Bool, Float64, Int64, String};
-        let (scalar, nullable) = self.choice(
-            &section.path_of(name),
-            item,
-            &[
-                ("Bool", (Bool, false)),
-                ("Bool?", (Bool, true)),
-                ("Int64", (Int64, false)),
-                ("Int64?", (Int64, true)),
-                ("Float64", (Float64, false)),
-                ("Float64?", (Float64, true)),
-                ("String", (String, false)),
-                ("String?", (String, true)),
-            ],
-        )?;
+        let mut choices = vec![
+            ("Bool", (Bool, false)),
+            ("Bool?", (Bool, true)),
+            ("Int64", (Int64, false)),
+            ("Int64?", (Int64, true)),
+            ("Float64", (Float64, false)),
+            ("Float64?", (Float64, true)),
+            ("String", (String, false)),
+            ("String?", (String, true)),
+        ];
+        if format == Some(Format::Parquet) {
+            choices.extend([
+                ("Point<OGC:CRS84>", (ScalarType::Point, false)),
+                ("Point<EPSG:3857>", (ScalarType::WebMercator, false)),
+            ]);
+        }
+        let (scalar, nullable) = self.choice(&section.path_of(name), item, &choices)?;
         Some(Field {
             name: name.to_owned(),
             scalar,

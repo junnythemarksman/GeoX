@@ -6,10 +6,16 @@ use crate::{probe, run};
 #[test]
 fn a_broken_h3_function_fails_before_the_csv_header_is_read() {
     let job = first_run("duplicate-header.csv");
-    for body in ["0::UBIGINT", "error('no H3')"] {
+    for definition in [
+        "geox_h3(a, b, c) AS 0::UBIGINT",
+        "geox_h3(a, b, c) AS error('no H3')",
+        "geox_h3_parent(a, b) AS a",
+        "geox_h3_area(a) AS 0.0",
+        "geox_h3_boundary(a) AS '[]'",
+    ] {
         let engine = Engine::open(MEMORY).unwrap();
         engine
-            .execute(&format!("CREATE TEMP MACRO geox_h3(a, b, c) AS {body}"))
+            .execute(&format!("CREATE TEMP MACRO {definition}"))
             .unwrap();
         let fault = run::execute(engine, &job).unwrap_err();
         assert_eq!(fault.failure, Failure::Unavailable(Capability::H3));
@@ -17,10 +23,22 @@ fn a_broken_h3_function_fails_before_the_csv_header_is_read() {
 }
 
 #[test]
+fn broken_distance_callbacks_fail_before_the_reader() {
+    for function in ["geox_planar_distance", "geox_great_circle_distance"] {
+        let engine = Engine::open(MEMORY).unwrap();
+        engine
+            .execute(&format!("CREATE TEMP MACRO {function}(a, b, c, d) AS 0.0"))
+            .unwrap();
+        let fault = run::execute(engine, &first_run("duplicate-header.csv")).unwrap_err();
+        assert_eq!(fault.failure, Failure::Unavailable(Capability::Distance));
+    }
+}
+
+#[test]
 fn only_the_selected_reader_and_its_schema_functions_are_required() {
     let engine = Engine::open(MEMORY).unwrap();
     // Simulate a build with no parquet_schema function. Overloads of a
-    // single reader must not be mistaken for the two functions Parquet needs.
+    // single reader must not be mistaken for the three functions Parquet needs.
     engine
         .execute(
             "CREATE TEMP MACRO duckdb_functions() AS TABLE \
@@ -36,7 +54,7 @@ fn only_the_selected_reader_and_its_schema_functions_are_required() {
         .execute(
             "CREATE OR REPLACE TEMP MACRO duckdb_functions() AS TABLE \
              SELECT 'table' AS function_type, name AS function_name \
-             FROM (VALUES ('read_parquet'), ('parquet_schema')) AS t(name)",
+             FROM (VALUES ('read_parquet'), ('parquet_schema'), ('parquet_kv_metadata')) AS t(name)",
         )
         .unwrap();
     probe::verify(&engine, InputFormat::Parquet).unwrap();

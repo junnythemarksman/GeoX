@@ -13,6 +13,7 @@ use geox::job::{Column, ColumnType, Failure, Input, InputFormat, Parameter, SCHE
 use crate::engine::Engine;
 use crate::fault::{Fault, Outcome};
 
+mod geoparquet;
 mod snapshot;
 
 /// Bounds the memory that a hostile header can take.
@@ -114,6 +115,9 @@ fn csv_select(
     columns: &[Column],
     parameters: &mut Vec<Parameter>,
 ) -> Outcome<String> {
+    if columns.iter().any(geoparquet::is_point) {
+        return Err(Fault::schema("CSV cannot declare point columns"));
+    }
     let header = csv_header(file)?;
     let positions = locate(&header, columns)?;
     let values: Vec<_> = (1..)
@@ -141,6 +145,7 @@ fn csv_select(
 /// like before the cast.
 fn csv_value(field: &str, column: &Column, parameters: &mut Vec<Parameter>) -> String {
     let (name, value) = match column.ty {
+        ColumnType::Point | ColumnType::WebMercator => unreachable!("checked before CSV parsing"),
         ColumnType::String => return field.to_owned(),
         ColumnType::Bool => (
             "Bool",
@@ -246,7 +251,12 @@ fn quoted_name(text: &str) -> Outcome<(String, &str)> {
 }
 
 fn parquet_select(engine: &Engine, path: &str, columns: &[Column]) -> Outcome<String> {
-    let header = parquet_header(engine, path)?;
+    if columns.iter().any(geoparquet::is_point) {
+        // Validate raw WKB and the original CRS declaration ourselves.
+        engine.execute("SET enable_geoparquet_conversion = false")?;
+        geoparquet::verify(engine, path, columns)?;
+    }
+    let (header, binary) = parquet_header(engine, path)?;
     let positions = locate(&header, columns)?;
     let source = format!("read_parquet('{path}', hive_partitioning = false)");
     // DuckDB renames columns that differ only in case but keeps their order.
@@ -265,6 +275,19 @@ fn parquet_select(engine: &Engine, path: &str, columns: &[Column]) -> Outcome<St
             return Err(Fault::engine("DuckDB described a column in an unknown way"));
         };
         let (wanted, target) = match column.ty {
+            ColumnType::Point | ColumnType::WebMercator => {
+                if !binary[position] || found != "BLOB" {
+                    return Err(Fault::schema("WKB requires an unannotated BYTE_ARRAY"));
+                }
+                let (x, y) = geoparquet::limits(column.ty);
+                values.push(format!(
+                    "geox_wkb_axis(field{position}, 0, {x}e0) AS c{number}_x"
+                ));
+                values.push(format!(
+                    "geox_wkb_axis(field{position}, 1, {y}e0) AS c{number}_y"
+                ));
+                continue;
+            }
             ColumnType::Float64 => ("Float64", "DOUBLE"),
             ColumnType::Int64 => ("Int64", "BIGINT"),
             ColumnType::Bool => ("Bool", "BOOLEAN"),
@@ -291,6 +314,7 @@ fn parquet_select(engine: &Engine, path: &str, columns: &[Column]) -> Outcome<St
 /// Whether every value of a DuckDB type has an equal value of the declared type.
 fn fits(found: &str, declared: ColumnType) -> bool {
     match declared {
+        ColumnType::Point | ColumnType::WebMercator => false, // checked separately
         ColumnType::Bool => found == "BOOLEAN",
         ColumnType::String => found == "VARCHAR",
         ColumnType::Int64 => found == "BIGINT" || is_small_integer(found),
@@ -307,20 +331,27 @@ fn is_small_integer(found: &str) -> bool {
 
 /// Returns the names of the top-level columns as the file stores them.
 /// `parquet_schema` lists the schema tree in depth-first order.
-fn parquet_header(engine: &Engine, path: &str) -> Outcome<Vec<String>> {
+fn parquet_header(engine: &Engine, path: &str) -> Outcome<(Vec<String>, Vec<bool>)> {
     let elements = texts(
         engine,
-        &format!("SELECT name, coalesce(num_children, 0)::VARCHAR FROM parquet_schema('{path}')"),
+        &format!(
+            "SELECT name, coalesce(num_children, 0)::VARCHAR,
+            (type = 'BYTE_ARRAY' AND logical_type IS NULL AND converted_type IS NULL
+            AND repetition_type IN ('REQUIRED', 'OPTIONAL'))::VARCHAR
+            FROM parquet_schema('{path}')"
+        ),
     )?;
     let mut names = Vec::new();
+    let mut binary = Vec::new();
     // The number of elements still to come below the current column.
     let mut nested = 0_u64;
     for element in elements.iter().skip(1) {
-        let [name, children] = &element[..] else {
+        let [name, children, bare_bytes] = &element[..] else {
             return Err(Fault::engine("DuckDB described a column in an unknown way"));
         };
         if nested == 0 {
             names.push(name.clone());
+            binary.push(bare_bytes == "true");
         } else {
             nested -= 1;
         }
@@ -329,7 +360,7 @@ fn parquet_header(engine: &Engine, path: &str) -> Outcome<Vec<String>> {
             .map_err(|_| Fault::engine("the Parquet schema is not valid"))?;
         nested = nested.saturating_add(children);
     }
-    Ok(names)
+    Ok((names, binary))
 }
 
 /// Runs a query whose columns are all text. A null becomes an empty string.

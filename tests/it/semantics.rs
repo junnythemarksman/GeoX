@@ -712,6 +712,82 @@ fn every_documented_example_type_checks() {
 }
 
 #[test]
+fn distance_rejects_wrong_crs_and_implicit_conversions() {
+    let setup = "|> derive p = point(f, g) |> derive q = web_mercator(p)
+                 |> derive arc = great_circle_distance(end: p, start: p)
+                 |> derive map = planar_distance(q, q)";
+    assert_eq!(
+        output(&format!("{setup} |> select arc, map")),
+        "arc: SphericalDistance<m>, map: ProjectedDistance<m>"
+    );
+    typed(&format!("{setup} |> filter arc == arc and map >= map"));
+    for (stage, span) in [
+        ("derive x = planar_distance(p, q)", "p"),
+        ("derive x = great_circle_distance(p, q)", "q"),
+        ("derive x = great_circle_distance(p, f)", "f"),
+        ("derive x = point(map, 0)", "map"),
+        ("filter arc == map", "arc == map"),
+        ("filter arc > 1", "arc > 1"),
+        (
+            "filter map == h3_area(h3(p, 2))",
+            "map == h3_area(h3(p, 2))",
+        ),
+        ("derive x = arc * 2", "arc"),
+    ] {
+        assert_errors(&format!("{setup} |> {stage}"), &[("GX-TYPE-003", span)]);
+    }
+}
+
+#[test]
+fn h3_parent_requires_a_coarser_or_equal_static_level() {
+    assert_eq!(
+        type_of("h3_parent(resolution: 1 + 1, cell: h3(point(f, g), 2))"),
+        "H3Cell<2>"
+    );
+    assert_eq!(
+        type_of("h3_parent(h3_parent(h3(point(f, g), 15), 4), 0)"),
+        "H3Cell<0>"
+    );
+    for (argument, code) in [
+        ("3", "GX-TYPE-001"),
+        ("-1", "GX-TYPE-001"),
+        ("i", "GX-TYPE-004"),
+        ("2.0", "GX-TYPE-003"),
+    ] {
+        assert_errors(
+            &format!("|> derive x = h3_parent(h3(point(f, g), 2), {argument})"),
+            &[(code, argument)],
+        );
+    }
+}
+
+#[test]
+fn h3_measurement_and_boundary_are_distinct_from_scalars() {
+    let cell = "|> derive c = h3(point(f, g), 2)";
+    assert_eq!(
+        output(&format!(
+            "{cell} |> derive a = h3_area(c) |> derive r = h3_boundary(c) |> select a, r"
+        )),
+        "a: Area<m²>, r: H3Boundary<OGC:CRS84>"
+    );
+    for (stage, span) in [
+        ("derive a = h3_area(f)", "f"),
+        ("derive r = h3_boundary(s)", "s"),
+        ("derive p = h3_parent(f, 0)", "f"),
+        ("filter h3_area(c) > f", "h3_area(c) > f"),
+        ("derive r = h3_boundary(c) |> sort r", "r"),
+        (
+            "derive r = h3_boundary(c) |> summarize n = count() by r",
+            "r",
+        ),
+        ("derive r = h3_boundary(c) |> filter r == r", "r == r"),
+        ("derive a = point(h3_area(c), 0)", "h3_area(c)"),
+    ] {
+        assert_errors(&format!("{cell} |> {stage}"), &[("GX-TYPE-003", span)]);
+    }
+}
+
+#[test]
 fn web_mercator_checks_latitude_and_preserves_crs_boundaries() {
     for lat in ["85.0511287798066", "-85.0511287798066", "g"] {
         assert_eq!(
@@ -744,4 +820,75 @@ fn web_mercator_checks_latitude_and_preserves_crs_boundaries() {
         "|> derive p = web_mercator(point(fn, g))",
         &[("GX-TYPE-002", "fn")],
     );
+}
+
+#[test]
+fn inverse_web_mercator_requires_projected_coordinates() {
+    assert_eq!(
+        type_of("inverse_web_mercator(web_mercator(point(f, g)))"),
+        "Point<OGC:CRS84>"
+    );
+    assert_errors(
+        "|> derive p = inverse_web_mercator(point(f, g))",
+        &[("GX-TYPE-003", "point(f, g)")],
+    );
+}
+
+#[test]
+fn nested_projection_work_is_bounded_and_can_be_split_into_fields() {
+    let mut expression = "point(f, g)".to_owned();
+    for level in 1..=5 {
+        expression = if level % 2 == 1 {
+            format!("web_mercator({expression})")
+        } else {
+            format!("inverse_web_mercator({expression})")
+        };
+        if level <= 4 {
+            let expected = if level % 2 == 1 {
+                "Point<EPSG:3857>"
+            } else {
+                "Point<OGC:CRS84>"
+            };
+            assert_eq!(type_of(&expression), expected);
+        } else {
+            assert_errors(
+                &format!("|> derive p = {expression}"),
+                &[("GX-TYPE-001", &expression)],
+            );
+        }
+    }
+    assert!(run("from d |> derive a1 = web_mercator(point(f, g)) \
+        |> derive a2 = inverse_web_mercator(a1) |> derive a3 = web_mercator(a2) \
+        |> derive a4 = inverse_web_mercator(a3) |> derive a5 = web_mercator(a4)")
+    .is_ok());
+}
+
+#[test]
+fn spatial_join_requires_projected_fields_and_bounded_literal_zones() {
+    let prefix = "from d |> derive geo = point(0, 0) |> derive p = web_mercator(geo)";
+    let pair = r#""A", "[[[0,0],[1,0],[0,1],[0,0]]]""#;
+    let valid = format!("|> spatial_join zone = within(p, zones_3857({pair}))");
+    let original = format!("{prefix} {valid}");
+    let result = run(&original).unwrap();
+    assert_eq!(result.output.last().unwrap().ty.to_string(), "String");
+    for invalid in [
+        valid.replace("within(p", "within(geo"),
+        valid.replace("within(p", "covers(p"),
+        valid.replace("zones_3857", "zones_4326"),
+        valid.replace(pair, ""),
+        valid.replace(pair, &vec![pair; 65].join(", ")),
+        valid.replace("1,0", "21000000,0"),
+        valid.replace("1,0", "1,0,0"),
+        valid.replace("0,1],[0,0", "0,1],[1,0"),
+        valid.replace("\"A\"", "s"),
+        format!("{valid} {valid}"),
+        format!("|> summarize n = count() by i {valid}"),
+    ] {
+        let source = format!("{prefix} {invalid}");
+        assert_eq!(errors_in(&source)[0].0, "GX-TYPE-003", "{invalid}");
+    }
+    let collision = original.replace("zone =", "p =");
+    assert_eq!(errors_in(&collision)[0], ("GX-BIND-004", "p"));
+    let unknown = original.replace("within(p", "within(missing");
+    assert_eq!(errors_in(&unknown)[0], ("GX-BIND-001", "missing"));
 }

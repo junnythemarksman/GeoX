@@ -118,7 +118,7 @@ def job(fixture, snapshot_fd):
         "WHERE c1 IS NOT NULL AND c2 IS NOT NULL GROUP BY cell"
     )
     return {
-        "version": 6,
+        "version": 7,
         "input": {
             "path": "/proc/self/fd/3", "inherited_fd": 3, "snapshot_fd": snapshot_fd,
             "format": "Csv" if fixture.suffix == ".csv" else "Parquet",

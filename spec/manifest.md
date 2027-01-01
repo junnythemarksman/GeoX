@@ -22,7 +22,7 @@ The file is TOML in UTF-8 and holds at most 1,048,576 bytes. GeoX rejects every 
 
 Dataset and field names must be an `IDENT` of the [grammar](grammar.ebnf), because a program could not refer to any other name. Keywords such as `from` are therefore not allowed.
 
-A field type is `Bool`, `Int64`, `Float64` or `String`. A `?` after the type makes the field nullable.
+A scalar field type is `Bool`, `Int64`, `Float64` or `String`. A `?` after the type makes the field nullable. A Parquet dataset can also declare non-null `Point<OGC:CRS84>` and `Point<EPSG:3857>` fields under the [GeoParquet point contract](vector.md).
 
 ## Paths
 
@@ -62,3 +62,8 @@ Each error exits with 2. It spans the key or value at fault in `geox.toml`. A mi
 | GX-MANIFEST-007 | A limit is out of range. |
 | GX-MANIFEST-008 | A project, dataset or field name is not allowed. |
 | GX-MANIFEST-009 | A path is malformed or not allowed. The `problem` field in `actual` says why. |
+
+For a [file-backed spatial join](spatial-join.md#file-backed-zones), both
+datasets require read authorization. The sum of their sealed sizes must
+fit `max_input_bytes`. The right CSV is also limited to 1 MiB. Both worker
+launches and exchanges share the effective deadline and reply byte limit.

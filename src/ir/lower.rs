@@ -106,6 +106,21 @@ impl Lowerer<'_> {
                     value: expression(self.program, value, &mut open),
                 }
             }
+            typed::Operation::SpatialJoin {
+                field,
+                position,
+                predicate,
+                zones_3857,
+            } => {
+                self.unique = None;
+                self.row.push(*field);
+                Operation::SpatialJoin {
+                    field: self.field(*field),
+                    position: self.field(*position),
+                    predicate: *predicate,
+                    zones_3857: zones_3857.clone(),
+                }
+            }
             typed::Operation::Select(fields) => {
                 self.row.clone_from(fields);
                 Operation::Select {
@@ -214,12 +229,23 @@ impl Lowerer<'_> {
             return Err(vec![self.too_large(span)]);
         }
         let index = self.nodes.len();
+        let effects = if matches!(
+            operation,
+            Operation::SpatialJoin {
+                zones_3857: crate::spatial::ZoneSource::Dataset(_),
+                ..
+            }
+        ) {
+            vec![Effect::DatasetRead, Effect::Compute]
+        } else {
+            vec![effect]
+        };
         self.nodes.push(Node {
             id: NodeId(index),
             input: index.checked_sub(1).map(NodeId),
             operation,
             output: self.row.iter().map(|id| self.output(*id)).collect(),
-            effects: vec![effect],
+            effects,
             unspecified: unspecified.into_iter().collect(),
             span,
         });

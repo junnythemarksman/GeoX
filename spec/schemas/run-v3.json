@@ -1,0 +1,143 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GeoX run manifest, version 3",
+  "description": "The run field of a successful geox run --json report. Consumers must ignore additional fields.",
+  "type": "object",
+  "required": ["version", "source_hash", "plan", "input", "output", "versions", "policy", "counts", "occurrence"],
+  "properties": {
+    "version": { "const": 3 },
+    "source_hash": { "$ref": "#/$defs/hash" },
+    "plan": {
+      "type": "object",
+      "required": ["semantic_hash", "operations", "effects"],
+      "properties": {
+        "semantic_hash": { "$ref": "#/$defs/hash" },
+        "operations": {
+          "type": "array", "minItems": 1,
+          "items": { "enum": ["scan", "filter", "derive", "spatial_join", "select", "aggregate", "sort"] }
+        },
+        "effects": {
+          "type": "array", "minItems": 1,
+          "items": { "enum": ["dataset_read", "compute"] }
+        }
+      }
+    },
+    "input": {
+      "type": "object",
+      "required": ["dataset", "format", "schema", "hash", "bytes", "hash_basis"],
+      "properties": {
+        "dataset": { "type": "string" },
+        "format": { "enum": ["csv", "parquet"] },
+        "schema": { "$ref": "#/$defs/fields" },
+        "hash": { "$ref": "#/$defs/hash" },
+        "hash_basis": { "const": "sealed_snapshot_after_copy" },
+        "bytes": { "$ref": "#/$defs/count" }
+      }
+    },
+    "output": {
+      "type": "object",
+      "required": ["format", "schema", "hash", "bytes"],
+      "properties": {
+        "format": { "enum": ["json", "geojson", "geoparquet"] },
+        "schema": { "$ref": "#/$defs/fields" },
+        "hash": { "$ref": "#/$defs/hash" },
+        "bytes": { "$ref": "#/$defs/positive" }
+      }
+    },
+    "versions": {
+      "type": "object",
+      "required": ["compiler", "language", "ir", "worker", "job", "duckdb", "h3o"],
+      "properties": {
+        "compiler": { "type": "string" },
+        "language": { "type": "string" },
+        "ir": { "$ref": "#/$defs/positive" },
+        "worker": { "type": "string" },
+        "job": { "$ref": "#/$defs/positive" },
+        "duckdb": { "type": "string" },
+        "geos": { "type": "string" },
+        "h3o": { "type": "string" }
+      }
+    },
+    "policy": {
+      "type": "object",
+      "required": ["granted", "network", "max_input_bytes", "max_output_rows", "timeout_ms", "memory_limit_bytes", "max_reply_bytes"],
+      "properties": {
+        "granted": { "const": true },
+        "network": { "const": false },
+        "max_input_bytes": { "$ref": "#/$defs/positive" },
+        "max_output_rows": { "$ref": "#/$defs/positive" },
+        "timeout_ms": { "$ref": "#/$defs/positive" },
+        "memory_limit_bytes": { "$ref": "#/$defs/positive" },
+        "max_reply_bytes": { "$ref": "#/$defs/positive" }
+      }
+    },
+    "join_inputs": {
+      "type": "object", "required": ["left", "right", "combined_bytes"],
+      "properties": {
+        "left": { "$ref": "#/$defs/join_input" },
+        "right": { "$ref": "#/$defs/join_input" },
+        "combined_bytes": { "$ref": "#/$defs/count" }
+      }
+    },
+    "counts": {
+      "type": "object",
+      "required": ["input", "filtered", "invalid", "processed", "groups", "output"],
+      "properties": {
+        "input": { "$ref": "#/$defs/count" },
+        "filtered": { "$ref": "#/$defs/count" },
+        "join": {
+          "type": "object",
+          "required": ["left", "matched", "unmatched", "multi_match", "pairs"],
+          "properties": {
+            "left": { "$ref": "#/$defs/count" },
+            "matched": { "$ref": "#/$defs/count" },
+            "unmatched": { "$ref": "#/$defs/count" },
+            "multi_match": { "$ref": "#/$defs/count" },
+            "pairs": { "$ref": "#/$defs/count" }
+          }
+        },
+        "invalid": { "const": 0 },
+        "processed": { "$ref": "#/$defs/count" },
+        "groups": { "$ref": "#/$defs/count" },
+        "output": { "$ref": "#/$defs/count" }
+      }
+    },
+    "occurrence": {
+      "type": "object",
+      "required": ["started_unix_ms", "elapsed_ms"],
+      "properties": {
+        "started_unix_ms": { "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/count" }] },
+        "elapsed_ms": { "$ref": "#/$defs/count" }
+      }
+    }
+  },
+  "$defs": {
+    "join_input": {
+      "type": "object", "required": ["dataset", "format", "rows", "bytes", "hash", "hash_basis"],
+      "properties": {
+        "dataset": { "type": "string" },
+        "format": { "enum": ["csv", "parquet"] },
+        "rows": { "$ref": "#/$defs/count" },
+        "bytes": { "$ref": "#/$defs/count" },
+        "hash": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+        "hash_basis": { "const": "sealed_snapshot_after_copy" }
+      }
+    },
+    "count": { "type": "integer", "minimum": 0 },
+    "positive": { "type": "integer", "minimum": 1 },
+    "hash": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+    "fields": {
+      "type": "array", "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["id", "name", "type", "nullable"],
+        "properties": {
+          "id": { "type": "string", "pattern": "^f[1-9][0-9]*$" },
+          "name": { "type": "string" },
+          "type": { "type": "string", "pattern": "^(Bool|Int64|Float64|String|Point<OGC:CRS84>|Point<EPSG:3857>|H3Boundary<OGC:CRS84>|Area<m²>|ProjectedDistance<m>|SphericalDistance<m>|H3Cell<([0-9]|1[0-5])>)$" },
+          "nullable": { "type": "boolean" }
+        }
+      }
+    }
+  }
+}

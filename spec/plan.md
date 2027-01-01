@@ -2,7 +2,7 @@
 
 `geox plan <file>` runs the same static checks as `geox check` and prints the logical plan of the program. It needs the `geox.toml` in the current directory and never opens the data, so the data file can be absent. A program that fails a check gives the errors of `geox check` and no plan.
 
-With `--json` the report has a `plan` field. The [IR version 2 schema](schemas/ir-v2.json) defines its shape. Version 2 adds `web_mercator`, a latitude check and `Point<EPSG:3857>`. The version enters the semantic hash, so even unchanged programs have new hashes. The [version 1 schema](schemas/ir-v1.json) describes older plans. A plan approves nothing and gives no estimates.
+With `--json` the report has a `plan` field. The [IR version 3 schema](schemas/ir-v3.json) defines its shape. Version 3 adds inverse projection, H3 operations and spatial joins. The version enters the semantic hash, so even unchanged programs have new hashes. The [version 2](schemas/ir-v2.json) and [version 1](schemas/ir-v1.json) schemas describe older plans. A plan approves nothing and gives no estimates.
 
 | Field | Content |
 |---|---|
@@ -22,6 +22,7 @@ The IR is a list of nodes in execution order. The first node is the scan and the
 | `scan` | `from` |
 | `filter` | `filter` |
 | `derive` | `derive` |
+| `spatial_join` | [`spatial_join`](spatial-join.md) |
 | `select` | `select` |
 | `aggregate` | `summarize` |
 | `sort` | `sort` |
@@ -29,6 +30,15 @@ The IR is a list of nodes in execution order. The first node is the scan and the
 Each node lists its output fields with their types and nullability, its effects and its source span. A field has an ID such as `f1` that stays the same in every node. The declared fields come first in the order of the manifest, and the fields that the program defines follow in source order.
 
 The scan has the effect `dataset_read` and every other node has the effect `compute`. The place for the result is an option of the `run` command, so writing is not an effect of the plan.
+
+A `spatial_join` node has the projected point field `position`, the
+`predicate`, the result `field` and the ordered `zones_3857` relation.
+A join emits zero or one row per zone for each input row. Inline zones
+contain sensitive labels and normalized MultiPolygon coordinates, included
+in the plan and semantic hash. A file-backed zone relation records the
+right dataset name, format and ordered declared schema. These enter the
+hash. The file path and contents are excluded. That node has both
+`dataset_read` and `compute` effects.
 
 Four forms of the source are resolved before the IR.
 

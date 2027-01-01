@@ -100,6 +100,8 @@ pub enum Code {
     DataCoordinateOutOfRange,
     /// A geographic point lies outside the Web Mercator map extent.
     DataProjectionOutOfRange,
+    /// H3 boundary or area outside the supported polar domain.
+    DataH3Polar,
     /// The manifest is missing, unreadable or too large.
     ManifestUnreadable,
     /// The manifest is not valid TOML.
@@ -144,7 +146,7 @@ pub enum Code {
 
 impl Code {
     /// The whole catalog. Add each new code here and to the JSON schema.
-    pub const ALL: [Self; 45] = [
+    pub const ALL: [Self; 46] = [
         Self::CliUsage,
         Self::CliNotImplemented,
         Self::CliUnreadableSource,
@@ -170,6 +172,7 @@ impl Code {
         Self::SchemaDuplicateHeader,
         Self::DataCoordinateOutOfRange,
         Self::DataProjectionOutOfRange,
+        Self::DataH3Polar,
         Self::ManifestUnreadable,
         Self::ManifestSyntax,
         Self::ManifestUnknownKey,
@@ -219,6 +222,7 @@ impl Code {
             Self::TypeIntegerOverflow => ("GX-TYPE-007", Phase::Typecheck, InvalidProgram),
             Self::SchemaDuplicateHeader => ("GX-SCHEMA-001", Phase::Input, RunFailed),
             Self::DataProjectionOutOfRange => ("GX-DATA-002", Phase::Input, RunFailed),
+            Self::DataH3Polar => ("GX-DATA-003", Phase::Input, RunFailed),
             Self::DataCoordinateOutOfRange => ("GX-DATA-001", Phase::Input, RunFailed),
             Self::ManifestUnreadable => ("GX-MANIFEST-001", Phase::Manifest, InvalidProgram),
             Self::ManifestSyntax => ("GX-MANIFEST-002", Phase::Manifest, InvalidProgram),

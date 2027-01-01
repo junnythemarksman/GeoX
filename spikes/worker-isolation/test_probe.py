@@ -78,7 +78,7 @@ class ProbeTests(unittest.TestCase):
             self.assertGreater(snapshot_fd, 3)
             self.assertEqual(args[-3:], ["--", "/start", str(fixture)])
             request = json.loads(options["input"])
-            self.assertEqual(request["version"], 6)
+            self.assertEqual(request["version"], 7)
             self.assertEqual(request["input"], {
                 "inherited_fd": 3, "snapshot_fd": snapshot_fd,
                 "path": "/proc/self/fd/3", "format": "Csv",

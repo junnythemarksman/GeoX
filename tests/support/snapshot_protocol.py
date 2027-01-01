@@ -27,7 +27,7 @@ def require(condition, message):
         raise AssertionError(message)
 
 
-def run_job(worker, src, copy, fields, size, version=6):
+def run_job(worker, src, copy, fields, size, version=7):
     job = {
         "version": version,
         "input": fields,
@@ -102,7 +102,7 @@ def rejection_cases(worker, path, src):
             reply = run_job(
                 worker, src, copy, fields,
                 len(original) - int(name == "undersized limit"),
-                version=5 if name == "old version" else 6,
+                version=6 if name == "old version" else 7,
             )
             failed = reply.get("Failed", {}).get("failure")
             if name == "undersized limit":

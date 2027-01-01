@@ -21,7 +21,7 @@ geox docs show count --json
 ```
 
 This guide targets compiler `0.1.0-dev`, language `0.1`, diagnostics version
-`1` and IR version `2`. The `skill` object (schema version 1) contains the compiler and language
+`1` and IR version `3`. The `skill` object (schema version 1) contains the compiler and language
 versions. Read the embedded `skill.markdown` directly. The source path in
 `skill.path` is relative to the repository and may be absent on this machine.
 On a version change, use the matching guide and recheck signatures and examples.
@@ -61,7 +61,16 @@ visitor or visit count needs additional semantics.
 For map display, `web_mercator(position)` explicitly projects a geographic
 point to `Point<EPSG:3857>` with `x` and `y` in projected metres. Latitude must
 be within ±85.0511287798066 degrees. Keep the geographic point for `h3`.
-Map scale varies with latitude.
+Map scale varies with latitude. `inverse_web_mercator` explicitly transforms
+an EPSG:3857 point in the supported square extent back to CRS84.
+
+The narrow point profile can read and write GeoParquet and export GeoJSON; read
+`spec/vector.md` for accepted metadata and CRS declarations. The bounded
+`spatial_join` stage uses explicitly declared EPSG:3857 polygon zones and
+exact predicates; read `spec/spatial-join.md` for boundaries, counts, limits
+and the required GEOS runtime. Zones may be inline or a bounded CSV dataset.
+The H3 parent, boundary and area operations have their own domain limits;
+read `spec/spatial-alpha.md` and use the installed builtin documentation.
 
 ## Verify before execution
 

@@ -46,6 +46,12 @@ fn names_and_operator_ids() {
             ("h3", "h3"),
             ("count", "count_rows"),
             ("web_mercator", "web_mercator"),
+            ("inverse_web_mercator", "inverse_web_mercator"),
+            ("h3_parent", "h3_parent"),
+            ("h3_boundary", "h3_boundary"),
+            ("h3_area", "h3_area"),
+            ("planar_distance", "planar_distance"),
+            ("great_circle_distance", "great_circle_distance"),
         ]
     );
 }
@@ -61,16 +67,31 @@ fn signatures() {
             "h3(position: Point<OGC:CRS84>, resolution: Int64) -> H3Cell<resolution>",
             "count() -> Int64",
             "web_mercator(position: Point<OGC:CRS84>) -> Point<EPSG:3857>",
+            "inverse_web_mercator(position: Point<EPSG:3857>) -> Point<OGC:CRS84>",
+            "h3_parent(cell: H3Cell<R>, resolution: Int64) -> H3Cell<resolution>",
+            "h3_boundary(cell: H3Cell<R>) -> H3Boundary<OGC:CRS84>",
+            "h3_area(cell: H3Cell<R>) -> Area<m²>",
+            "planar_distance(start: Point<EPSG:3857>, end: Point<EPSG:3857>) -> ProjectedDistance<m>",
+            "great_circle_distance(start: Point<OGC:CRS84>, end: Point<OGC:CRS84>) -> SphericalDistance<m>",
         ]
     );
 }
 
 #[test]
 fn search_matches_every_word_and_ranks_names_first() {
-    // Both h3 and web_mercator also mention a point.
-    assert_eq!(names("point"), ["point", "h3", "web_mercator"]);
+    assert_eq!(
+        names("point"),
+        [
+            "point",
+            "h3",
+            "web_mercator",
+            "inverse_web_mercator",
+            "planar_distance",
+            "great_circle_distance"
+        ]
+    );
     assert_eq!(names("count"), ["count"]);
-    assert_eq!(names("  RESOLUTION\tH3 "), ["h3"]);
+    assert_eq!(names("  RESOLUTION\tH3 "), ["h3", "h3_parent"]);
     assert_eq!(names("gx-type-002"), ["point"]);
     assert_eq!(names("count_rows"), ["count"]);
     assert_eq!(names("latitude resolution"), [""; 0]);
@@ -81,6 +102,7 @@ fn search_json() {
     let (status, report) = geox_json(&["docs", "search", "Resolution", "--json"]);
     assert_eq!(status, Some(0));
     let h3 = lookup("h3").unwrap();
+    let parent = lookup("h3_parent").unwrap();
     assert_eq!(
         report,
         json!({
@@ -95,6 +117,11 @@ fn search_json() {
                     "operator_id": "h3",
                     "signature": h3.signature(),
                     "summary": h3.summary,
+                }, {
+                    "name": "h3_parent",
+                    "operator_id": "h3_parent",
+                    "signature": parent.signature(),
+                    "summary": parent.summary,
                 }]
             }
         })
@@ -172,7 +199,9 @@ fn unknown_name_exits_3() {
         assert_eq!(diagnostic["actual"], json!({"name": "H3"}));
         assert_eq!(
             diagnostic["expected"],
-            json!({"names": ["is_present", "point", "h3", "count", "web_mercator"]})
+            json!({"names": ["is_present", "point", "h3", "count", "web_mercator",
+                             "inverse_web_mercator", "h3_parent", "h3_boundary", "h3_area",
+                             "planar_distance", "great_circle_distance"]})
         );
         assert_eq!(report.get("docs"), None);
     }

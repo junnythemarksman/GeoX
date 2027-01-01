@@ -5,14 +5,15 @@
 //! exits with status 0, also when the reply is a failure. Any other exit means
 //! the worker itself broke. The parent enforces the timeout by ending it.
 //!
-//! Protocol 6 adds [`Failure::Projection`] and retains the protocol 5 requirement
+//! Protocol 7 adds typed point inputs and optional spatial join counts and retains the protocol 5 requirement
 //! to pass a pinned input and an empty, sealable memfd across exec.
 //! The parent applies file and syscall restrictions before launching the
 //! worker. DuckDB and the input digest consume the same sealed copy.
 //!
 //! The worker copies the input into a table named `input` that has exactly the
 //! columns of [`Query::input_columns`] in that order, named `c1`, `c2` and so
-//! on, so the SQL must address them by position. It then disables file access
+//! on. A point expands to two DOUBLE columns `cN_x` and `cN_y`. The SQL
+//! addresses them by position. The worker then disables file access
 //! and locks the configuration before it runs any SQL of the query. It defines
 //! two functions for that SQL:
 //!
@@ -26,7 +27,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-pub const JOB_VERSION: u32 = 6;
+pub const JOB_VERSION: u32 = 7;
 
 /// Bound the anonymous file separately from DuckDB and worker memory.
 pub const MAX_SNAPSHOT_BYTES: u64 = 256 << 20;
@@ -38,10 +39,15 @@ pub const SCHEMA_MARK: &str = "geox-schema: ";
 /// Exact error text raised by the SQL validation branch for Web Mercator.
 pub const WEB_MERCATOR_MARK: &str = "geox-web-mercator: latitude outside map extent";
 
+pub const H3_POLAR_MARK: &str = "geox-h3: polar cell outside measurement domain";
+
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Job {
     pub version: u32,
     pub input: Input,
+    /// In a zone scan, stage the right CSV and also probe this left format.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub zone_scan_for: Option<InputFormat>,
     pub query: Query,
     /// Maximum size of the file when the worker opens it, in bytes.
     pub max_input_bytes: u64,
@@ -92,10 +98,12 @@ pub struct Query {
     /// The result. Its columns are BIGINT, DOUBLE, BOOLEAN or VARCHAR only.
     pub sql: String,
     /// One BIGINT: the input rows that pass every filter before the first
-    /// aggregation.
+    /// aggregation, or before a spatial join if present.
     pub processed_sql: String,
     /// One BIGINT: the rows that the aggregation produces. `None` without one.
     pub groups_sql: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub join: Option<JoinQuery>,
     /// The result columns, in the order of `sql`.
     pub output: Vec<OutputColumn>,
 }
@@ -112,6 +120,10 @@ pub enum ColumnType {
     Int64,
     Bool,
     String,
+    #[serde(rename = "Point<OGC:CRS84>")]
+    Point,
+    #[serde(rename = "Point<EPSG:3857>")]
+    WebMercator,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -119,6 +131,34 @@ pub struct OutputColumn {
     pub name: String,
     /// The column is VARCHAR that holds a JSON value, which the worker embeds.
     pub json: bool,
+    /// Physical representation of a portable scalar or point. The CLI
+    /// chooses this from the typed plan, never by inspecting a result row.
+    #[serde(default)]
+    pub storage: Option<ColumnType>,
+    #[serde(default)]
+    pub nullable: bool,
+}
+
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+pub struct JoinQuery {
+    pub predicate: crate::spatial::Predicate,
+    pub zones: Vec<crate::spatial::Zone>,
+    /// Set for a file-backed join only. No host path crosses the boundary.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dataset: Option<String>,
+    /// Filters or aggregations after the join can drop matched pairs.
+    pub can_reduce_pairs: bool,
+    /// Three BIGINTs for matched left rows, multiple matches, and pairs.
+    pub counts_sql: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct JoinCounts {
+    pub left: u64,
+    pub matched: u64,
+    pub unmatched: u64,
+    pub multi_match: u64,
+    pub pairs: u64,
 }
 
 /// Facts that only the worker can collect from the opened file and its build.
@@ -133,6 +173,10 @@ pub struct Provenance {
 
 #[derive(Debug, Serialize, Deserialize)]
 pub enum Reply {
+    Zones {
+        provenance: Provenance,
+        zones: Vec<crate::spatial::Zone>,
+    },
     Done {
         provenance: Provenance,
         /// One array per row, in the order of [`Query::output`].
@@ -142,6 +186,8 @@ pub enum Reply {
         input_rows: u64,
         processed_rows: u64,
         groups: Option<u64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        join: Option<JoinCounts>,
     },
     Failed {
         failure: Failure,
@@ -152,7 +198,9 @@ pub enum Reply {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Capability {
     DuckDb,
+    Geos,
     H3,
+    Distance,
     Csv,
     Parquet,
 }
@@ -169,10 +217,15 @@ pub enum Failure {
     DuplicateHeader,
     /// A declared column is missing or cannot be read as its declared type.
     Schema,
-    /// A coordinate is outside its range.
+    /// An input point has malformed WKB or coordinates outside its declared CRS.
+    WkbPoint,
+    /// A geographic coordinate is outside its range.
     Coordinate,
     /// A valid geographic point is outside the projection domain.
     Projection,
+    /// Boundary or area requested for an unsupported near-polar cell.
+    H3Polar,
+    InvalidZone,
     RowLimit,
     Memory,
     /// Any other error of the engine or of the input.

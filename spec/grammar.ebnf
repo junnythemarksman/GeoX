@@ -70,7 +70,11 @@ nonzero_digit = "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" ;
 
 program      = "from", IDENT, { "|>", operation }, EOF ;
 
-operation    = filter | derive | select | summarize | sort ;
+operation    = filter | derive | spatial_join | select | summarize | sort ;
+(* spatial_join is contextual. It is an IDENT everywhere, recognized by
+   spelling only at the start of an operation. See spec/spatial-join.md
+   for the restricted assignment form checked by the binder. *)
+spatial_join = "spatial_join", assignment ;
 filter       = "filter", expression ;
 derive       = "derive", assignment ;
 select       = "select", IDENT, { ",", IDENT } ;

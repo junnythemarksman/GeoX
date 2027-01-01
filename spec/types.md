@@ -12,6 +12,10 @@ A program with a syntax error is not checked any further. The same holds when th
 | `Point<OGC:CRS84>` | a point with longitude and latitude in degrees |
 | `Point<EPSG:3857>` | a Web Mercator point with easting and northing in projected metres |
 | `H3Cell<R>` | an H3 cell at the resolution `R` from 0 to 15 |
+| `H3Boundary<OGC:CRS84>` | a closed H3 ring of longitude, latitude pairs in degrees with spherical edges |
+| `Area<m²>` | an area in square metres |
+| `ProjectedDistance<m>` | a Euclidean length in Web Mercator metres |
+| `SphericalDistance<m>` | a great-circle arc length in metres |
 
 A `?` after a type means that the value can be null. Cells of different resolutions have different types. The two point types are distinct. Neither supports comparison, grouping or sorting.
 
@@ -28,6 +32,7 @@ A name refers to a field of the current stage. Names match exactly.
 | `from` | the declared fields in the order of the manifest |
 | `filter` | the same fields, where some may have become non-null |
 | `derive` | the same fields and then the new one |
+| [`spatial_join`](spatial-join.md) | the same fields and a non-null String label for each matching projected zone |
 | `select` | the listed fields in the listed order |
 | `summarize` | the `by` fields in the listed order and then the aggregates in the listed order |
 | `sort` | the same fields |
@@ -39,12 +44,12 @@ A name refers to a field of the current stage. Names match exactly.
 | Expression | Operands | Result |
 |---|---|---|
 | `and`, `or`, `not` | Bool | Bool |
-| `==`, `!=`, `<`, `<=`, `>`, `>=` | two values of one type other than Point | Bool |
+| `==`, `!=`, `<`, `<=`, `>`, `>=` | two values of one type other than Point or H3Boundary | Bool |
 | `+`, `-`, `*` | two Int64 or two Float64 values | the type of the operands |
 | `/` | two Float64 values | Float64 |
 | unary `-` | Int64 or Float64 | the type of the operand |
 
-The result can be null when any operand can be null. A `filter` takes a Bool that may be null and keeps only the rows where it is true. Fields after `by` and `sort` can have any type except Point.
+The result can be null when any operand can be null. A `filter` takes a Bool that may be null and keeps only the rows where it is true. Fields after `by` and `sort` can have any type except Point or H3Boundary.
 
 ## Functions
 
@@ -53,10 +58,20 @@ The result can be null when any operand can be null. A `filter` takes a Bool tha
 | `is_present(value)` | any value | Bool |
 | `point(lon, lat)` | non-null Int64 or Float64 values, with `lon` from -180 to 180 and `lat` from -90 to 90 | `Point<OGC:CRS84>` |
 | `web_mercator(position)` | a non-null `Point<OGC:CRS84>` within the square map extent | `Point<EPSG:3857>` |
+| `inverse_web_mercator(position)` | a non-null `Point<EPSG:3857>` within the square map extent | `Point<OGC:CRS84>` |
 | `h3(position, resolution)` | a non-null `Point<OGC:CRS84>` and an integer constant from 0 to 15 | H3Cell of that resolution |
+| `h3_parent(cell, resolution)` | a non-null `H3Cell<R>` and an integer constant from 0 to R | H3Cell of that resolution |
+| `h3_boundary(cell)` | a non-null `H3Cell<R>` | `H3Boundary<OGC:CRS84>` |
+| `h3_area(cell)` | a non-null `H3Cell<R>` | `Area<m²>` |
+| [`planar_distance(start, end)`](spatial-alpha.md#point-distances) | two non-null `Point<EPSG:3857>` values | `ProjectedDistance<m>` |
+| [`great_circle_distance(start, end)`](spatial-alpha.md#point-distances) | two non-null `Point<OGC:CRS84>` values | `SphericalDistance<m>` |
 | `count()` | none | Int64 |
 
 Arguments can be given by position or by name. No function returns null.
+
+The [H3 measurement domain](spatial-alpha.md#h3-hierarchy-boundary-and-area)
+limits `h3_area` and `h3_boundary` to cells centred within ±85° latitude
+at resolutions 3 through 15. Unsupported cells fail with `GX-DATA-003`.
 
 `point` accepts Int64 because every whole number in the two ranges has an equal Float64. The range must be checked before the conversion. A literal coordinate outside its range is rejected by `check`, and every other coordinate has to be checked during the run.
 

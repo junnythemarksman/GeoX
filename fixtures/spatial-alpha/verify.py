@@ -191,7 +191,7 @@ def main():
     axes(axis)
     topology(zones)
     contracts(load("unsupported"))
-    print("Reference cases passed. Inverse, topology and metadata are future targets only.")
+    print("Reference cases passed. Separate scripts test GeoX inverse, topology and metadata.")
     if options.system:
         from differential import compare
         compare(axis, zones)

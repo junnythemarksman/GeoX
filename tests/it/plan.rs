@@ -1,5 +1,5 @@
 //! The logical IR, its semantic hash and `geox plan`, against spec/plan.md and
-//! spec/schemas/ir-v2.json.
+//! spec/schemas/ir-v3.json.
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -64,10 +64,10 @@ fn plan(directory: &Path, args: &[&str]) -> (Option<i32>, Value) {
 // The JSON form.
 
 fn schema() -> Value {
-    serde_json::from_str(include_str!("../../spec/schemas/ir-v2.json")).unwrap()
+    serde_json::from_str(include_str!("../../spec/schemas/ir-v3.json")).unwrap()
 }
 
-/// Checks `value` against the JSON Schema keywords that ir-v2.json uses. Any
+/// Checks `value` against the JSON Schema keywords that ir-v3.json uses. Any
 /// other keyword panics. A property that the schema does not describe is an
 /// error too, which is stricter than JSON Schema.
 pub(super) fn validate(root: &Value, rule: &Value, value: &Value) -> Result<(), String> {
@@ -94,6 +94,21 @@ pub(super) fn validate(root: &Value, rule: &Value, value: &Value) -> Result<(), 
             "enum" => expected.as_array().unwrap().contains(value),
             "minimum" => value.as_i64().unwrap() >= expected.as_i64().unwrap(),
             "minItems" => value.as_array().unwrap().len() as u64 >= expected.as_u64().unwrap(),
+            "maxItems" => value.as_array().unwrap().len() as u64 <= expected.as_u64().unwrap(),
+            "minLength" => {
+                value.as_str().unwrap().chars().count() as u64 >= expected.as_u64().unwrap()
+            }
+            "maxLength" => {
+                value.as_str().unwrap().chars().count() as u64 <= expected.as_u64().unwrap()
+            }
+            "uniqueItems" => {
+                let items = value.as_array().unwrap();
+                !expected.as_bool().unwrap()
+                    || items
+                        .iter()
+                        .enumerate()
+                        .all(|(i, item)| !items[..i].contains(item))
+            }
             "pattern" => matches(expected.as_str().unwrap(), value.as_str().unwrap()),
             "required" => {
                 let keys = expected.as_array().unwrap();
@@ -161,8 +176,8 @@ fn matches(pattern: &str, text: &str) -> bool {
                     .bytes()
                     .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
         }),
-        "^(Bool|Int64|Float64|String|Point<OGC:CRS84>|Point<EPSG:3857>|H3Cell<([0-9]|1[0-5])>)$" => {
-            let scalars = ["Bool", "Int64", "Float64", "String", "Point<OGC:CRS84>", "Point<EPSG:3857>"];
+        "^(Bool|Int64|Float64|String|Point<OGC:CRS84>|Point<EPSG:3857>|H3Boundary<OGC:CRS84>|Area<m²>|ProjectedDistance<m>|SphericalDistance<m>|H3Cell<([0-9]|1[0-5])>)$" => {
+            let scalars = ["Bool", "Int64", "Float64", "String", "Point<OGC:CRS84>", "Point<EPSG:3857>", "H3Boundary<OGC:CRS84>", "Area<m²>", "ProjectedDistance<m>", "SphericalDistance<m>"];
             scalars.contains(&text) || (0..=15).any(|r| text == format!("H3Cell<{r}>"))
         }
         other => panic!("unknown pattern {other}"),
@@ -174,6 +189,33 @@ fn assert_valid(ir: &Ir) {
     let schema = schema();
     let json = serde_json::to_value(ir).unwrap();
     validate(&schema, &schema, &json).unwrap_or_else(|error| panic!("{error}\n{json}"));
+}
+
+#[test]
+fn spatial_alpha_nodes_and_types_match_the_current_ir_schema() {
+    let manifest = manifest("spatial-alpha-schema", &manifest_text(SCHEMA));
+    let source = r#"from d
+        |> derive p = web_mercator(point(i, f))
+        |> spatial_join zone = within(p, zones_3857("zone", "[[[0,0],[10,0],[0,10],[0,0]]]"))
+        |> derive geographic = inverse_web_mercator(p)
+        |> derive projected = planar_distance(p, p)
+        |> derive arc = great_circle_distance(geographic, point(12, 36))
+        |> derive cell = h3(geographic, 2)
+        |> derive parent = h3_parent(cell, 1)
+        |> derive boundary = h3_boundary(cell)
+        |> derive area = h3_area(cell)"#;
+    assert_valid(&ir(&manifest, source));
+}
+
+#[test]
+fn file_backed_join_matches_the_current_ir_schema() {
+    let text = manifest_text(SCHEMA).replace(
+        "[policy]",
+        "[datasets.zones]\npath = 'zones.csv'\nformat = 'csv'\n[datasets.zones.schema]\nlabel = 'String'\ncoordinates = 'String'\n[policy]",
+    );
+    let manifest = manifest("file-join-schema", &text);
+    let program = ir(&manifest, "from d |> derive p = web_mercator(point(i, f)) |> spatial_join zone = within(p, zones_3857(zones))");
+    assert_valid(&program);
 }
 
 /// The nodes of the fixture as roadmap section 5.3 and spec/first-run.md ask
@@ -399,7 +441,7 @@ fn the_hash_follows_its_definition() {
     let (_, report) = plan(&directory, &["main.geox"]);
     assert_eq!(
         report["plan"]["semantic_hash"],
-        "sha256:c7dd047d398f9777aa7583b79edd870b429529b3151c050fd232e1f4f31bee1a"
+        "sha256:7833d0e71b4a41ff92ce8606cc523d0cce5bf95c1bf83d9d935c70e69a444395"
     );
 
     let manifest = manifest("plan-golden-scalars", &manifest_text(SCHEMA));
@@ -407,7 +449,7 @@ fn the_hash_follows_its_definition() {
                   |> derive x = i - 9223372036854775807";
     assert_eq!(
         ir(&manifest, source).semantic_hash(),
-        "sha256:f248ba4c0e4cbb98a2f2603cac64702d60cd4bc8aeb04806fa5a8d84bf4095c8"
+        "sha256:08ee1c250218b155106384e0e81e52dc1b3229253f7c268d9fd3ddc01227b8fb"
     );
 }
 
@@ -766,7 +808,7 @@ fn projection_tracks_the_latitude_check_separately_from_point_construction() {
     );
     assert_valid(&program);
     let ir = serde_json::to_value(program).unwrap();
-    assert_eq!(ir["ir_version"], 2);
+    assert_eq!(ir["ir_version"], 3);
     let nodes = &ir["nodes"];
     let latitude = json!({"min": -85.0511287798066, "max": 85.0511287798066});
     for index in [2, 4] {

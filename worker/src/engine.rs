@@ -11,7 +11,7 @@ use libduckdb_sys as ffi;
 use serde_json::Value;
 
 use crate::fault::{Fault, Outcome};
-use crate::functions::{Function, FUNCTIONS};
+use crate::functions::{spatial, Function, FUNCTIONS};
 
 /// The bindings describe exactly this version.
 pub const DUCKDB_VERSION: &str = "v2.0.1";
@@ -60,8 +60,8 @@ impl Engine {
             connection: Connection::open(&database)?,
             _database: database,
         };
-        for function in &FUNCTIONS {
-            engine.register(function)?;
+        for function in FUNCTIONS {
+            engine.register(function, None)?;
         }
         Ok(engine)
     }
@@ -123,8 +123,24 @@ impl Engine {
         })
     }
 
-    fn register(&self, function: &Function) -> Outcome<()> {
+    pub fn register_join(&self, query: &geox::job::JoinQuery) -> Outcome<()> {
+        self.register(&spatial::MATCHES, Some(spatial::Session::new(query)?))
+    }
+
+    fn register(&self, function: &Function, session: Option<spatial::Session>) -> Outcome<()> {
         let name = c_string(function.name)?;
+        let capability = if session.is_some() {
+            Capability::Geos
+        } else if function.name == "geox_wkb_axis" {
+            Capability::Parquet
+        } else if matches!(
+            function.name,
+            "geox_planar_distance" | "geox_great_circle_distance"
+        ) {
+            Capability::Distance
+        } else {
+            Capability::H3
+        };
         // SAFETY: DuckDB copies the name, the types and the function when they
         // are set or registered. The owners release the handles afterward.
         let status = unsafe {
@@ -137,11 +153,14 @@ impl Engine {
             let returns = LogicalType(ffi::duckdb_create_logical_type(function.returns));
             ffi::duckdb_scalar_function_set_return_type(handle.0, returns.0);
             ffi::duckdb_scalar_function_set_function(handle.0, Some(function.callback));
+            if let Some(session) = session {
+                session.attach(handle.0);
+            }
             ffi::duckdb_register_scalar_function(self.connection.0, handle.0)
         };
         if status != ffi::DuckDBSuccess {
             return Err(Fault::new(
-                Failure::Unavailable(Capability::H3),
+                Failure::Unavailable(capability),
                 format!("cannot register {}", function.name),
             ));
         }

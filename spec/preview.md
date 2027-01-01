@@ -21,7 +21,7 @@ Canceling a preview during execution returns `GX-RUN-007` and no rows.
 
 ## Reading a preview
 
-Text mode labels the preview as partial or complete and shows how many output rows were returned. JSON mode adds a [versioned preview object](schemas/preview-v1.json) to the [diagnostics report](schemas/diagnostics-v1.json) on success.
+Text mode labels the preview as partial or complete and shows how many output rows were returned. JSON mode adds a [version 2 preview object](schemas/preview-v2.json) to the [diagnostics report](schemas/diagnostics-v1.json) on success. The [version 1 schema](schemas/preview-v1.json) describes older previews.
 
 | Field | Meaning |
 |---|---|
@@ -34,3 +34,7 @@ Text mode labels the preview as partial or complete and shows how many output ro
 | `policy` | Effective file, output row, worker time, memory and reply limits. `network` and `write` are false. |
 
 For the [first-run fixture](../fixtures/first-run/README.md) at limit 1 the single group is complete and its event count is 2. With `multi-cell.csv` the same program returns one of two groups and sets `partial` to true.
+
+A [CSV zone join](spatial-join.md#file-backed-zones) includes the same
+`join_inputs` snapshot fingerprints, byte totals and row counts as a run.
+The prefix limit applies after both complete inputs are processed.

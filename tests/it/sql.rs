@@ -79,6 +79,12 @@ fn fixture() {
     let output = |name: &str| OutputColumn {
         name: name.into(),
         json: false,
+        storage: Some(if name == "cell" {
+            ColumnType::String
+        } else {
+            ColumnType::Int64
+        }),
+        nullable: false,
     };
     assert_eq!(query.output, [output("cell"), output("events")]);
 }
@@ -366,4 +372,41 @@ fn projection_keeps_both_axes_and_checks_even_a_discarded_result() {
     assert_eq!(dropped.parameters, [Parameter::Int64(40)]);
     assert!(dropped.sql.contains(geox::job::WEB_MERCATOR_MARK));
     assert!(dropped.sql.contains("AS v FROM n2"));
+}
+
+#[test]
+fn spatial_join_hashes_inline_geometry_and_binds_labels() {
+    let program = r#"from d |> derive p = web_mercator(point(0, 0))
+        |> spatial_join zone = within(p, zones_3857("sensitive'--", "[[[0,0],[2,0],[0,2],[0,0]]]"))
+        |> select zone"#;
+    let plan = lowered("sql-join", program);
+    let q = compile(&plan).unwrap();
+    assert!(q.processed_sql.ends_with("SELECT count(*) FROM n2"));
+    assert!(q.sql.contains("geox_matches(f9_x, f9_y, idx)"));
+    assert!(!q.sql.contains("sensitive"));
+    assert_eq!(
+        q.parameters.last(),
+        Some(&Parameter::String("sensitive'--".into()))
+    );
+    let join = q.join.unwrap();
+    assert!(!join.can_reduce_pairs);
+    assert!(join.counts_sql.contains("GROUP BY geox_left_id"));
+    let original = plan.semantic_hash();
+    for modified in [
+        program.replace("sensitive", "updated"),
+        program.replace("2,0", "3,0"),
+    ] {
+        assert_ne!(
+            original,
+            lowered("sql-join-change", &modified).semantic_hash()
+        );
+    }
+    let normalized = program.replace(
+        "[[[0,0],[2,0],[0,2],[0,0]]]",
+        "[[[[0, 0],[2.0,0],[0,2],[0,0]]]]",
+    );
+    assert_eq!(
+        original,
+        lowered("sql-join-normalized", &normalized).semantic_hash()
+    );
 }

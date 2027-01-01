@@ -4,15 +4,15 @@
 **Revision:** 0.2 (planning draft) · **Date:** 2026-12-31  
 **Repository:** `git@github.com:junnythemarksman/GeoX.git` (currently private, as stated by the owner)  
 **Working name:** GeoX · **Proposed source extension:** `.geox` · **Proposed CLI:** `geox`  
-**Proposed license:** Apache-2.0 · **Project stage:** pre-implementation / design
+**Proposed license:** Apache-2.0 · **Project stage:** local spatial alpha
 
 > **Mission:** Make it easier for AI agents to write correct, reproducible, efficient spatial programs than to generate ad hoc Python, Spark or SQL. Make the easiest valid program also the safest reasonable program.
 
 > **North star:** Blood is the architectural and developer-experience reference, not a runtime dependency. GeoX should match its agent-first feedback philosophy and outperform general-purpose alternatives on measured geospatial tasks. No superiority or performance claim is established until independently reproducible benchmarks exist.
 
-This is a proposed plan for the owner and future contributors. No implementation, release, trademark clearance, or GitHub configuration is represented as complete. The repository holds this plan, the first compiler contract, its fixtures and a backend spike, but no compiler yet. Inspect its current state before following any bootstrap commands. The CLI, syntax, types, examples and performance goals below are design contracts to implement, not features available today.
+This is a proposed plan for the owner and future contributors. A local compiler and worker now exist, while the M3 gate and later milestones remain open. The examples and goals below include proposals as well as implemented features; use the [README](README.md) and milestone status for the current scope. A release, trademark clearance and performance superiority are not represented as complete.
 
-**Preliminary verification (Linux x86-64).** The [backend spike](spikes/duckdb-h3/README.md) ran the first-run fixtures offline with DuckDB 1.4.3, Spatial and a resolution-2 h3o function. Canonical CSV, reordered CSV and Parquet produced the same cell counts. The two-cell case matched the independent h3-js reference. The GeoX compiler, production H3 adapter and clean-machine bootstrap remain open.
+**Historical spike (Linux x86-64).** The [backend spike](spikes/duckdb-h3/README.md) ran the first-run fixtures offline with DuckDB 1.4.3, Spatial and a resolution-2 h3o function. Canonical CSV, reordered CSV and Parquet produced the same cell counts. The two-cell case matched the independent h3-js reference. The current worker uses its separately documented pinned engine; a clean-machine release gate remains open.
 
 ## Contents
 
@@ -763,14 +763,14 @@ Dates are relative to kickoff and are estimates for one experienced primary deve
 
 ### M3 — Spatial alpha
 
-`web_mercator` implements the first forward CRS84-to-EPSG:3857 point projection within a defined square map extent. See the [spatial contract](spec/spatial-alpha.md) and [conformance fixtures](fixtures/spatial-alpha/README.md). Inverse transforms, geometry I/O and spatial joins remain future work; this slice does not pass the M3 gate.
+The current alpha implements forward and inverse point transforms, distinct projected and spherical point distances, H3 hierarchy and bounded boundary/area operations, GeoParquet point input/output, GeoJSON Point export, and exact point-in-polygon joins against bounded inline or CSV-backed projected zones. See the [spatial contract](spec/spatial-alpha.md), [point interchange](spec/vector.md), [join contract](spec/spatial-join.md) and [conformance fixtures](fixtures/spatial-alpha/README.md). The M3 gate remains open: vector interoperability is limited to points, polygon area and broader geometry operations are absent, and UTC mobility semantics are specified only as a proposal.
 
 - [ ] Add geometry types and explicit CRSMetadata plus transforms; implement only supported narrow semantics.
 - [ ] Distinguish projected and geographic distance/area.
 - [ ] Add vector inputs/outputs, GeoParquet metadata handling, GeoJSON export with defined coordinate order.
 - [ ] Spatial predicates and joins; exact/refined results, explicit approximate mode if any.
 - [ ] H3 hierarchy/boundary/area with conformance.
-- [ ] Add UTC time and spatial mobility fixture only after type/semantics RFC.
+- [ ] Implement UTC time and the spatial mobility fixture after reviewing the [proposed type and semantics RFC](spec/rfc-utc-mobility.md); the [reference fixture](fixtures/mobility-utc/README.md) is not yet executable in GeoX.
 - [ ] Document unsupported polar, antimeridian, 3D and edge cases.
 
 **Gate:** manually labeled topology tests, coordinate/CRS/axis tests, and differential results match defined tolerances; unsupported cases reject rather than silently calculate.

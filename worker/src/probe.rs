@@ -12,8 +12,19 @@ pub fn verify(engine: &Engine, format: InputFormat) -> Outcome<()> {
     require(
         engine,
         Capability::H3,
-        "SELECT lower(to_hex(geox_h3(geox_degrees(45, 90), geox_degrees(40, 180), 2))) \
-         = '822d57fffffffff'",
+        "SELECT lower(to_hex(cell)) = '822d57fffffffff' \
+            AND lower(to_hex(geox_h3_parent(cell, 1))) = '812d7ffffffffff' \
+            AND geox_h3_measurable(cell) = cell \
+            AND geox_h3_measurable(geox_h3(90, 0, 15)) IS NULL \
+            AND abs(geox_h3_area(cell) - 85321695725.40309) < 0.1 \
+            AND starts_with(geox_h3_boundary(cell), '[[38.77754619') \
+         FROM (SELECT geox_h3(geox_degrees(45, 90), geox_degrees(40, 180), 2) AS cell)",
+    )?;
+    require(
+        engine,
+        Capability::Distance,
+        "SELECT geox_planar_distance(1, 2, 4, 6) = 5 \
+            AND abs(geox_great_circle_distance(179, 0, -179, 0) - 222390.1604670658) < 1e-6",
     )?;
     // Binding a reader to a file can already read it. Instead, check the
     // catalog for every table function used by the selected input format.
@@ -27,8 +38,8 @@ pub fn verify(engine: &Engine, format: InputFormat) -> Outcome<()> {
         InputFormat::Parquet => require(
             engine,
             Capability::Parquet,
-            "SELECT count(DISTINCT function_name) = 2 FROM duckdb_functions() \
-             WHERE function_type = 'table' AND function_name IN ('read_parquet', 'parquet_schema')",
+            "SELECT count(DISTINCT function_name) = 3 FROM duckdb_functions() \
+             WHERE function_type = 'table' AND function_name IN ('read_parquet', 'parquet_schema', 'parquet_kv_metadata')",
         ),
     }
 }

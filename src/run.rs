@@ -36,7 +36,12 @@ use crate::manifest::{
 use crate::registry::WEB_MERCATOR_MAX_LATITUDE;
 use crate::sql::Refusal;
 
+mod encoding;
+mod geojson;
+mod geoparquet;
 mod input_pin;
+mod join;
+pub use join::JoinInputs;
 mod sandbox;
 
 /// The memory that the engine of the worker may use. It is fixed in this
@@ -46,6 +51,9 @@ pub const MEMORY_LIMIT_BYTES: u64 = 1 << 30;
 /// The most bytes that are read from the worker. `max_output_rows` does not
 /// bound the size of a row, and the whole reply is held in memory.
 pub const MAX_REPLY_BYTES: u64 = 64 << 20;
+
+/// The encoded result has its own limit because property names repeat.
+const MAX_FILE_BYTES: usize = 64 << 20;
 
 /// Fixed operator ceilings for an interactive preview. A manifest can
 /// narrow the file size, time and full result row limits.
@@ -112,17 +120,18 @@ pub struct Evaluation<'a> {
 /// The complete counts and bounded records of a successful preview.
 #[derive(Debug)]
 pub struct Preview {
+    pub join_inputs: Option<JoinInputs>,
     pub counts: Counts,
     pub rows: Vec<Value>,
     pub limit: u64,
     pub policy: GrantedPolicy,
 }
 
-/// Rows at each stage, with `output <= groups <= processed <= input`.
+/// The optional spatial join can expand a processed left row into multiple pairs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub struct Counts {
     pub input: u64,
-    /// The input rows that a filter before the first aggregation dropped.
+    /// Rows dropped by filters before the first join or aggregation.
     pub filtered: u64,
     /// Always 0, because an invalid row fails the run.
     pub invalid: u64,
@@ -130,16 +139,20 @@ pub struct Counts {
     /// The same as `output` when the program has no aggregation.
     pub groups: u64,
     pub output: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub join: Option<crate::job::JoinCounts>,
 }
 
 /// Evidence for one completed publication. The policy is the intersection
 /// applied by this run, which can be narrower than the project requested.
 #[derive(Debug)]
 pub struct Execution {
+    pub join_inputs: Option<JoinInputs>,
     pub counts: Counts,
     pub provenance: Provenance,
     pub output_hash: String,
     pub output_bytes: u64,
+    pub output_format: &'static str,
     pub policy: GrantedPolicy,
 }
 
@@ -228,10 +241,42 @@ impl Run<'_> {
                     self.unwritable(&error.kind().to_string())
                 }
             })?;
+        let extension = |name: &str| {
+            requested
+                .extension()
+                .is_some_and(|s| s.eq_ignore_ascii_case(name))
+        };
+        let parquet = extension("parquet") || extension("geoparquet");
+        let point = if extension("geojson") {
+            Some(geojson::point_column(&query.output).ok_or_else(|| {
+                self.unwritable("GeoJSON requires exactly one geometry, a Point<OGC:CRS84>")
+            })?)
+        } else {
+            None
+        };
+        if parquet && !geoparquet::supported(&query.output) {
+            return Err(self.unwritable(
+                "GeoParquet requires one point and only scalar attributes or H3 cells",
+            ));
+        }
         let result = evaluation.evaluate(query, &policy, None, cancel)?;
-        let mut contents = serde_json::to_vec(&result.records())
-            .map_err(|_| broken("sent a result that is not JSON"))?;
-        contents.push(b'\n');
+        let (contents, output_format) = if parquet {
+            let bytes = geoparquet::encode(&result.columns, &result.rows, MAX_FILE_BYTES).map_err(
+                |_| self.unwritable("invalid GeoParquet result or file larger than 64 MiB"),
+            )?;
+            (bytes, "geoparquet")
+        } else {
+            let format = if point.is_some() { "geojson" } else { "json" };
+            let bytes = encoding::json(&result.columns, &result.rows, point, MAX_FILE_BYTES)
+                .map_err(|error| match error.kind() {
+                    std::io::ErrorKind::FileTooLarge => {
+                        self.unwritable("the encoded file exceeds 64 MiB")
+                    }
+                    _ if point.is_some() => broken("sent an invalid GeoJSON feature"),
+                    _ => broken("sent a result that is not JSON"),
+                })?;
+            (bytes, format)
+        };
         let output_hash = crate::digest::bytes(&contents);
 
         // The run may have taken long enough for the directories to change.
@@ -246,10 +291,12 @@ impl Run<'_> {
             return Err(canceled());
         }
         Ok(Execution {
+            join_inputs: result.join_inputs,
             counts: result.counts,
             provenance: result.provenance,
             output_hash,
             output_bytes: contents.len() as u64,
+            output_format,
             policy,
         })
     }
@@ -328,6 +375,7 @@ impl Run<'_> {
 }
 
 struct Validated {
+    join_inputs: Option<JoinInputs>,
     rows: Vec<Vec<Value>>,
     columns: Vec<OutputColumn>,
     counts: Counts,
@@ -382,6 +430,7 @@ impl Evaluation<'_> {
             .map_err(|_| broken("sent a result that is not JSON"))?;
         check_cancel(cancel)?;
         Ok(Preview {
+            join_inputs: result.join_inputs,
             counts: result.counts,
             rows,
             limit,
@@ -400,6 +449,7 @@ impl Evaluation<'_> {
         let (input, pinned_input) = self.input(policy)?;
         let mut job = Job {
             version: JOB_VERSION,
+            zone_scan_for: None,
             input,
             query,
             max_input_bytes: limits.max_input_bytes,
@@ -407,8 +457,19 @@ impl Evaluation<'_> {
             max_rows: limits.max_output_rows,
             memory_limit_bytes: MEMORY_LIMIT_BYTES,
         };
-        let timeout = Duration::from_millis(limits.timeout_ms);
-        let reply = call_worker(self.worker, &mut job, &pinned_input, timeout, cancel)?;
+        let mut budget = WorkerBudget {
+            started: Instant::now(),
+            timeout: Duration::from_millis(limits.timeout_ms),
+            reply_bytes: if preview_limit.is_some() {
+                MAX_PREVIEW_BYTES
+            } else {
+                MAX_REPLY_BYTES
+            },
+        };
+        if job.query.join.as_ref().is_some_and(|j| j.dataset.is_some()) {
+            return self.evaluate_join(job, &pinned_input, policy, &mut budget, cancel);
+        }
+        let reply = call_worker(self.worker, &mut job, &pinned_input, &mut budget, cancel)?;
         check_cancel(cancel)?;
         self.accept(job, reply)
     }
@@ -522,7 +583,7 @@ impl Evaluation<'_> {
     }
 
     fn accept(&self, job: Job, reply: Reply) -> Result<Validated, Diagnostic> {
-        let (rows, output, input, processed, groups, provenance) = match reply {
+        let (rows, output, input, processed, groups, join, provenance) = match reply {
             Reply::Done {
                 provenance,
                 rows,
@@ -530,17 +591,20 @@ impl Evaluation<'_> {
                 input_rows,
                 processed_rows,
                 groups,
+                join,
             } => (
                 rows,
                 output_rows,
                 input_rows,
                 processed_rows,
                 groups,
+                join,
                 provenance,
             ),
             // The message can quote a value of the input, and a diagnostic must
             // not hold raw data.
             Reply::Failed { failure, .. } => return Err(self.failure(&job, failure)),
+            Reply::Zones { .. } => return Err(broken("sent an unexpected zone reply")),
         };
         if output > job.max_rows || rows.len() as u64 > job.max_rows {
             return Err(self.failure(&job, Failure::RowLimit));
@@ -556,10 +620,26 @@ impl Evaluation<'_> {
         let consistent = rows.len() as u64 == expected_rows
             && groups.is_some() == job.query.groups_sql.is_some()
             && output <= groups.unwrap_or(output)
-            && groups.unwrap_or(output) <= processed
             && processed <= input
-            // Without an aggregation nothing but a filter drops a row.
-            && (groups.is_some() || output == processed)
+            && match (&job.query.join, join) {
+                (None, None) => {
+                    groups.unwrap_or(output) <= processed
+                        && (groups.is_some() || output == processed)
+                }
+                (Some(query), Some(j)) => {
+                    let zones = query.zones.len() as u64;
+                    j.left == processed
+                        && j.matched.checked_add(j.unmatched) == Some(j.left)
+                        && j.multi_match <= j.matched
+                        && j.pairs.checked_sub(j.matched).is_some_and(|extra| {
+                            extra >= j.multi_match
+                                && extra <= j.multi_match.saturating_mul(zones.saturating_sub(1))
+                        })
+                        && groups.unwrap_or(output) <= j.pairs
+                        && (query.can_reduce_pairs || output == j.pairs)
+                }
+                _ => false,
+            }
             && rows.iter().all(|row| row.len() == columns.len());
         if !consistent {
             return Err(broken("sent a result that does not add up"));
@@ -570,9 +650,11 @@ impl Evaluation<'_> {
             invalid: 0,
             processed,
             groups: groups.unwrap_or(output),
+            join,
             output,
         };
         Ok(Validated {
+            join_inputs: None,
             rows,
             columns,
             counts,
@@ -585,6 +667,8 @@ impl Evaluation<'_> {
         let (code, message, expected) = match failure {
             Failure::Unavailable(capability) => {
                 let reason = match capability {
+                    Capability::Geos => "Spatial joins require the supported GEOS runtime.",
+                    Capability::Distance => "The worker could not verify the distance functions.",
                     Capability::DuckDb => "The worker requires a different version of DuckDB.",
                     Capability::H3 => {
                         "The worker could not verify the GeoX coordinate and H3 functions."
@@ -605,6 +689,9 @@ impl Evaluation<'_> {
                 format!("The dataset `{name}` names a column twice."),
                 None,
             ),
+            Failure::Schema if job.zone_scan_for.is_some() => (
+                Code::SchemaMismatch, format!("The dataset `{name}` must have label and coordinates columns."), None,
+            ),
             Failure::Schema => {
                 let columns = job.query.input_columns.iter();
                 let columns: Vec<_> = columns
@@ -619,10 +706,40 @@ impl Evaluation<'_> {
                     Some(json!({"columns": columns})),
                 )
             }
+            Failure::WkbPoint => {
+                use crate::job::ColumnType;
+                use crate::registry::{WEB_MERCATOR_MAX_X, WEB_MERCATOR_MAX_Y};
+                let columns: Vec<_> = job.query.input_columns.iter().filter_map(|column| {
+                    let (x, y, units) = match column.ty {
+                        ColumnType::Point => (180.0, 90.0, "degrees"),
+                        ColumnType::WebMercator => (WEB_MERCATOR_MAX_X, WEB_MERCATOR_MAX_Y, "metres"),
+                        _ => return None,
+                    };
+                    Some(json!({
+                        "name": column.name, "type": column.ty, "units": units,
+                        "x": {"min": -x, "max": x}, "y": {"min": -y, "max": y}
+                    }))
+                }).collect();
+                (
+                    Code::DataCoordinateOutOfRange,
+                    format!("The dataset `{name}` requires 21-byte 2D WKB Points with finite coordinates within each column's declared CRS bounds."),
+                    Some(json!({"encoding": "WKB", "bytes": 21, "columns": columns})),
+                )
+            }
             Failure::Coordinate => (
                 Code::DataCoordinateOutOfRange,
                 format!("The dataset `{name}` has a coordinate outside its allowed range."),
                 Some(json!({"lon": {"min": -180, "max": 180}, "lat": {"min": -90, "max": 90}})),
+            ),
+            Failure::H3Polar => (
+                Code::DataH3Polar,
+                "H3 boundary and area at resolutions 3 through 15 require a cell centre within ±85° latitude.".into(),
+                Some(json!({"max_unrestricted_resolution": 2, "max_absolute_centre_latitude": 85})),
+            ),
+            Failure::InvalidZone => (
+                Code::RunFailed,
+                "The spatial join requires valid, nonempty projected polygon zones.".into(),
+                None,
             ),
             Failure::Projection => (
                 Code::DataProjectionOutOfRange,
@@ -695,26 +812,39 @@ impl Serialize for Record<'_> {
     }
 }
 
+struct WorkerBudget {
+    started: Instant,
+    timeout: Duration,
+    reply_bytes: u64,
+}
+
 /// Runs one job and returns the reply. The worker has ended when this returns.
 fn call_worker(
     worker: &Path,
     job: &mut Job,
     input: &fs::File,
-    timeout: Duration,
+    budget: &mut WorkerBudget,
     cancel: &AtomicBool,
 ) -> Result<Reply, Diagnostic> {
     check_cancel(cancel)?;
-    let started = Instant::now();
+    if budget.started.elapsed() >= budget.timeout {
+        return Err(Diagnostic::error(
+            Code::RunTimeout,
+            "Execution exceeded the effective timeout_ms limit.",
+        ));
+    }
     let (mut child, snapshot) =
-        sandbox::spawn(worker, input, job.max_input_bytes).map_err(|error| {
-            unavailable(format!(
-                "The sandboxed worker cannot be started: {}.",
-                error.kind()
-            ))
-        })?;
+        sandbox::spawn(worker, input, job.max_input_bytes, job.query.join.is_some()).map_err(
+            |error| {
+                unavailable(format!(
+                    "The sandboxed worker cannot be started: {}.",
+                    error.kind()
+                ))
+            },
+        )?;
     job.input.snapshot_fd = Some(snapshot.as_raw_fd());
     // From the moment spawn succeeds, every early return must reap the child.
-    let result = converse(&mut child, job, started, timeout, cancel);
+    let result = converse(&mut child, job, budget, cancel);
     if result.is_err() {
         // Both do nothing when it has already exited.
         let _ = child.kill();
@@ -722,6 +852,7 @@ fn call_worker(
     }
     check_cancel(cancel)?;
     let bytes = result?;
+    budget.reply_bytes -= bytes.len() as u64;
     serde_json::from_slice(&bytes).map_err(|_| broken("sent a reply that is not valid"))
 }
 
@@ -729,10 +860,11 @@ fn call_worker(
 fn converse(
     child: &mut Child,
     job: &Job,
-    started: Instant,
-    timeout: Duration,
+    budget: &WorkerBudget,
     cancel: &AtomicBool,
 ) -> Result<Vec<u8>, Diagnostic> {
+    let started = budget.started;
+    let timeout = budget.timeout;
     check_cancel(cancel)?;
     let serialized = serde_json::to_vec(job).map_err(|_| broken("cannot be given the job"))?;
     let (Some(mut stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
@@ -744,11 +876,7 @@ fn converse(
         // A worker that stops reading shows its reason in its reply or status.
         let _ = stdin.write_all(&serialized);
     });
-    let max_reply = if job.preview_limit.is_some() {
-        MAX_PREVIEW_BYTES
-    } else {
-        MAX_REPLY_BYTES
-    };
+    let max_reply = budget.reply_bytes;
     let (sender, receiver) = mpsc::channel();
     thread::spawn(move || {
         let mut bytes = Vec::new();

@@ -22,10 +22,12 @@ use crate::ir::{
     Unspecified,
 };
 use crate::job::{
-    Column, ColumnType, OutputColumn, Parameter, Query, SCHEMA_MARK, WEB_MERCATOR_MARK,
+    Column, ColumnType, OutputColumn, Parameter, Query, H3_POLAR_MARK, SCHEMA_MARK,
+    WEB_MERCATOR_MARK,
 };
 use crate::registry::{BuiltinId, BUILTINS};
 use crate::semantics::{CompareOp, SortDirection, Type};
+use crate::spatial::ZoneSource;
 
 /// A node whose behavior the language does not define, so it is not run.
 #[derive(Debug, PartialEq, Eq)]
@@ -69,14 +71,53 @@ pub fn compile(ir: &Ir) -> Result<Query, Refusal> {
     Ok(Query {
         input_columns: ir.nodes[0].output.iter().map(input_column).collect(),
         sql: compiler.result(output),
-        processed_sql: compiler.count(processed),
+        processed_sql: compiler.count(compiler.join.as_ref().map_or(processed, |(n, _)| *n)),
+        join: compiler.join.as_ref().map(|(n, join)| {
+            let Operation::SpatialJoin {
+                predicate,
+                zones_3857,
+                ..
+            } = &join.operation
+            else {
+                unreachable!("join operation")
+            };
+            let (zones, dataset) = match zones_3857 {
+                ZoneSource::Inline(zones) => (zones.clone(), None),
+                ZoneSource::Dataset(right) => (Vec::new(), Some(right.dataset.clone())),
+            };
+            crate::job::JoinQuery {
+                predicate: *predicate,
+                zones,
+                dataset,
+                can_reduce_pairs: ir.nodes.iter().skip_while(|node| node.id != join.id).any(
+                    |node| {
+                        matches!(
+                            node.operation,
+                            Operation::Filter { .. } | Operation::Aggregate { .. }
+                        )
+                    },
+                ),
+                counts_sql: format!(
+                    "{} SELECT count(*), count(*) FILTER (WHERE n > 1), \
+                     coalesce(sum(n), 0)::BIGINT FROM \
+                     (SELECT count(*) AS n FROM {} GROUP BY geox_left_id) AS pairs",
+                    compiler.with(n + 1),
+                    join.id
+                ),
+            }
+        }),
         groups_sql: groups.map(|groups| compiler.count(groups)),
         parameters: compiler.parameters,
         output: output
             .iter()
             .map(|field| OutputColumn {
                 name: field.field.name.clone(),
-                json: field.ty.is_point(),
+                storage: match field.ty {
+                    Type::H3Cell(_) => Some(ColumnType::String),
+                    ty => storage(ty),
+                },
+                nullable: field.nullable,
+                json: field.ty.is_geometry(),
             })
             .collect(),
     })
@@ -85,16 +126,20 @@ pub fn compile(ir: &Ir) -> Result<Query, Refusal> {
 fn input_column(field: &OutputField) -> Column {
     Column {
         name: field.field.name.clone(),
-        ty: match field.ty {
-            Type::Bool => ColumnType::Bool,
-            Type::Int64 => ColumnType::Int64,
-            Type::Float64 => ColumnType::Float64,
-            Type::String => ColumnType::String,
-            Type::Point | Type::WebMercator | Type::H3Cell(_) => {
-                unreachable!("a dataset declares only scalars")
-            }
-        },
+        ty: storage(field.ty).expect("a dataset cannot declare a derived type"),
     }
+}
+
+fn storage(ty: Type) -> Option<ColumnType> {
+    Some(match ty {
+        Type::Bool => ColumnType::Bool,
+        Type::Int64 => ColumnType::Int64,
+        Type::Float64 => ColumnType::Float64,
+        Type::String => ColumnType::String,
+        Type::Point => ColumnType::Point,
+        Type::WebMercator => ColumnType::WebMercator,
+        _ => return None,
+    })
 }
 
 #[derive(Default)]
@@ -107,6 +152,8 @@ struct Compiler<'a> {
     checks: Vec<String>,
     /// How many relations stand before the first aggregation.
     aggregation: Option<usize>,
+    /// Number of preceding relations and the sole spatial join.
+    join: Option<(usize, &'a Node)>,
     /// The keys of the last sort that still orders the rows.
     order: &'a [SortKey],
 }
@@ -143,6 +190,40 @@ impl<'a> Compiler<'a> {
                 };
                 format!("SELECT *, {value} FROM {input}")
             }
+            Operation::SpatialJoin {
+                field,
+                position,
+                zones_3857,
+                ..
+            } => {
+                self.join = Some((self.relations.len(), node));
+                self.order = &[];
+                // The internal ordinal distinguishes duplicates even if every
+                // user-visible field is identical. Zone labels are parameters.
+                let relation = match zones_3857 {
+                    ZoneSource::Dataset(_) => "geox_zones".to_owned(),
+                    ZoneSource::Inline(zones) => {
+                        let values = zones
+                            .iter()
+                            .enumerate()
+                            .map(|(i, zone)| {
+                                let label =
+                                    expressions.literal(&Literal::String(zone.label.clone()));
+                                format!("({i}, {label})")
+                            })
+                            .collect::<Vec<_>>()
+                            .join(", ");
+                        format!("(VALUES {values})")
+                    }
+                };
+                format!(
+                    "SELECT pts.*, label AS {} FROM \
+                     (SELECT *, row_number() OVER () AS geox_left_id FROM {input}) AS pts \
+                     JOIN {relation} AS zones(idx, label) \
+                     ON geox_matches({1}_x, {1}_y, idx)",
+                    field.id, position.id
+                )
+            }
             Operation::Select { .. } => {
                 format!("SELECT {} FROM {input}", columns(node.output.iter()))
             }
@@ -178,7 +259,12 @@ impl<'a> Compiler<'a> {
     fn declared_non_null(&mut self, scan: &Node) {
         let required = scan.output.iter().filter(|field| !field.nullable);
         let nulls: Vec<String> = required
-            .map(|field| format!("({} IS NULL)", field.field.id))
+            .map(|field| match value_of(&field.field, field.ty) {
+                Value::Scalar(name) => format!("({name} IS NULL)"),
+                Value::Point { lon: x, lat: y } | Value::WebMercator { x, y } => {
+                    format!("({x} IS NULL OR {y} IS NULL)")
+                }
+            })
             .collect();
         if !nulls.is_empty() {
             let message = "a field that is declared non-null holds a null";
@@ -268,6 +354,7 @@ fn published(field: &OutputField) -> String {
             "'{{\"x\":' || CAST({x} AS VARCHAR) || ',\"y\":' || CAST({y} AS VARCHAR) || '}}'"
         ),
         (Value::Scalar(cell), Type::H3Cell(_)) => format!("lower(to_hex({cell}))"),
+        (Value::Scalar(cell), Type::H3Boundary) => format!("geox_h3_boundary({cell})"),
         (Value::Scalar(value), _) => value,
     }
 }
@@ -386,7 +473,49 @@ impl Expressions<'_> {
                 let resolution = self.scalar(&resolution.value);
                 format!("geox_h3({lat}, {lon}, CAST({resolution} AS INTEGER))")
             }
+            (BuiltinId::H3Parent, [cell, resolution]) => {
+                let cell = self.scalar(&cell.value);
+                let resolution = self.scalar(&resolution.value);
+                format!("geox_h3_parent({cell}, CAST({resolution} AS INTEGER))")
+            }
+            (BuiltinId::H3Boundary | BuiltinId::H3Area, [cell]) => {
+                let cell = self.scalar(&cell.value);
+                let checked = format!("geox_h3_measurable({cell})");
+                self.ranges.push(format!(
+                    "CASE WHEN {cell} IS NOT NULL AND {checked} IS NULL THEN CAST(error('{H3_POLAR_MARK}') AS DOUBLE) END"
+                ));
+                if id == BuiltinId::H3Area {
+                    format!("geox_h3_area({checked})")
+                } else {
+                    // Carry the boundary's cell ID until publication.
+                    checked
+                }
+            }
             (BuiltinId::WebMercator, [position]) => return self.web_mercator(position),
+            (BuiltinId::PlanarDistance | BuiltinId::GreatCircleDistance, [start, end]) => {
+                let start = self.expression(&start.value);
+                let end = self.expression(&end.value);
+                match (start, end) {
+                    (Value::WebMercator { x, y }, Value::WebMercator { x: u, y: v }) => {
+                        format!("geox_planar_distance({x}, {y}, {u}, {v})")
+                    }
+                    (Value::Point { lon, lat }, Value::Point { lon: u, lat: v }) => {
+                        format!("geox_great_circle_distance({lon}, {lat}, {u}, {v})")
+                    }
+                    _ => unreachable!("distance arguments share a checked CRS"),
+                }
+            }
+            (BuiltinId::InverseWebMercator, [position]) => {
+                let Value::WebMercator { x, y } = self.expression(&position.value) else {
+                    unreachable!("inverse_web_mercator takes a projected point")
+                };
+                // Avoid returning 180.00000000000003 at the exact map edge.
+                let max = crate::registry::WEB_MERCATOR_MAX_X;
+                return Value::Point {
+                    lon: format!("(CASE WHEN {x} = {max}e0 THEN 180e0 WHEN {x} = -{max}e0 THEN -180e0 ELSE degrees({x} / 6378137e0) END)"),
+                    lat: format!("degrees(2e0 * atan(exp({y} / 6378137e0)) - pi() / 2e0)"),
+                };
+            }
             (BuiltinId::Count, []) => "count(*)".into(),
             _ => unreachable!("each call has the arguments of its builtin"),
         })

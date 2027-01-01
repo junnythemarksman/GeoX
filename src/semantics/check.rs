@@ -31,8 +31,17 @@ const MAX_LISTED_NAME_BYTES: usize = 64;
 
 const NUMERIC: &[&str] = &["Int64", "Float64"];
 
-/// The types with equality and an order, which is every type but Point.
-const COMPARABLE: &[&str] = &["Bool", "Int64", "Float64", "String", "H3Cell"];
+/// The types with equality and an order.
+const COMPARABLE: &[&str] = &[
+    "Bool",
+    "Int64",
+    "Float64",
+    "String",
+    "H3Cell",
+    "Area<m²>",
+    "ProjectedDistance<m>",
+    "SphericalDistance<m>",
+];
 
 /// Binds `program` to the manifest and checks its types. It reads no file.
 /// `file` is the path that diagnostics name.
@@ -49,6 +58,8 @@ pub fn check(
         file,
         fields: Vec::new(),
         row: Row::default(),
+        join_allowed: true,
+        manifest,
         diagnostics: Vec::new(),
     };
     let scan = checker.source(&program.source, manifest);
@@ -97,6 +108,8 @@ struct Checker<'a> {
     file: &'a str,
     fields: Vec<FieldDef>,
     row: Row<'a>,
+    join_allowed: bool,
+    manifest: &'a Manifest,
     diagnostics: Vec<Diagnostic>,
 }
 
@@ -229,8 +242,12 @@ impl<'a> Checker<'a> {
         let operation = match &stage.operation {
             ast::Operation::Filter(predicate) => self.filter(predicate),
             ast::Operation::Derive(assignment) => self.derive(assignment),
+            ast::Operation::SpatialJoin(assignment) => self.spatial_join(assignment),
             ast::Operation::Select(names) => self.select(names),
-            ast::Operation::Summarize { aggregates, by } => self.summarize(aggregates, by),
+            ast::Operation::Summarize { aggregates, by } => {
+                self.join_allowed = false;
+                self.summarize(aggregates, by)
+            }
             ast::Operation::Sort(keys) => self.sort(keys),
         }?;
         Some(Stage {
@@ -296,6 +313,73 @@ impl<'a> Checker<'a> {
         Some(Operation::Derive {
             field: field?.0,
             value: value?,
+        })
+    }
+
+    fn spatial_join(&mut self, assignment: &'a ast::Assignment) -> Option<Operation> {
+        let parsed = if self.join_allowed {
+            parse_join(ungroup(&assignment.value))
+        } else {
+            Err("Only one spatial join is supported and it must precede any summarize.")
+        };
+        self.join_allowed = false;
+        let (name, span, predicate, source) = match parsed {
+            Ok(join) => join,
+            Err(message) => {
+                self.report(Code::TypeMismatch, assignment.value.span, message.to_owned(),
+                    json!({"predicate": ["within(position, zones_3857(...))", "covers(zones_3857(...), position)"]}),
+                    json!({"stage": "spatial_join"}), None);
+                return None;
+            }
+        };
+        use crate::spatial::{ZoneDataset, ZoneSource};
+        let zones_3857 = match source {
+            ParsedZones::Inline(areas) => ZoneSource::Inline(areas),
+            ParsedZones::Dataset(dataset, at) => {
+                let Some(found) = self.manifest.dataset(dataset) else {
+                    self.report(
+                        Code::BindUnknownDataset,
+                        at,
+                        format!("The manifest declares no dataset `{dataset}`."),
+                        names(
+                            "datasets",
+                            self.manifest.datasets.iter().map(|d| d.name.as_str()),
+                        ),
+                        json!({"dataset":dataset}),
+                        None,
+                    );
+                    return None;
+                };
+                let Some(input) = ZoneDataset::from_manifest(found) else {
+                    self.report(Code::TypeMismatch, at,
+                        "A zones_3857 dataset requires CSV with two non-null String fields named label and coordinates.".into(),
+                        json!({"format":"csv","label":"String","coordinates":"String"}),
+                        json!({"dataset":dataset}), None);
+                    return None;
+                };
+                ZoneSource::Dataset(Box::new(input))
+            }
+        };
+        let (position, ty) = self.resolve(name, span)?;
+        if ty.ty != Type::WebMercator || ty.nullable {
+            self.wrong_type(span, "A join position", &["Point<EPSG:3857>"], ty);
+            return None;
+        }
+        let field = self.new_field(
+            &assignment.name.name,
+            ValueType {
+                ty: Type::String,
+                nullable: false,
+            },
+        );
+        let mut row = std::mem::take(&mut self.row);
+        self.add_column(&mut row, &assignment.name, Some(field));
+        self.row = row;
+        Some(Operation::SpatialJoin {
+            field: field.0,
+            position,
+            predicate,
+            zones_3857,
         })
     }
 
@@ -396,7 +480,7 @@ impl<'a> Checker<'a> {
 
     /// Reports a group or sort key whose type has no equality or order.
     fn key(&mut self, name: &Ident, field: Bound, what: &str) {
-        if let Some((_, ty)) = field.filter(|(_, ty)| ty.ty.is_point()) {
+        if let Some((_, ty)) = field.filter(|(_, ty)| ty.ty.is_geometry()) {
             self.wrong_type(name.span, what, COMPARABLE, ty);
         }
     }
@@ -495,7 +579,7 @@ impl<'a> Checker<'a> {
     ) -> Option<Expr> {
         let (left, right) = (self.expr(left), self.expr(right));
         let (left, right) = self.unify(left?, right?, span)?;
-        if left.ty.ty.is_point() {
+        if left.ty.ty.is_geometry() {
             self.wrong_type(span, "An operand of a comparison", COMPARABLE, left.ty);
             return None;
         }
@@ -657,6 +741,12 @@ impl<'a> Checker<'a> {
             return None;
         }
         let args = self.arguments(builtin, call, span)?;
+        if matches!(
+            builtin.id,
+            BuiltinId::WebMercator | BuiltinId::InverseWebMercator
+        ) {
+            self.check_transform_depth(&args[0], span)?;
+        }
         let ty = self.return_type(builtin.returns, &args)?;
         Some(Expr {
             kind: ExprKind::Call {
@@ -669,6 +759,38 @@ impl<'a> Checker<'a> {
             },
             span,
         })
+    }
+
+    /// Keep the guard and diagnostic off the recursive call-checking stack.
+    /// Each consecutive transform duplicates parts of its SQL input; named
+    /// derived fields break the chain without changing the numeric steps.
+    #[inline(never)]
+    fn check_transform_depth(&mut self, first: &Expr, span: Span) -> Option<()> {
+        const MAX_NESTED_TRANSFORMS: usize = 4;
+        let mut transforms = 1;
+        let mut current = first;
+        while let ExprKind::Call { function, args } = &current.kind {
+            if !matches!(
+                function,
+                BuiltinId::WebMercator | BuiltinId::InverseWebMercator
+            ) {
+                break;
+            }
+            transforms += 1;
+            current = &args[0];
+        }
+        if transforms > MAX_NESTED_TRANSFORMS {
+            self.report(
+                Code::TypeOutOfRange,
+                span,
+                format!("At most {MAX_NESTED_TRANSFORMS} point transforms may be nested in one expression."),
+                json!({"max_nested_transforms": MAX_NESTED_TRANSFORMS}),
+                json!({"nested_transforms": transforms}),
+                Some("Assign an intermediate point to a field with `derive`.".into()),
+            );
+            return None;
+        }
+        Some(())
     }
 
     /// Resolve the result after checking the arguments. Keep this off the
@@ -698,10 +820,29 @@ impl<'a> Checker<'a> {
                 }
                 Type::WebMercator
             }
-            ReturnType::H3Cell => match args.last().map(|last| &last.kind) {
-                Some(ExprKind::Integer(resolution @ 0..=15)) => Type::H3Cell(*resolution as u8),
-                _ => unreachable!("the registry declares this argument as 0 to 15"),
-            },
+            ReturnType::H3Cell => {
+                let ExprKind::Integer(resolution @ 0..=15) = args[1].kind else {
+                    unreachable!("the registry declares this argument as 0 to 15")
+                };
+                if let Type::H3Cell(max) = args[0].ty.ty {
+                    if resolution > i64::from(max) {
+                        self.report(
+                            Code::TypeOutOfRange,
+                            args[1].span,
+                            format!("The resolution for `h3_parent` must be from 0 to {max}."),
+                            json!({"type": "integer", "min": 0, "max": max}),
+                            json!({"value": resolution}),
+                            None,
+                        );
+                        return None;
+                    }
+                }
+                Type::H3Cell(resolution as u8)
+            }
+            ReturnType::H3Boundary => Type::H3Boundary,
+            ReturnType::Area => Type::Area,
+            ReturnType::ProjectedDistance => Type::ProjectedDistance,
+            ReturnType::SphericalDistance => Type::SphericalDistance,
         })
     }
 
@@ -822,6 +963,10 @@ impl<'a> Checker<'a> {
             ParamType::Any => return Some(value),
             ParamType::Degrees { .. } => (is_numeric(value.ty.ty), NUMERIC),
             ParamType::Point => (value.ty.ty == Type::Point, &["Point<OGC:CRS84>"][..]),
+            ParamType::ProjectedPoint => {
+                (value.ty.ty == Type::WebMercator, &["Point<EPSG:3857>"][..])
+            }
+            ParamType::H3Cell => (matches!(value.ty.ty, Type::H3Cell(_)), &["H3Cell<R>"][..]),
             ParamType::ConstantInteger { .. } => (value.ty.ty == Type::Int64, &["Int64"][..]),
         };
         if !type_fits {
@@ -862,7 +1007,9 @@ impl<'a> Checker<'a> {
         let (kind, min, max) = match param.accepts {
             ParamType::Degrees { max } => ("number", -i64::from(max), i64::from(max)),
             ParamType::ConstantInteger { min, max } => ("integer", min, max),
-            ParamType::Any | ParamType::Point => return Some(value),
+            ParamType::Any | ParamType::Point | ParamType::ProjectedPoint | ParamType::H3Cell => {
+                return Some(value)
+            }
         };
         let (in_range, actual) = match value.kind {
             ExprKind::Integer(v) => ((min..=max).contains(&v), json!(v)),
@@ -926,4 +1073,64 @@ fn names<'n>(key: &str, all: impl ExactSizeIterator<Item = &'n str>) -> Value {
         .filter(|name| name.len() <= MAX_LISTED_NAME_BYTES)
         .collect();
     json!({ key: listed, "count": count })
+}
+
+enum ParsedZones<'a> {
+    Inline(Vec<crate::spatial::Zone>),
+    Dataset(&'a str, Span),
+}
+
+/// These forms construct a relation. They are valid only in a join stage.
+fn parse_join(
+    expr: &ast::Expr,
+) -> Result<(&str, Span, crate::spatial::Predicate, ParsedZones<'_>), &'static str> {
+    use crate::spatial::{self, Predicate, Zone};
+    const FORM: &str =
+        "Expected within(position, zones_3857(...)) or covers(zones_3857(...), position).";
+    let ast::ExprKind::Call(call) = &expr.kind else {
+        return Err(FORM);
+    };
+    let (point, relation, predicate) = match (
+        call.function.name.as_str(),
+        &call.positional[..],
+        &call.named[..],
+    ) {
+        ("within", [p, z], []) => (ungroup(p), ungroup(z), Predicate::Within),
+        ("covers", [z, p], []) => (ungroup(p), ungroup(z), Predicate::Covers),
+        _ => return Err(FORM),
+    };
+    let ast::ExprKind::Field(name) = &point.kind else {
+        return Err("Expected a projected point field.");
+    };
+    let ast::ExprKind::Call(zones) = &relation.kind else {
+        return Err(FORM);
+    };
+    if zones.function.name != "zones_3857" || !zones.named.is_empty() {
+        return Err(FORM);
+    }
+    if let [source] = &zones.positional[..] {
+        let source = ungroup(source);
+        if let ast::ExprKind::Field(dataset) = &source.kind {
+            return Ok((
+                name,
+                point.span,
+                predicate,
+                ParsedZones::Dataset(dataset, source.span),
+            ));
+        }
+    }
+    let mut areas = Vec::new();
+    for pair in zones.positional.chunks(2) {
+        let [label, text] = pair else {
+            return Err("Expected pairs of zone label and polygon coordinates.");
+        };
+        let (ast::ExprKind::Str(label), ast::ExprKind::Str(text)) =
+            (&ungroup(label).kind, &ungroup(text).kind)
+        else {
+            return Err("Zone labels and coordinates must be string literals.");
+        };
+        areas.push(Zone::parse(label, text)?);
+    }
+    spatial::validate(&areas)?;
+    Ok((name, point.span, predicate, ParsedZones::Inline(areas)))
 }

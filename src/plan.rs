@@ -100,6 +100,10 @@ fn nodes_text(ir: &Ir) -> String {
     for node in &ir.nodes {
         let detail = match &node.operation {
             Operation::Scan { dataset, .. } => format!(" {dataset}"),
+            Operation::SpatialJoin {
+                zones_3857: geox::spatial::ZoneSource::Dataset(right),
+                ..
+            } => format!(" {}", right.dataset),
             Operation::Derive { field, .. } => format!(" {}", field.name),
             _ => String::new(),
         };

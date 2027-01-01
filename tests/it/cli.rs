@@ -41,7 +41,7 @@ fn version_text() {
     assert_eq!(
         String::from_utf8(output.stdout).unwrap(),
         format!(
-            "geox {}\ndiagnostics protocol: 1\nlanguage: 0.1\nIR: 2\n",
+            "geox {}\ndiagnostics protocol: 1\nlanguage: 0.1\nIR: 3\n",
             env!("CARGO_PKG_VERSION")
         )
     );
@@ -61,7 +61,7 @@ fn version_json() {
                 "compiler": env!("CARGO_PKG_VERSION"),
                 "diagnostics": 1,
                 "language": "0.1",
-                "ir": 2
+                "ir": 3
             }
         })
     );

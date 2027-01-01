@@ -4,7 +4,7 @@
 
 ## Build and test on Linux x86-64
 
-Build `geox` and `geox-worker` from the same revision and with the same library setting. Job protocol version 6 adds a dedicated Web Mercator projection failure and requires a pinned input descriptor, a sealable snapshot descriptor and typed query parameters. Earlier workers cannot run these jobs. The worker returns the full `output_rows` count with [run metadata](../spec/run.md). A [preview](../spec/preview.md) keeps only a prefix of the result while reading the full query stream, including the validation branches at the end. The output policy applies to the full count.
+Build `geox` and `geox-worker` from the same revision and with the same library setting. Job protocol version 7 adds [typed GeoParquet point inputs](../spec/vector.md) and requires a pinned input descriptor, a sealable snapshot descriptor and typed query parameters. Earlier workers cannot run these jobs. The worker returns the full `output_rows` count with [run metadata](../spec/run.md). A [preview](../spec/preview.md) keeps only a prefix of the result while reading the full query stream, including the validation branches at the end. The output policy applies to the full count.
 
 Run the setup script once from the root of the repository. It downloads 28 MB, checks the pinned SHA-256 and installs the library to `~/.cache/geox-deps/v2.0.1`. Set `GEOX_DEPS` to an absolute path to use another folder.
 
@@ -30,9 +30,9 @@ Landlock grants file reads for the approved input, the trusted worker, its loade
 
 ## Before opening the dataset
 
-The worker checks the linked DuckDB version and runs a query on the [reference point](../fixtures/first-run/README.md#independent-reference). The registered coordinate and H3 functions must return cell `822d57fffffffff` for latitude 45, longitude 40 and resolution 2. It then checks DuckDB's catalog for `read_csv` or both `read_parquet` and `parquet_schema`, depending on the input format. The checks use no dataset rows and install no extensions.
+The worker checks the linked DuckDB version and runs a query on the [reference point](../fixtures/first-run/README.md#independent-reference). The registered coordinate and H3 functions must return cell `822d57fffffffff` for latitude 45, longitude 40 and resolution 2. The probe also checks the logical parent, spherical area and boundary against the [H3 reference vectors](../fixtures/spatial-alpha/README.md#h3-reference-vectors). A separate query checks both [distance functions](../spec/spatial-alpha.md#point-distances). It then checks DuckDB's catalog for `read_csv` or `read_parquet`, `parquet_schema` and `parquet_kv_metadata`, depending on the input format. The checks use no dataset rows and install no extensions.
 
-If a capability is missing, `geox run` exits with code 3 and reports `GX-RUN-002`. The diagnostic's `actual.unavailable` field identifies the failed check as `DuckDb`, `H3`, `Csv` or `Parquet`. The result file stays unchanged.
+If a capability is missing, `geox run` exits with code 3 and reports `GX-RUN-002`. The diagnostic's `actual.unavailable` field identifies the failed check as `DuckDb`, `H3`, `Distance`, `Csv` or `Parquet`. The result file stays unchanged.
 
 ## How the input is read
 
@@ -40,9 +40,9 @@ The CLI passes an `O_PATH` descriptor in addition to the JSON request. The worke
 
 After the capability checks, the worker copies the input into the CLI's empty, non-executable memory file named by `input.snapshot_fd`. The worker checks the byte count, file size and status change time. It seals the copy against writes, resizing and further seal changes before reading any rows. The CSV header reader, DuckDB and the input hash all use the sealed bytes. A concurrent edit of the original inode during copying can still evade the metadata checks and produce a mix of old and new bytes. Use stable inputs.
 
-The [version 2 run manifest](../spec/run.md) identifies this input hash with `input.hash_basis = "sealed_snapshot_after_copy"`. The worker computes the digest over the complete sealed file, including undeclared columns. The CLI hashes the serialized output bytes it submits for publication.
+The [run manifest](../spec/run.md) identifies this input hash with `input.hash_basis = "sealed_snapshot_after_copy"`. The worker computes the digest over the complete sealed file, including undeclared columns. The CLI hashes the serialized output bytes it submits for publication.
 
-Columns are matched by their exact name in any order, and undeclared columns are ignored. The table `input` names them `c1`, `c2` and so on in the declared order, because DuckDB cannot hold both `lon` and `Lon`. The worker reads the header itself, because DuckDB renames a repeated column without an error.
+Columns are matched by their exact name in any order. Undeclared scalar columns are ignored. The table `input` names them `c1`, `c2` and so on in the declared order, because DuckDB cannot hold both `lon` and `Lon`. The worker reads the header itself, because DuckDB renames a repeated column without an error.
 
 A CSV file must be UTF-8 with commas, double quotes and one kind of line ending, which is LF or CRLF. Its first line is the header. An empty field is null. The quoted form `""` is an empty text for a String and null for every other type.
 
@@ -52,6 +52,7 @@ A CSV file must be UTF-8 with commas, double quotes and one kind of line ending,
 | `Int64` | an optional sign and digits | signed integers of up to 64 bits and unsigned ones of up to 32 bits |
 | `Bool` | `true` and `false` in any case | BOOLEAN |
 | `String` | any text | VARCHAR |
+| [Typed points](../spec/vector.md) | unsupported | GeoParquet WKB in BYTE_ARRAY, staged as two DOUBLE columns `cN_x` and `cN_y` |
 
 Any other value or type is a `Schema` failure. These rules are stricter than the casts of DuckDB, which round `1.5` to an integer and accept `yes` and `1` as booleans.
 

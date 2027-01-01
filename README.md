@@ -1,6 +1,6 @@
 # GeoX
 
-GeoX is an experimental declarative language for spatial analysis. People and AI agents can write a pipeline, check it against a declared schema and inspect its typed plan before reading the data. The current CLI runs local CSV and Parquet workflows through DuckDB, including point construction, H3 indexing, event counts and an explicit Web Mercator point projection.
+GeoX is an experimental declarative language for spatial analysis. People and AI agents can write a pipeline, check it against a declared schema and inspect its typed plan before reading the data. The current CLI runs local CSV and Parquet workflows through DuckDB, including point construction, H3 indexing and hierarchy, event counts and explicit Web Mercator point transforms.
 
 Spatial code can run successfully and still answer the wrong question. GeoX makes choices about coordinate order, missing values and grouping explicit. The example below shows how two GPS events at the same location contribute to a single H3 cell.
 
@@ -10,7 +10,7 @@ The parser, formatter, type checker, planner and local worker are implemented. T
 
 Use trusted local projects, data and binaries. `run` and `preview` require a Linux worker sandbox; setup fails closed when its required controls are unavailable. This is not a claim of hostile multi-user safety. The [roadmap](GeoX_ROADMAP.md#12-milestones-and-release-gates) lists the gate criteria and plans for M3, including coordinate reference systems, geometry types, spatial joins and GeoParquet.
 
-M3 has begun with `web_mercator`, a forward projection from CRS84 to a distinct EPSG:3857 point type. It supports a bounded map-display domain and rejects out-of-range latitudes. Inverse transforms, geometry I/O and spatial joins are not implemented. See the [spatial contract](spec/spatial-alpha.md) and [conformance fixtures](fixtures/spatial-alpha/README.md).
+M3 adds bounded forward and inverse Web Mercator point transforms, distinct projected and spherical point distances, a restricted GeoParquet point reader and writer, GeoJSON Point output, and exact joins against bounded inline or CSV-backed projected polygon zones. Joins require the supported GEOS runtime. The M3 gate remains open while broader vector interoperability, polygon measurements and executable UTC mobility semantics are completed. See the [spatial contract](spec/spatial-alpha.md), [point interchange](spec/vector.md), [join contract](spec/spatial-join.md) and [conformance fixtures](fixtures/spatial-alpha/README.md).
 
 GeoX is a working name that has not been cleared. The language, types and commands can change. Apache-2.0 is the proposed license. No license has been granted, and there is no LICENSE file.
 
@@ -88,7 +88,7 @@ Run project commands in the directory containing `geox.toml`. Add `--json` for m
 | `geox check <file>` | Checks syntax, names and types against the manifest without reading the dataset. |
 | `geox plan <file>` | Performs the same checks and prints the typed [logical plan](spec/plan.md), semantic hash and requested policy. |
 | `geox preview <file> --limit <rows>` | Validates the full result and prints up to 1,000 rows. The [preview](spec/preview.md) can expose sensitive data on stdout. |
-| `geox run <file> --output <path>` | Writes a JSON array to a new filename; existing files and links are rejected. With `--json`, stdout includes counts and the run manifest. |
+| `geox run <file> --output <path>` | Writes a JSON array, a GeoJSON Point FeatureCollection, or a GeoParquet Point file to a new filename; output format follows the filename and geometry must meet the relevant contract. Existing files and links are rejected. With `--json`, stdout includes counts and the run manifest. |
 | `geox docs search <query>`, `geox docs show <name>` | Search offline builtin documentation or inspect a signature and examples. See the [JSON schema](spec/schemas/docs-v1.json). |
 | `geox agent skill` | Prints the [version-matched guide](skills/geox/SKILL.md) bundled with the compiler. |
 
@@ -107,7 +107,8 @@ The policy limits input bytes, output rows and elapsed time. A run accepts at mo
 - The [type rules](spec/types.md) define how names, types and nulls are checked.
 - The [plan description](spec/plan.md) defines the logical plan and its semantic hash.
 - The [compiler contract](spec/first-run.md) fixes the behavior of the example program and its diagnostic codes.
-- The [spatial contract](spec/spatial-alpha.md) documents the forward projection and distinguishes it from future geometry and join requirements.
+- The [spatial contract](spec/spatial-alpha.md) describes point transforms, H3 operations and the boundaries of the spatial alpha.
+- The [point interchange contract](spec/vector.md) and [spatial join contract](spec/spatial-join.md) document the supported vector formats, exact predicates and limitations.
 - The [fixtures](fixtures/first-run/README.md) hold inputs, expected outputs and programs that must be rejected.
 - The [acceptance script](fixtures/first-run/acceptance.py) checks a GeoX command-line tool. It covers `check`, `plan`, `preview` and `run`.
 - The [backend spike](spikes/duckdb-h3/README.md) tests DuckDB, its Spatial extension and a Rust H3 function on the fixtures.

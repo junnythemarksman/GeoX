@@ -37,6 +37,7 @@ pub struct Stage {
 pub enum Operation {
     Filter(Expr),
     Derive(Assignment),
+    SpatialJoin(Assignment),
     Select(Vec<Ident>),
     Summarize {
         aggregates: Vec<Assignment>,

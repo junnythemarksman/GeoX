@@ -11,5 +11,6 @@ pub mod publish;
 pub mod registry;
 pub mod run;
 pub mod semantics;
+pub mod spatial;
 pub mod sql;
 pub mod syntax;

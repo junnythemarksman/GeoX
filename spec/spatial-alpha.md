@@ -1,8 +1,7 @@
 # Spatial alpha contracts
 
-The first M3 operation is a forward projection of a geographic point. Only
-[Forward projection](#forward-projection) describes current GeoX behavior.
-The other sections specify acceptance criteria for future work. The
+GeoX supports forward and inverse projection of points in its square map
+extent. Other sections describe additional acceptance criteria. The
 [conformance cases](../fixtures/spatial-alpha/README.md) distinguish CLI
 checks from reference calculations. They do not establish the full M3 gate.
 
@@ -50,7 +49,7 @@ comparisons to the reference vectors allow absolute error ≤ 0.000001 m.
 Input validity uses the exact inclusive bounds without this tolerance.
 
 A direct nested constant such as `web_mercator(point(0, 86))` fails during
-checking with `GX-TYPE-001`. For a point read from a derived field, IR v2
+checking with `GX-TYPE-001`. For a point read from a derived field, the IR
 records `runtime_latitude_range` on the projection argument. Every row
 reaching that operation must satisfy it. Invalid geographic coordinates
 fail with `GX-DATA-001`. A valid geographic point outside the projection
@@ -58,9 +57,32 @@ domain fails with `GX-DATA-002`. Selecting away the projected field or
 limiting preview output cannot suppress the failure. Publish no partial
 result. A filter before projection can restrict its input.
 
-## Future source and transform requirements
+## Inverse projection
 
-A future geometry reader must retain the geometry kind, declared CRS,
+`inverse_web_mercator(position)` transforms a non-null `Point<EPSG:3857>`
+into `Point<OGC:CRS84>` with longitude first, in degrees. It is a numeric
+transform, not a CRS assertion. The source must already satisfy the same
+square map extent as the forward projection, including its inclusive metre
+limits. For x and y in projected metres, the equations are:
+
+```text
+longitude = degrees(x / R)
+latitude = degrees(2 × atan(exp(y / R)) − π / 2)
+```
+
+The exact projected map edges map to longitude −180° and +180°, respectively;
+this prevents floating-point roundoff from taking a valid edge outside the
+geographic point domain. Comparisons against independent reference results
+allow an absolute error of 1e−10 degree per component.
+
+At most four consecutive forward and inverse transforms can be nested in
+one expression. Assign an intermediate point with `derive` before additional
+transforms. This bounds generated SQL while retaining the same numeric steps.
+
+## Source and transform requirements
+
+The [point reader](vector.md) supports a narrowly defined GeoParquet profile.
+Additional geometry readers must retain the geometry kind, declared CRS,
 coordinate storage order, axis meanings, units, dimensions, edge model
 and any epoch. Validate the declaration against the source encoding.
 The initial reference cases admit only known two-dimensional CRS84 and
@@ -79,11 +101,9 @@ metadata before using a geometry.
   explicit source normalization is defined. Never infer axes from ranges.
 * A CRS assertion requires a trusted declaration and leaves numbers unchanged.
   A transform changes the numbers using a named operation between known CRSs.
-  An unknown CRS must fail any operation needing a known CRS. Only the
-  forward operation above exists. Inverse reference comparisons allow
-  absolute error ≤ 1e−10 degree per component.
-* Any future [GeoJSON export](https://www.rfc-editor.org/rfc/rfc7946.html#section-3.1.1)
-  in this profile must use geographic longitude then latitude. Reject
+  An unknown CRS must fail any operation needing a known CRS.
+* [GeoJSON export](https://www.rfc-editor.org/rfc/rfc7946.html#section-3.1.1)
+  in this profile uses geographic longitude then latitude. It rejects
   projected coordinates until explicitly transformed. Reject Z, M, epochs,
   spherical edges, polar geometry and antimeridian crossing geometries in
   this profile. Individual geographic points keep the domain defined above.
@@ -91,7 +111,10 @@ metadata before using a geometry.
   measurements. Document length and area units separately. Never interpret
   degrees as metres or projected map distances as ground distances.
 
-## Future planar point-in-polygon requirements
+## Planar point-in-polygon requirements
+
+The [join contract](spatial-join.md) defines the supported bounded
+inline and CSV zone relations.
 
 The reference space is EPSG:3857 with east/north coordinates in metres.
 Require equal known CRSs, axes, dimensions, units and planar edges.
@@ -115,9 +138,94 @@ pairs. An index must retain a superset of matching pairs and refine every
 candidate with the exact predicate. A polygon fill based on cell centres
 alone can miss matches.
 
-Before enabling joins, authorize, pin, bound and fingerprint each input,
-account for combined resource limits and update the plan and run schemas
-to represent both sources and possible row expansion. Compare any indexed
-implementation against an exhaustive join on the labelled cases. Geometry
-I/O, joins, measurement, H3 extensions and time semantics remain separate
-[M3 roadmap items](../GeoX_ROADMAP.md).
+File-backed joins authorize, pin, bound and fingerprint each input.
+The [run report](run.md) records both snapshots and row expansion.
+Compare any future index against the exhaustive join on the labelled cases.
+
+## H3 hierarchy, boundary and area
+
+Run this example against a copy of the [first-run project](../fixtures/first-run/README.md).
+
+```geox
+from pings
+|> filter is_present(lon) and is_present(lat)
+|> derive cell = h3(point(lon: lon, lat: lat), resolution: 2)
+|> summarize events = count() by cell
+|> derive parent = h3_parent(cell, resolution: 1)
+|> derive ring = h3_boundary(cell)
+|> derive area = h3_area(cell)
+|> sort cell
+```
+
+The two events share cell `822d57fffffffff`. Its logical parent at level 1
+is `812d7ffffffffff`. The ring starts and ends near
+`[38.77754619105, 44.19857132248]`. The cell area is about
+85,321,695,725.4 m². The count is still an event count. Computing a density
+would require dividing it by the cell-specific area in the chosen units.
+
+* `h3_parent` follows the H3 index hierarchy. At the same resolution it
+  returns its argument. For a cell at resolution R, a target outside
+  0 through R fails statically with `GX-TYPE-001`. Geometric containment
+  does not follow from this relationship. At longitude 17°, latitude 45°,
+  the parent of cell `821eaffffffffff` is `811ebffffffffff`, while indexing
+  those coordinates directly at level 1 yields `811e3ffffffffff`.
+* For `h3_area` and `h3_boundary` at resolutions 3 through 15, the H3
+  **cell centre** must lie within ±85° latitude, inclusive. Closer to
+  the poles, numerical errors in small cells can materially affect the
+  result. Every row reaching either call is checked. An unsupported cell
+  fails with `GX-DATA-003` even when a later stage drops the row or field.
+  Levels 0 through 2 support the full globe. Indexing and logical parent
+  lookup retain their full domains at all levels.
+* `h3_boundary` preserves the native H3 vertex order and repeats the first
+  pair at the end. Each pair is longitude then latitude in degrees.
+  Pentagon cells and vertices introduced at icosahedron face crossings
+  require variable ring lengths. Edges follow the H3 sphere. Polar and
+  antimeridian-crossing cells retain that meaning, with longitudes in
+  [−180°, 180°]. The ring is valid as typed JSON output only. GeoX does
+  not treat these rings as planar polygons for joins or GeoJSON export.
+* `h3_area` uses the pinned h3o implementation's spherical area of this
+  individual cell, in square metres. It returns a positive finite number
+  with type `Area<m²>`. It does not measure an ellipsoid or a projected
+  polygon. Scalar arithmetic and implicit unit conversions are unsupported.
+
+See the [independent H3 vectors](../fixtures/spatial-alpha/README.md#h3-reference-vectors)
+for the tested tolerances. Child enumeration and polygon covers remain
+outside this profile.
+
+## Point distances
+
+```geox
+from pings
+|> derive a = point(lon: 179, lat: 0)
+|> derive b = point(lon: -179, lat: 0)
+|> derive arc = great_circle_distance(a, b)
+|> derive map = planar_distance(web_mercator(a), web_mercator(b))
+|> select arc, map
+```
+
+Both results are nonnegative finite JSON numbers in metres. The type
+records the measurement model. Comparison requires the same model.
+Mixed CRSs, implicit unit conversions and scalar arithmetic on distances
+fail during type checking. The checks on each point and projection
+remain in force even if a later stage discards the result.
+
+* `great_circle_distance` takes two geographic points and returns
+  `SphericalDistance<m>`. The shorter arc crosses the antimeridian in
+  this example, giving about 222,390.16 m. The sphere has a fixed radius
+  of 6,371,008.8 m. This approximation omits WGS 84 ellipsoidal flattening.
+  For unit position vectors u and v, the central angle in radians is
+  `2 atan2(‖u − v‖, ‖u + v‖)`. This handles antipodes. Longitudes at the
+  same pole and the two representations of the date line coincide.
+* `planar_distance` takes two EPSG:3857 points and returns
+  `ProjectedDistance<m>`. The Euclidean segment spans the map without
+  wrapping, giving about 39,852,377.70 projected metres in the example.
+  Web Mercator scale varies with latitude. The square map limits bound
+  both axis differences and the length by the map diagonal.
+
+Run `cargo test --locked --workspace -- distance` with worker dependencies.
+The [distance tests](../worker/src/tests/distance.rs) allow a 1e−6 m
+absolute difference from PROJ `geod -I -F %.12f +R=6371008.8` (input
+latitude, longitude for each endpoint), or the Euclidean distance
+between outputs of `cs2cs -f %.12f OGC:CRS84 EPSG:3857` (longitude,
+latitude). The tolerance compares implementations of the same model.
+It gives no bound on the difference from an ellipsoidal geodesic.

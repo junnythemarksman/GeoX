@@ -23,6 +23,7 @@ pub(super) fn spawn(
     _: &std::path::Path,
     _: &std::fs::File,
     _: u64,
+    _: bool,
 ) -> std::io::Result<(std::process::Child, std::fs::File)> {
     Err(std::io::ErrorKind::Unsupported.into())
 }

@@ -1,0 +1,7 @@
+timestamp,reason
+2024-02-01T00:00:00,missing_zone
+2024-02-01T00:00:00+00:00,unsupported_offset
+2024-02-01T00:00:00.0001Z,excess_precision
+2023-02-29T00:00:00Z,invalid_calendar_day
+2024-01-01T23:59:60Z,leap_second
+1969-12-31T23:59:59Z,outside_supported_years

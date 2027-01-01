@@ -20,7 +20,7 @@ def verify_run(report, plan, source, data, output):
     run = report["run"]
     if run["counts"] != report["counts"]:
         raise ValueError(f"{data.name}: run counts disagree with the summary")
-    if run["version"] != 2 or run["source_hash"] != digest(source):
+    if run["version"] != 3 or run["source_hash"] != digest(source):
         raise ValueError(f"{data.name}: wrong run version or source digest")
     for field, path in [("input", data), ("output", output)]:
         info = run[field]
@@ -46,7 +46,7 @@ def verify_run(report, plan, source, data, output):
     for limit in ("max_input_bytes", "max_output_rows", "timeout_ms"):
         if policy[limit] != plan["requested_policy"][limit]:
             raise ValueError(f"{data.name}: incorrect effective {limit}")
-    for key, expected in [("duckdb", "v2.0.1"), ("h3o", "0.12.0"), ("job", 6)]:
+    for key, expected in [("duckdb", "v2.0.1"), ("h3o", "0.12.0"), ("job", 7)]:
         if run["versions"][key] != expected:
             raise ValueError(f"{data.name}: expected {key} version {expected}")
     if run["occurrence"]["started_unix_ms"] <= 0 or run["occurrence"]["elapsed_ms"] < 0:

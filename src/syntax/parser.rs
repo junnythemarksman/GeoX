@@ -247,6 +247,11 @@ impl Parser<'_> {
             Operation::Filter(self.expression()?)
         } else if self.eat(&TokenKind::Derive) {
             Operation::Derive(self.assignment()?)
+        } else if self.peek().kind == TokenKind::Ident
+            && &self.source[start..self.peek().span.end()] == "spatial_join"
+        {
+            self.advance();
+            Operation::SpatialJoin(self.assignment()?)
         } else if self.eat(&TokenKind::Select) {
             Operation::Select(self.comma_separated(Self::ident)?)
         } else if self.eat(&TokenKind::Summarize) {

@@ -140,12 +140,18 @@ fn column(name: &str, ty: ColumnType) -> Column {
 
 fn output_column(name: &str, json: bool) -> OutputColumn {
     let name = name.into();
-    OutputColumn { name, json }
+    OutputColumn {
+        name,
+        json,
+        storage: None,
+        nullable: false,
+    }
 }
 
 fn query() -> Query {
     Query {
         parameters: Vec::new(),
+        join: None,
         input_columns: vec![
             column("lon", ColumnType::Float64),
             column("lat", ColumnType::Float64),
@@ -272,6 +278,7 @@ fn each_reported_failure_has_its_code() {
         ("Schema", "GX-SCHEMA-002", 5),
         ("Coordinate", "GX-DATA-001", 5),
         ("Projection", "GX-DATA-002", 5),
+        ("H3Polar", "GX-DATA-003", 5),
         ("RowLimit", "GX-RUN-003", 6),
         ("Memory", "GX-RUN-004", 6),
         ("Engine", "GX-RUN-001", 5),
@@ -287,7 +294,7 @@ fn each_reported_failure_has_its_code() {
 #[test]
 fn a_failed_capability_probe_is_unavailable_and_preserves_the_result() {
     let project = Project::new("run-capability");
-    for capability in ["DuckDb", "H3", "Csv", "Parquet"] {
+    for capability in ["DuckDb", "H3", "Distance", "Csv", "Parquet"] {
         let reply = json!({"Failed": {
             "failure": {"Unavailable": capability}, "message": "private worker details"
         }});
@@ -774,7 +781,7 @@ fn run_writes_the_first_run_result() {
     assert_eq!(status, Some(0), "{report}");
     let run = report.as_object_mut().unwrap().remove("run").unwrap();
     let schema: Value =
-        serde_json::from_str(include_str!("../../spec/schemas/run-v2.json")).unwrap();
+        serde_json::from_str(include_str!("../../spec/schemas/run-v3.json")).unwrap();
     crate::plan::validate(&schema, &schema, &run).unwrap();
     assert_eq!(run["counts"], report["counts"]);
     assert_eq!(run["input"]["hash_basis"], "sealed_snapshot_after_copy");
@@ -935,7 +942,7 @@ fn preview_returns_a_labeled_prefix_and_full_counts_without_publishing() {
     assert_eq!(status, 0, "{report}");
     let result = &report["preview"];
     let schema: Value =
-        serde_json::from_str(include_str!("../../spec/schemas/preview-v1.json")).unwrap();
+        serde_json::from_str(include_str!("../../spec/schemas/preview-v2.json")).unwrap();
     crate::plan::validate(&schema, &schema, result).unwrap();
     assert_eq!(
         result["rows"],
@@ -1053,4 +1060,160 @@ fn preview_checks_input_size_before_starting_the_worker() {
     assert_eq!(status, 6);
     assert_eq!(report["diagnostics"][0]["code"], "GX-POLICY-002");
     project.assert_untouched();
+}
+
+#[test]
+fn spatial_join_counts_require_a_consistent_pair_expansion() {
+    use geox::job::JoinQuery;
+    use geox::spatial::{Predicate, Zone};
+    let project = Project::new("join-inconsistent");
+    let manifest = project.manifest();
+    let mut reply: Value = serde_json::from_str(&replies(DONE)).unwrap();
+    let zone = Zone::parse("A", "[[[0,0],[1,0],[1,1],[0,0]]]").unwrap();
+    for counts in [
+        Value::Null,
+        json!({"left": 1, "matched": 1, "unmatched": 0, "multi_match": 0, "pairs": 1}),
+        json!({"left": 2, "matched": 1, "unmatched": 2, "multi_match": 0, "pairs": 1}),
+        json!({"left": 2, "matched": 1, "unmatched": 1, "multi_match": 1, "pairs": 1}),
+        json!({"left": 2, "matched": 1, "unmatched": 1, "multi_match": 1, "pairs": 3}),
+        json!({"left": 2, "matched": 0, "unmatched": 2, "multi_match": 0, "pairs": 0}),
+        json!({"left": 2, "matched": u64::MAX, "unmatched": 3, "multi_match": 0, "pairs": 1}),
+    ] {
+        let mut query = query();
+        query.join = Some(JoinQuery {
+            dataset: None,
+            predicate: Predicate::Within,
+            zones: vec![zone.clone(); 2],
+            can_reduce_pairs: true,
+            counts_sql: String::new(),
+        });
+        reply["Done"]["join"] = counts;
+        let error = project
+            .execute_query(&manifest, "out/new.json", &reply.to_string(), query)
+            .unwrap_err();
+        assert_eq!(error.code.as_str(), "GX-RUN-001");
+        project.assert_untouched();
+    }
+    project.fails(
+        r#"{"Failed":{"failure":{"Unavailable":"Geos"},"message":"missing"}}"#,
+        "GX-RUN-002",
+    );
+}
+
+#[test]
+fn spatial_join_pins_both_files_and_shares_cancellation_and_deadline() {
+    use geox::job::JoinQuery;
+    use geox::spatial::Predicate;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let project = Project::new("join-lifecycle");
+    let path = project.root.join("geox.toml");
+    let text = fs::read_to_string(&path).unwrap().replace(
+        "[datasets.other.schema]\nlon = \"Float64?\"",
+        "[datasets.other.schema]\nlabel = \"String\"\ncoordinates = \"String\"",
+    );
+    fs::write(path, text).unwrap();
+    let points = project.root.join("data/pings.csv");
+    let areas = project.root.join("data/other.csv");
+    fs::write(&areas, "zones").unwrap();
+    let manifest = project.manifest();
+    let mut second: Value = serde_json::from_str(&replies(DONE)).unwrap();
+    second["Done"]["join"] = json!({"left":2,"matched":1,"unmatched":1,"multi_match":0,"pairs":1});
+    let first = json!({"Zones":{"provenance":second["Done"]["provenance"],
+        "zones":[{"label":"district","coordinates":[[[[0,0],[1,0],[0,1],[0,0]]]]}]}});
+    let run = |mode: &str, flag: &AtomicBool, manifest: &Manifest| {
+        let worker = worker(
+            &project.directory,
+            &format!("join-{mode}\n{first}\n{second}"),
+        );
+        let mut query = query();
+        query.join = Some(JoinQuery {
+            predicate: Predicate::Within,
+            zones: vec![],
+            dataset: Some("other".into()),
+            can_reduce_pairs: true,
+            counts_sql: String::new(),
+        });
+        Run {
+            project: &project.root,
+            manifest,
+            dataset: manifest.dataset("pings").unwrap(),
+            source: "main.geox",
+            output: "out/new.json",
+            worker: &worker,
+        }
+        .execute_cancellable(query, flag)
+    };
+    for (mode, file) in [("right", &areas), ("left", &points)] {
+        let watched = watch(file);
+        let cancel = AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            let job = scope.spawn(|| run(mode, &cancel, &manifest));
+            wait_for_read(&watched);
+            cancel.store(true, Ordering::Relaxed);
+            let err = job.join().unwrap().unwrap_err();
+            assert_eq!(err.code.as_str(), "GX-RUN-007");
+        });
+        project.assert_untouched();
+    }
+    let cancel = AtomicBool::new(false);
+    let manifest_path = project.root.join("geox.toml");
+    let timed = fs::read_to_string(&manifest_path)
+        .unwrap()
+        .replace("timeout_ms = 20000", "timeout_ms = 500");
+    fs::write(manifest_path, timed).unwrap();
+    let error = run("delay", &cancel, &project.manifest()).unwrap_err();
+    assert_eq!(error.code.as_str(), "GX-RUN-004");
+    project.assert_untouched();
+    during(
+        &areas,
+        &project.directory,
+        || {
+            for path in [&areas, &points] {
+                fs::rename(path, path.with_extension("held")).unwrap();
+                fs::write(path, "changed").unwrap();
+            }
+        },
+        || run("pin", &cancel, &manifest),
+    )
+    .unwrap();
+}
+
+#[test]
+fn invalid_geoparquet_reply_leaves_no_file() {
+    let project = Project::new("invalid-geo-reply");
+    let mut q = query();
+    q.output[0].storage = Some(ColumnType::Int64);
+    q.output[1].json = true;
+    q.output[1].storage = Some(ColumnType::Point);
+    let response = replies(&DONE.replace("\"a\"", r#"{"lon":200,"lat":45}"#));
+    let error = project
+        .execute_query(&project.manifest(), "out/new.parquet", &response, q)
+        .unwrap_err();
+    assert_eq!(error.code.as_str(), "GX-RUN-006");
+    project.assert_untouched();
+}
+
+#[test]
+fn repeated_property_names_can_exceed_the_file_limit_before_publication() {
+    let project = Project::new("json-file-limit");
+    let count = 1024;
+    project.limits(1000, count, 20_000);
+    let rows = vec![json!([2, {"lon":40, "lat":45}]); count as usize];
+    let response = replies(
+        &json!({"Done":{"rows":rows,"input_rows":count,"processed_rows":count,"groups":count}})
+            .to_string(),
+    );
+    assert!(response.len() < 64 * 1024);
+    for output in ["out/new.json", "out/new.geojson"] {
+        let mut q = query();
+        q.output[0].name = "a".repeat((MAX_REPLY_BYTES / count) as usize);
+        q.output[1].json = true;
+        q.output[1].storage = Some(ColumnType::Point);
+        let error = project
+            .execute_query(&project.manifest(), output, &response, q)
+            .unwrap_err();
+        assert_eq!(error.code.as_str(), "GX-RUN-006");
+        assert!(error.message.contains("64 MiB"));
+        project.assert_untouched();
+    }
 }

@@ -33,7 +33,8 @@ The options can be combined. This uses local PROJ
 [`cs2cs`](https://proj.org/en/stable/apps/cs2cs.html) with network access
 disabled and the GEOS C library through Python `ctypes`. A missing tool
 prints `SKIP` for that comparison. A discrepancy fails the check. These
-tools are independent references and add no GeoX runtime dependency.
+reference checks are independent of GeoX. GeoX's separate join implementation
+requires the GEOS runtime described in the [join contract](../../spec/spatial-join.md).
 
 ## Reading the cases
 
@@ -65,8 +66,47 @@ tools are independent references and add no GeoX runtime dependency.
 | within | 19 | 7 | 12 | 1 | 8 |
 | covers | 19 | 14 | 5 | 4 | 19 |
 
-Inverse projection, geometry metadata, polygon validity and spatial joins
-are **future reference targets only**. The simple ring checks cover this
-corpus. They cannot validate arbitrary geometry or real file encodings.
-Passing the reference suite alone says nothing about GeoX implementation
-of those operations.
+The `verify.py` reference calculations do not by themselves test GeoX's
+inverse projection, point reader or join. Run the separate end-to-end checks
+after building the CLI and worker:
+
+```sh
+python3 -B fixtures/spatial-alpha/random_projection.py target/debug/geox
+python3 -B fixtures/spatial-alpha/vector.py target/debug/geox
+python3 -B fixtures/spatial-alpha/check_join.py target/debug/geox
+```
+
+The first requires PROJ's `cs2cs`. The latter two require PyArrow; the join
+also requires the supported GEOS runtime. The simple reference ring checks
+cover this corpus and cannot validate arbitrary geometry or file encodings.
+
+## H3 reference vectors
+
+With the [worker build dependencies](../../worker/README.md) available, run
+`cargo test --locked -p geox-worker -- h3`. The tests compile GeoX programs,
+exercise DuckDB and check the embedded JSON results against
+[h3-reference.json](h3-reference.json). This needs no C H3 installation.
+
+The twelve cases cover the first-run coordinates at levels 2 and 15,
+pentagons with five and ten vertices, an antimeridian crossing, a polar
+cell at level 2, level 15 cells near both latitude limits and a point whose
+logical parent differs from its directly indexed coarser cell. Cell IDs,
+ring length and closure must match exactly. Each vertex component must
+agree within 1e−10 degree. The relative tolerance for cell area is 1e−7.
+Tests also require `GX-DATA-003` for unsupported measurements near both
+poles, including a dropped result and a limited preview. See the
+[measurement domain](../../spec/spatial-alpha.md#h3-hierarchy-boundary-and-area).
+
+The [generator](h3-reference.c) uses the H3 C 4.1.0 sources distributed
+with `h3ron-h3-sys` 0.17.0, independently of the worker's h3o. To repeat
+the calculation with that C library and its headers on the compiler
+search path, run these commands from the repository root.
+
+```sh
+work=$(mktemp -d)
+cc fixtures/spatial-alpha/h3-reference.c -lh3 -lm -o "$work/h3-reference"
+"$work/h3-reference" > "$work/h3-reference.json"
+diff -u fixtures/spatial-alpha/h3-reference.json "$work/h3-reference.json"
+```
+
+Inspect any floating-point differences using the tolerances above.

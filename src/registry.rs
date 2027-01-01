@@ -6,14 +6,23 @@ use crate::diagnostics::Code;
 
 /// Latitude in degrees at the square Web Mercator map edge, atan(sinh(pi)).
 pub const WEB_MERCATOR_MAX_LATITUDE: f64 = 85.051_128_779_806_6;
+/// Inclusive square-map limits produced by the forward operation, in metres.
+pub const WEB_MERCATOR_MAX_X: f64 = 20_037_508.342_789_244;
+pub const WEB_MERCATOR_MAX_Y: f64 = 20_037_508.342_789_248;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BuiltinId {
     IsPresent,
     Point,
     H3,
+    H3Parent,
+    H3Boundary,
+    H3Area,
     Count,
     WebMercator,
+    InverseWebMercator,
+    PlanarDistance,
+    GreatCircleDistance,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -36,6 +45,8 @@ pub enum ParamType {
         max: i16,
     },
     Point,
+    ProjectedPoint,
+    H3Cell,
     /// An integer in `[min, max]` that is known at compile time.
     ConstantInteger {
         min: i64,
@@ -51,6 +62,10 @@ pub enum ReturnType {
     Point,
     /// A cell at the resolution that the last argument gives.
     H3Cell,
+    H3Boundary,
+    Area,
+    ProjectedDistance,
+    SphericalDistance,
     WebMercator,
 }
 
@@ -103,6 +118,18 @@ impl Builtin {
         )
     }
 }
+
+const H3_MEASUREMENT_LIMIT: BuiltinDiagnostic = BuiltinDiagnostic {
+    code: Code::DataH3Polar,
+    condition: "At levels 3 through 15 the cell centre is outside ±85° latitude.",
+};
+
+const CELL: Param = Param {
+    name: "cell",
+    accepts: ParamType::H3Cell,
+    type_name: "H3Cell<R>",
+    description: "An H3 cell at any supported level.",
+};
 
 pub const BUILTINS: &[Builtin] = &[
     Builtin {
@@ -278,6 +305,175 @@ pub const BUILTINS: &[Builtin] = &[
         effects: &[],
         examples: &["from pings\n\
                      |> derive map_position = web_mercator(point(lon: 40, lat: 45))\n"],
+    },
+    Builtin {
+        id: BuiltinId::InverseWebMercator,
+        name: "inverse_web_mercator",
+        operator_id: "inverse_web_mercator",
+        params: &[Param {
+            name: "position",
+            accepts: ParamType::ProjectedPoint,
+            type_name: "Point<EPSG:3857>",
+            description: "A point within the square Web Mercator map extent.",
+        }],
+        returns: ReturnType::Point,
+        result_type: "Point<OGC:CRS84>",
+        aggregate: false,
+        summary: "Transform a square-map Web Mercator point to longitude and latitude.",
+        null_behavior: "The argument must be non-null. The result is never null.",
+        semantics: &[
+            "Longitude and latitude are returned in degrees with longitude first.",
+            "The coordinate values are transformed, not merely relabelled.",
+        ],
+        diagnostics: &[],
+        effects: &[],
+        examples: &["from pings\n\
+                     |> derive projected = web_mercator(point(lon: 40, lat: 45))\n\
+                     |> derive geographic = inverse_web_mercator(projected)\n"],
+    },
+    Builtin {
+        id: BuiltinId::H3Parent,
+        name: "h3_parent",
+        operator_id: "h3_parent",
+        params: &[
+            CELL,
+            Param {
+                name: "resolution",
+                accepts: ParamType::ConstantInteger { min: 0, max: 15 },
+                type_name: "Int64",
+                description: "A compile-time integer from 0 through the cell's resolution R.",
+            },
+        ],
+        returns: ReturnType::H3Cell,
+        result_type: "H3Cell<resolution>",
+        aggregate: false,
+        summary: "Find a logical H3 ancestor at an equal or coarser resolution.",
+        null_behavior: "Both arguments must be non-null. The result is never null.",
+        semantics: &[
+            "At equal resolution the result is the input cell.",
+            "A logical parent need not geometrically contain all its children.",
+        ],
+        diagnostics: &[
+            BuiltinDiagnostic {
+                code: Code::TypeOutOfRange,
+                condition: "The requested resolution is outside 0 through R.",
+            },
+            BuiltinDiagnostic {
+                code: Code::TypeNotConstant,
+                condition: "The resolution is a nonconstant integer.",
+            },
+        ],
+        effects: &[],
+        examples: &["from pings\n\
+                     |> derive cell = h3(point(lon: 40, lat: 45), resolution: 2)\n\
+                     |> derive parent = h3_parent(cell, resolution: 1)\n"],
+    },
+    Builtin {
+        id: BuiltinId::H3Boundary,
+        name: "h3_boundary",
+        operator_id: "h3_boundary",
+        params: &[CELL],
+        returns: ReturnType::H3Boundary,
+        result_type: "H3Boundary<OGC:CRS84>",
+        aggregate: false,
+        summary: "Return a closed ring of H3 cell boundary vertices.",
+        null_behavior: "The argument must be non-null. The result is never null.",
+        semantics: &[
+            "JSON holds an array of [longitude, latitude] pairs in degrees, with the first pair repeated last.",
+            "The number of vertices varies. Edges follow the H3 sphere, including across the antimeridian.",
+        ],
+        diagnostics: &[H3_MEASUREMENT_LIMIT],
+        effects: &[],
+        examples: &["from pings\n\
+                     |> derive cell = h3(point(lon: 40, lat: 45), resolution: 2)\n\
+                     |> derive ring = h3_boundary(cell)\n"],
+    },
+    Builtin {
+        id: BuiltinId::H3Area,
+        name: "h3_area",
+        operator_id: "h3_area",
+        params: &[CELL],
+        returns: ReturnType::Area,
+        result_type: "Area<m²>",
+        aggregate: false,
+        summary: "Measure this H3 cell on the H3 sphere in square metres.",
+        null_behavior: "The argument must be non-null. The result is never null.",
+        semantics: &[
+            "JSON holds a positive number. Cells at the same level can have different areas.",
+        ],
+        diagnostics: &[H3_MEASUREMENT_LIMIT],
+        effects: &[],
+        examples: &["from pings\n\
+                     |> derive cell = h3(point(lon: 40, lat: 45), resolution: 2)\n\
+                     |> derive area = h3_area(cell)\n"],
+    },
+    Builtin {
+        id: BuiltinId::PlanarDistance,
+        name: "planar_distance",
+        operator_id: "planar_distance",
+        params: &[
+            Param {
+                name: "start",
+                accepts: ParamType::ProjectedPoint,
+                type_name: "Point<EPSG:3857>",
+                description: "The first Web Mercator point.",
+            },
+            Param {
+                name: "end",
+                accepts: ParamType::ProjectedPoint,
+                type_name: "Point<EPSG:3857>",
+                description: "The second Web Mercator point.",
+            },
+        ],
+        returns: ReturnType::ProjectedDistance,
+        result_type: "ProjectedDistance<m>",
+        aggregate: false,
+        summary: "Measure straight-line distance in the Web Mercator map plane.",
+        null_behavior: "Both arguments must be non-null. The result is never null.",
+        semantics: &[
+            "JSON holds a number in projected metres. Map scale varies with latitude.",
+            "The segment crosses the map plane without wrapping at the antimeridian.",
+        ],
+        diagnostics: &[],
+        effects: &[],
+        examples: &["from pings\n\
+                     |> derive a = web_mercator(point(lon: 40, lat: 45))\n\
+                     |> derive b = web_mercator(point(lon: 41, lat: 45))\n\
+                     |> derive map_length = planar_distance(a, b)\n"],
+    },
+    Builtin {
+        id: BuiltinId::GreatCircleDistance,
+        name: "great_circle_distance",
+        operator_id: "great_circle_distance",
+        params: &[
+            Param {
+                name: "start",
+                accepts: ParamType::Point,
+                type_name: "Point<OGC:CRS84>",
+                description: "The first geographic point.",
+            },
+            Param {
+                name: "end",
+                accepts: ParamType::Point,
+                type_name: "Point<OGC:CRS84>",
+                description: "The second geographic point.",
+            },
+        ],
+        returns: ReturnType::SphericalDistance,
+        result_type: "SphericalDistance<m>",
+        aggregate: false,
+        summary: "Measure the shorter great-circle arc on a sphere of radius 6,371,008.8 m.",
+        null_behavior: "Both arguments must be non-null. The result is never null.",
+        semantics: &[
+            "JSON holds a number in metres. This spherical model omits ellipsoidal flattening.",
+            "The arc may cross the antimeridian. Longitude is irrelevant at either pole.",
+        ],
+        diagnostics: &[],
+        effects: &[],
+        examples: &["from pings\n\
+                     |> derive a = point(lon: 179, lat: 45)\n\
+                     |> derive b = point(lon: -179, lat: 45)\n\
+                     |> derive arc_length = great_circle_distance(a, b)\n"],
     },
 ];
 

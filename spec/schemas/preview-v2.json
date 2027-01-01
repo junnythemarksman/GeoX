@@ -1,0 +1,77 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GeoX preview, version 2",
+  "description": "The preview field of a successful geox preview --json report. Rows contain project data. Consumers must ignore additional fields.",
+  "type": "object",
+  "required": ["version", "sampling", "input_sampled", "ordered", "requested_limit", "effective_limit", "partial", "returned", "counts", "rows", "policy"],
+  "properties": {
+    "version": { "const": 2 },
+    "sampling": { "const": "output_prefix" },
+    "input_sampled": { "const": false },
+    "ordered": { "type": "boolean" },
+    "requested_limit": { "$ref": "#/$defs/positive" },
+    "effective_limit": { "$ref": "#/$defs/positive" },
+    "partial": { "type": "boolean" },
+    "returned": { "$ref": "#/$defs/count" },
+    "join_inputs": {
+      "type": "object", "required": ["left", "right", "combined_bytes"],
+      "properties": {
+        "left": { "$ref": "#/$defs/join_input" },
+        "right": { "$ref": "#/$defs/join_input" },
+        "combined_bytes": { "$ref": "#/$defs/count" }
+      }
+    },
+    "counts": {
+      "type": "object",
+      "required": ["input", "filtered", "invalid", "processed", "groups", "output"],
+      "properties": {
+        "input": { "$ref": "#/$defs/count" },
+        "filtered": { "$ref": "#/$defs/count" },
+        "join": {
+          "type": "object",
+          "required": ["left", "matched", "unmatched", "multi_match", "pairs"],
+          "properties": {
+            "left": { "$ref": "#/$defs/count" },
+            "matched": { "$ref": "#/$defs/count" },
+            "unmatched": { "$ref": "#/$defs/count" },
+            "multi_match": { "$ref": "#/$defs/count" },
+            "pairs": { "$ref": "#/$defs/count" }
+          }
+        },
+        "invalid": { "const": 0 },
+        "processed": { "$ref": "#/$defs/count" },
+        "groups": { "$ref": "#/$defs/count" },
+        "output": { "$ref": "#/$defs/count" }
+      }
+    },
+    "rows": { "type": "array", "items": { "type": "object" } },
+    "policy": {
+      "type": "object",
+      "required": ["network", "write", "max_input_bytes", "max_output_rows", "timeout_ms", "max_reply_bytes", "memory_limit_bytes"],
+      "properties": {
+        "network": { "const": false },
+        "write": { "const": false },
+        "max_input_bytes": { "$ref": "#/$defs/positive" },
+        "max_output_rows": { "$ref": "#/$defs/positive" },
+        "timeout_ms": { "$ref": "#/$defs/positive" },
+        "max_reply_bytes": { "$ref": "#/$defs/positive" },
+        "memory_limit_bytes": { "$ref": "#/$defs/positive" }
+      }
+    }
+  },
+  "$defs": {
+    "join_input": {
+      "type": "object", "required": ["dataset", "format", "rows", "bytes", "hash", "hash_basis"],
+      "properties": {
+        "dataset": { "type": "string" },
+        "format": { "enum": ["csv", "parquet"] },
+        "rows": { "$ref": "#/$defs/count" },
+        "bytes": { "$ref": "#/$defs/count" },
+        "hash": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+        "hash_basis": { "const": "sealed_snapshot_after_copy" }
+      }
+    },
+    "count": { "type": "integer", "minimum": 0 },
+    "positive": { "type": "integer", "minimum": 1 }
+  }
+}

@@ -24,7 +24,7 @@ use crate::check;
 use crate::cli::Success;
 
 /// Version of the `run` field, specified in spec/run.md.
-const RUN_VERSION: u32 = 2;
+const RUN_VERSION: u32 = 3;
 
 pub enum Action<'a> {
     Run(&'a str),
@@ -108,7 +108,7 @@ pub fn execute(file: &str, action: Action<'_>) -> Result<Success, Vec<Diagnostic
         .flat_map(|node| &node.effects)
         .copied()
         .collect();
-    let run = json!({
+    let mut run = json!({
         "version": RUN_VERSION,
         "source_hash": source_hash,
         "plan": {"semantic_hash": semantic_hash, "operations": operations, "effects": effects},
@@ -118,7 +118,7 @@ pub fn execute(file: &str, action: Action<'_>) -> Result<Success, Vec<Diagnostic
             "hash_basis": "sealed_snapshot_after_copy",
         },
         "output": {
-            "format": "json", "schema": ir.nodes.last().expect("the IR has a scan").output,
+            "format": result.output_format, "schema": ir.nodes.last().expect("the IR has a scan").output,
             "bytes": result.output_bytes, "hash": result.output_hash,
         },
         "versions": {
@@ -135,6 +135,12 @@ pub fn execute(file: &str, action: Action<'_>) -> Result<Success, Vec<Diagnostic
         "counts": counts,
         "occurrence": {"started_unix_ms": started_unix_ms, "elapsed_ms": elapsed_ms},
     });
+    if let Some(inputs) = result.join_inputs {
+        run["join_inputs"] = json!(inputs);
+    }
+    if counts.join.is_some() {
+        run["versions"]["geos"] = json!(geox::spatial::GEOS_VERSION);
+    }
     Ok(Success {
         text: format!(
             "The result of `{file}` is in `{output}`.\n\
@@ -171,8 +177,8 @@ fn preview(result: Preview, requested: NonZeroU64, ordered: bool) -> Success {
         "{label} preview, showing {returned} of {total} output rows ({order}).\n\
          First rows after full validation. No file written.\n{rows}"
     );
-    let report = json!({
-        "version": 1,
+    let mut report = json!({
+        "version": 2,
         "sampling": "output_prefix",
         "input_sampled": false,
         "ordered": ordered,
@@ -192,6 +198,9 @@ fn preview(result: Preview, requested: NonZeroU64, ordered: bool) -> Success {
             "memory_limit_bytes": MEMORY_LIMIT_BYTES,
         }
     });
+    if let Some(inputs) = result.join_inputs {
+        report["join_inputs"] = json!(inputs);
+    }
     Success {
         text,
         fields: vec![("preview", report)],

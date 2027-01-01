@@ -1,5 +1,8 @@
 //! The SQL functions that the worker adds to DuckDB.
 
+mod distance;
+mod point;
+
 use std::ffi::CString;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
@@ -7,6 +10,9 @@ use h3o::{LatLng, Resolution};
 use libduckdb_sys as ffi;
 
 use crate::fault::COORDINATE_MARK;
+
+mod hierarchy;
+pub(crate) mod spatial;
 
 pub struct Function {
     pub name: &'static str,
@@ -17,14 +23,42 @@ pub struct Function {
 }
 
 const DOUBLE: ffi::duckdb_type = ffi::DUCKDB_TYPE_DUCKDB_TYPE_DOUBLE;
+const CELL: ffi::duckdb_type = ffi::DUCKDB_TYPE_DUCKDB_TYPE_UBIGINT;
 
 /// The types here are what makes the column accesses of the callbacks sound.
-pub const FUNCTIONS: [Function; 2] = [
+pub const FUNCTIONS: &[Function] = &[
+    distance::PLANAR,
+    distance::GREAT_CIRCLE,
+    point::AXIS,
     Function {
         name: "geox_h3",
         parameters: &[DOUBLE, DOUBLE, ffi::DUCKDB_TYPE_DUCKDB_TYPE_INTEGER],
-        returns: ffi::DUCKDB_TYPE_DUCKDB_TYPE_UBIGINT,
+        returns: CELL,
         callback: h3_chunk,
+    },
+    Function {
+        name: "geox_h3_parent",
+        parameters: &[CELL, ffi::DUCKDB_TYPE_DUCKDB_TYPE_INTEGER],
+        returns: CELL,
+        callback: hierarchy::parent,
+    },
+    Function {
+        name: "geox_h3_measurable",
+        parameters: &[CELL],
+        returns: CELL,
+        callback: hierarchy::measurable,
+    },
+    Function {
+        name: "geox_h3_area",
+        parameters: &[CELL],
+        returns: DOUBLE,
+        callback: hierarchy::area,
+    },
+    Function {
+        name: "geox_h3_boundary",
+        parameters: &[CELL],
+        returns: ffi::DUCKDB_TYPE_DUCKDB_TYPE_VARCHAR,
+        callback: hierarchy::boundary,
     },
     Function {
         name: "geox_degrees",
@@ -40,12 +74,15 @@ pub const FUNCTIONS: [Function; 2] = [
 pub fn cell(lat: f64, lon: f64, resolution: i32) -> Result<u64, String> {
     degrees(lat, 90.0)?;
     degrees(lon, 180.0)?;
-    let resolution = u8::try_from(resolution)
+    let point = LatLng::new(lat, lon).map_err(|error| error.to_string())?;
+    Ok(point.to_cell(checked_resolution(resolution)?).into())
+}
+
+fn checked_resolution(resolution: i32) -> Result<Resolution, String> {
+    u8::try_from(resolution)
         .ok()
         .and_then(|number| Resolution::try_from(number).ok())
-        .ok_or_else(|| format!("the H3 resolution {resolution} is outside 0 to 15"))?;
-    let point = LatLng::new(lat, lon).map_err(|error| error.to_string())?;
-    Ok(point.to_cell(resolution).into())
+        .ok_or_else(|| format!("the H3 resolution {resolution} is outside 0 to 15"))
 }
 
 /// Returns `value` when it lies in [-max, max]. NaN and infinite values are
@@ -115,9 +152,17 @@ unsafe extern "C" fn degrees_chunk(
 /// Reports an error or a panic of `body` to DuckDB. No panic leaves this
 /// function, so none can reach the C++ frames above the callback.
 fn guard(info: ffi::duckdb_function_info, body: impl FnOnce() -> Result<(), String>) {
+    guard_with_marker(info, COORDINATE_MARK, body);
+}
+
+fn guard_with_marker(
+    info: ffi::duckdb_function_info,
+    marker: &str,
+    body: impl FnOnce() -> Result<(), String>,
+) {
     let message = match catch_unwind(AssertUnwindSafe(body)) {
         Ok(Ok(())) => return,
-        Ok(Err(message)) => format!("{COORDINATE_MARK}{message}"),
+        Ok(Err(message)) => format!("{marker}{message}"),
         Err(_) => "a GeoX function panicked".to_owned(),
     };
     let message = CString::new(message).unwrap_or_default();

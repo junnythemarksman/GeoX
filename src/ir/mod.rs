@@ -1,5 +1,5 @@
 //! The logical IR: the typed operations of one program in execution order. It
-//! is described in spec/plan.md, and spec/schemas/ir-v2.json gives its JSON
+//! is described in spec/plan.md, and spec/schemas/ir-v3.json gives its JSON
 //! form, which is what the types here serialize to.
 //!
 //! The IR states what a program means and nothing about how a backend runs it.
@@ -20,7 +20,7 @@ pub use lower::{lower, MAX_OUTPUT_SIZE};
 
 /// Version of the JSON form and of the semantic hash. Any change to either one
 /// needs a new version.
-pub const IR_VERSION: u32 = 2;
+pub const IR_VERSION: u32 = 3;
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Ir {
@@ -80,6 +80,12 @@ pub enum Operation {
         field: FieldRef,
         value: Expr,
     },
+    SpatialJoin {
+        field: FieldRef,
+        position: FieldRef,
+        predicate: crate::spatial::Predicate,
+        zones_3857: crate::spatial::ZoneSource,
+    },
     /// Keeps these fields in this order.
     Select {
         fields: Vec<FieldRef>,
@@ -101,6 +107,7 @@ impl Operation {
             Self::Scan { .. } => "scan",
             Self::Filter { .. } => "filter",
             Self::Derive { .. } => "derive",
+            Self::SpatialJoin { .. } => "spatial_join",
             Self::Select { .. } => "select",
             Self::Aggregate { .. } => "aggregate",
             Self::Sort { .. } => "sort",

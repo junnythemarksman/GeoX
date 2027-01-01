@@ -31,11 +31,23 @@ pub enum Type {
     WebMercator,
     /// An H3 cell with its resolution in `[0, 15]`.
     H3Cell(u8),
+    /// A closed ring of H3 vertices in geographic degrees on the H3 sphere.
+    H3Boundary,
+    /// A finite area in square metres.
+    Area,
+    /// A Euclidean distance in projected metres.
+    ProjectedDistance,
+    /// A great-circle distance in metres.
+    SphericalDistance,
 }
 
 impl Type {
     pub(crate) fn is_point(self) -> bool {
         matches!(self, Self::Point | Self::WebMercator)
+    }
+
+    pub(crate) fn is_geometry(self) -> bool {
+        self.is_point() || matches!(self, Self::H3Boundary)
     }
 }
 
@@ -46,6 +58,8 @@ impl From<ScalarType> for Type {
             ScalarType::Int64 => Self::Int64,
             ScalarType::Float64 => Self::Float64,
             ScalarType::String => Self::String,
+            ScalarType::Point => Self::Point,
+            ScalarType::WebMercator => Self::WebMercator,
         }
     }
 }
@@ -60,6 +74,10 @@ impl fmt::Display for Type {
             Self::Point => f.write_str("Point<OGC:CRS84>"),
             Self::WebMercator => f.write_str("Point<EPSG:3857>"),
             Self::H3Cell(resolution) => write!(f, "H3Cell<{resolution}>"),
+            Self::H3Boundary => f.write_str("H3Boundary<OGC:CRS84>"),
+            Self::Area => f.write_str("Area<m²>"),
+            Self::ProjectedDistance => f.write_str("ProjectedDistance<m>"),
+            Self::SphericalDistance => f.write_str("SphericalDistance<m>"),
         }
     }
 }
@@ -150,6 +168,12 @@ pub enum Operation {
     Derive {
         field: FieldId,
         value: Expr,
+    },
+    SpatialJoin {
+        field: FieldId,
+        position: FieldId,
+        predicate: crate::spatial::Predicate,
+        zones_3857: crate::spatial::ZoneSource,
     },
     /// Keeps these fields in this order.
     Select(Vec<FieldId>),

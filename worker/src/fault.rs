@@ -1,6 +1,6 @@
 //! Why a job failed.
 
-use geox::job::{Failure, SCHEMA_MARK, WEB_MERCATOR_MARK};
+use geox::job::{Failure, H3_POLAR_MARK, SCHEMA_MARK, WEB_MERCATOR_MARK};
 
 pub type Outcome<T> = Result<T, Fault>;
 
@@ -11,6 +11,7 @@ pub struct Fault {
 }
 
 /// Prefix for errors raised by the worker's coordinate functions.
+pub const WKB_POINT_MARK: &str = "geox-wkb-point: ";
 pub const COORDINATE_MARK: &str = "geox-coordinate: ";
 
 /// DuckDB can quote input lines of up to 2 MB in an error.
@@ -52,8 +53,12 @@ impl Fault {
         let raised = text.strip_prefix("Invalid Input Error: ").unwrap_or(text);
         if let Some(message) = raised.strip_prefix(COORDINATE_MARK) {
             Fault::new(Failure::Coordinate, message)
+        } else if let Some(message) = raised.strip_prefix(WKB_POINT_MARK) {
+            Fault::new(Failure::WkbPoint, message)
         } else if raised == WEB_MERCATOR_MARK {
             Fault::new(Failure::Projection, WEB_MERCATOR_MARK)
+        } else if raised == H3_POLAR_MARK {
+            Fault::new(Failure::H3Polar, H3_POLAR_MARK)
         } else if let Some(message) = raised.strip_prefix(SCHEMA_MARK) {
             Fault::new(Failure::Schema, message)
         } else if text.starts_with("Out of Memory Error") {

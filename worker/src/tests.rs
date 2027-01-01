@@ -1,5 +1,8 @@
 //! Tests on the real DuckDB library.
 
+mod distance;
+mod geoparquet;
+mod hierarchy;
 mod lockdown;
 mod probe;
 mod staging;
@@ -92,6 +95,7 @@ fn job(path: String, declared: &[(&str, ColumnType)], sql: &str, output: &[&str]
     };
     Job {
         version: JOB_VERSION,
+        zone_scan_for: None,
         input: Input {
             path,
             format,
@@ -100,6 +104,7 @@ fn job(path: String, declared: &[(&str, ColumnType)], sql: &str, output: &[&str]
         },
         query: Query {
             parameters: Vec::new(),
+            join: None,
             input_columns: columns(declared),
             sql: sql.to_owned(),
             processed_sql: "SELECT count(*) FROM input".to_owned(),
@@ -109,6 +114,8 @@ fn job(path: String, declared: &[(&str, ColumnType)], sql: &str, output: &[&str]
                 .map(|name| OutputColumn {
                     name: (*name).to_owned(),
                     json: false,
+                    storage: None,
+                    nullable: false,
                 })
                 .collect(),
         },
@@ -134,6 +141,16 @@ fn first_run(input: &str) -> Job {
     job.query.processed_sql =
         "SELECT count(*) FROM input WHERE c1 IS NOT NULL AND c2 IS NOT NULL".to_owned();
     job.query.groups_sql = Some(format!("SELECT count(*) FROM ({GROUPS})"));
+    job
+}
+
+fn compile_pings(source: &str) -> Job {
+    let mut job = first_run("pings.csv");
+    let manifest = geox::manifest::load(Path::new(&fixture("geox.toml"))).unwrap();
+    let program = geox::syntax::parser::parse(source, "main.geox").unwrap();
+    let program = geox::semantics::check(&program, &manifest, "main.geox").unwrap();
+    let ir = geox::ir::lower(&program, &manifest, "main.geox").unwrap();
+    job.query = geox::sql::compile(&ir).unwrap();
     job
 }
 
@@ -165,6 +182,7 @@ fn snapshot(job: &mut Job) -> fs::File {
 fn rows(job: &Job) -> Outcome<Value> {
     match run_fixture(job)? {
         Reply::Done { rows, .. } => Ok(json!(rows)),
+        Reply::Zones { .. } => panic!("unexpected zone input"),
         Reply::Failed { failure, message } => Err(Fault { failure, message }),
     }
 }
@@ -216,6 +234,7 @@ fn fixtures_give_the_expected_rows_and_counts() {
             input_rows,
             processed_rows,
             groups,
+            join: _,
         } = run_fixture(&first_run(input)).unwrap()
         else {
             panic!("{input} failed")
