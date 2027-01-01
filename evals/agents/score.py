@@ -216,6 +216,8 @@ def check_collection(directory, capture, raw):
         import collect_ollama_v1 as collector
     elif info["version"] == 2:
         import collect_ollama as collector
+    elif info["version"] == 3:
+        import collect_ollama_1024 as collector
     else:
         raise ValueError("unsupported collection version")
     skill = (corpus.HERE.parents[1] / "skills/geox/SKILL.md").read_bytes()
@@ -243,7 +245,7 @@ def check_collection(directory, capture, raw):
             if (len(answers) != 1 or answers[0]["tool_calls"] != 0 or answers[0]["elapsed_ms"] is None
                     or type(record["limit_reached"]) is not bool):
                 raise ValueError("invalid one-shot completion")
-            if info["version"] == 2:
+            if info["version"] in (2, 3):
                 item = answers[0]
                 collector.validate_completion(item["answer"], item["input_tokens"], item["output_tokens"])
         elif (type(record["error"]) is not str or not record["error"]

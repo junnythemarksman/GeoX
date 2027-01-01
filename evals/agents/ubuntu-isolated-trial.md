@@ -6,6 +6,16 @@ The evaluator creates the private cases; an installed local Ollama model in
 the guest receives the public skill and one task at a time. Nothing here is a
 completed trial or an M4 approval.
 
+For the follow-up to the 256-token trial, the bundled version 3 collector
+uses a **1,024-token output limit**. It keeps the public prompt, raw request
+format, model seed, temperature and 4,096-token context of the earlier run.
+Use the same model to compare this setting; sampled private cases are fresh,
+so the two scores are not a controlled comparison on identical data.
+The previous guest capture recorded `qwen2.5-coder:1.5b`, model digest
+`d7372fd828518a4d38b1eb196c673c31a85f2ed302b3d1e406c4c2d1b64a0668`
+and Ollama `0.40.26`. Check the preload output against those values; stop
+and record any difference before choosing whether to proceed.
+
 The [trial protocol](README.md#run-a-held-out-trial) and
 [collector limitations](README.md#collect-local-completions) apply. The
 task families, decision labels and H3 reference pool are public. Only the
@@ -59,7 +69,7 @@ generalization to unseen task families. Do not use an existing pilot seed.
     cd evals/agents
     python3 -B - "$MODEL" <<'PYTHON'
 import sys
-from collect_ollama import OPTIONS, api, local_digest
+from collect_ollama_1024 import OPTIONS, api, local_digest
 
 model = sys.argv[1]
 print(api("/api/version")["version"], model, local_digest(model))
@@ -126,15 +136,17 @@ If the machines differ, stop until they use the same intended revision.
 
 ## 2. Prepare the private evaluator on the current PC
 
-Work in the evaluator checkout. If dependencies are not cached, run
-`scripts/setup-duckdb.sh` and `cargo fetch --locked --target
-x86_64-unknown-linux-gnu` with network access first. The following uses a
-dedicated ignored build directory and a new private trial directory. Replace
-the DuckDB path if the verified library is in a different cache.
+Work in the evaluator checkout. If dependencies are not cached, set
+`GEOX_DEPS="$PWD/.geox-private/deps"`, then run `scripts/setup-duckdb.sh`
+and `cargo fetch --locked --target x86_64-unknown-linux-gnu` with network
+access first. The following uses a separate ignored build directory and a
+new private trial directory, preserving the earlier trial's binaries. Set
+`GEOX_DEPS` to a different absolute cache path if needed.
 
 ```bash
-export GEOX_DUCKDB_LIB_DIR="${GEOX_DEPS:-$HOME/.cache/geox-deps}/v2.0.1"
-export CARGO_TARGET_DIR="$PWD/.geox-private/evaluator-build"
+export GEOX_DEPS="${GEOX_DEPS:-$PWD/.geox-private/deps}"
+export GEOX_DUCKDB_LIB_DIR="$GEOX_DEPS/v2.0.1"
+export CARGO_TARGET_DIR="$PWD/.geox-private/evaluator-build-1024"
 export RUSTC_WRAPPER=""
 export TRIAL="$PWD/.geox-private/trials/isolated-$(date -u +%Y%m%dT%H%M%SZ)"
 (
@@ -174,7 +186,8 @@ same revision's skill and collector. The model receives these files only.
   set -euo pipefail
   mkdir "$TRIAL/public"
   cp -a "$TRIAL/packets" "$TRIAL/public/packets"
-  cp skills/geox/SKILL.md evals/agents/collect_ollama.py "$TRIAL/public/"
+  cp skills/geox/SKILL.md "$TRIAL/public/SKILL.md"
+  cp evals/agents/collect_ollama_1024.py "$TRIAL/public/collect_ollama.py"
   (cd "$TRIAL/public" && sha256sum SKILL.md collect_ollama.py packets/*.json > SHA256SUMS)
   tar -C "$TRIAL/public" -cf "$TRIAL/public.tar" SHA256SUMS SKILL.md collect_ollama.py packets
   sha256sum "$TRIAL/public.tar"
@@ -218,7 +231,7 @@ python3 -I -B collect_ollama.py packets SKILL.md capture --model "$MODEL"
 ```
 
 The collector uses fixed settings recorded in `capture/collection.json`:
-one fresh request per task, no tools, zero temperature and a 256-token
+one fresh request per task, no tools, zero temperature and a 1,024-token
 output limit. A model may hit that limit; keep and grade the partial answer.
 No repair is supplied. A failed request is retained as missing, and the
 collector exits nonzero after attempting the remaining tasks. Preserve the
@@ -247,7 +260,7 @@ using a new shell; substitute the privately recorded trial directory name:
 
 ```bash
 export TRIAL="$PWD/.geox-private/trials/REPLACE_WITH_RECORDED_DIRECTORY"
-export CARGO_TARGET_DIR="$PWD/.geox-private/evaluator-build"
+export CARGO_TARGET_DIR="$PWD/.geox-private/evaluator-build-1024"
 ```
 
 After comparing the transferred hashes, run:

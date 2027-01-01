@@ -242,6 +242,15 @@ grading. These consistency checks cannot authenticate the operator, model
 identity, measurements or separation. Keep the original private files and
 case commitment for replay. Review any metadata before sharing it.
 
+For the follow-up 1,024-token run, use the separate
+[version 3 collector](collect_ollama_1024.py) and the
+[two-machine instructions](ubuntu-isolated-trial.md). Its public bundle
+names that file `collect_ollama.py`. It retains the earlier prompt and other
+sampling options; the evaluator accepts both versions and preserves the
+original 256-token trial for replay. A new seed means private cases differ
+between runs, so changes in scores are not a paired comparison on identical
+inputs.
+
 ## What a score means
 
 The evaluator writes bounded GeoX source (8 KiB) to a fresh project and calls
