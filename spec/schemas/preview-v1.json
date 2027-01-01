@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GeoX preview, version 1",
+  "description": "The preview field of a successful geox preview --json report. Rows contain project data. Consumers must ignore additional fields.",
+  "type": "object",
+  "required": ["version", "sampling", "input_sampled", "ordered", "requested_limit", "effective_limit", "partial", "returned", "counts", "rows", "policy"],
+  "properties": {
+    "version": { "const": 1 },
+    "sampling": { "const": "output_prefix" },
+    "input_sampled": { "const": false },
+    "ordered": { "type": "boolean" },
+    "requested_limit": { "$ref": "#/$defs/positive" },
+    "effective_limit": { "$ref": "#/$defs/positive" },
+    "partial": { "type": "boolean" },
+    "returned": { "$ref": "#/$defs/count" },
+    "counts": {
+      "type": "object",
+      "required": ["input", "filtered", "invalid", "processed", "groups", "output"],
+      "properties": {
+        "input": { "$ref": "#/$defs/count" },
+        "filtered": { "$ref": "#/$defs/count" },
+        "invalid": { "const": 0 },
+        "processed": { "$ref": "#/$defs/count" },
+        "groups": { "$ref": "#/$defs/count" },
+        "output": { "$ref": "#/$defs/count" }
+      }
+    },
+    "rows": { "type": "array", "items": { "type": "object" } },
+    "policy": {
+      "type": "object",
+      "required": ["network", "write", "max_input_bytes", "max_output_rows", "timeout_ms", "max_reply_bytes", "memory_limit_bytes"],
+      "properties": {
+        "network": { "const": false },
+        "write": { "const": false },
+        "max_input_bytes": { "$ref": "#/$defs/positive" },
+        "max_output_rows": { "$ref": "#/$defs/positive" },
+        "timeout_ms": { "$ref": "#/$defs/positive" },
+        "max_reply_bytes": { "$ref": "#/$defs/positive" },
+        "memory_limit_bytes": { "$ref": "#/$defs/positive" }
+      }
+    }
+  },
+  "$defs": {
+    "count": { "type": "integer", "minimum": 0 },
+    "positive": { "type": "integer", "minimum": 1 }
+  }
+}

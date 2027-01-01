@@ -160,6 +160,7 @@ fn catalog_ids_phases_and_exits() {
         ("GX-RUN-004", Phase::Run, 6),
         ("GX-RUN-005", Phase::Run, 3),
         ("GX-RUN-006", Phase::Run, 5),
+        ("GX-RUN-007", Phase::Run, 6),
     ];
     let actual: Vec<_> = Code::ALL
         .iter()

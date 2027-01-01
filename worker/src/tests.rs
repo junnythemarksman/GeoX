@@ -1,6 +1,8 @@
 //! Tests on the real DuckDB library.
 
+mod lockdown;
 mod probe;
+mod staging;
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -90,6 +92,7 @@ fn job(path: String, declared: &[(&str, ColumnType)], sql: &str, output: &[&str]
         version: JOB_VERSION,
         input: Input { path, format },
         query: Query {
+            parameters: Vec::new(),
             input_columns: columns(declared),
             sql: sql.to_owned(),
             processed_sql: "SELECT count(*) FROM input".to_owned(),
@@ -104,6 +107,7 @@ fn job(path: String, declared: &[(&str, ColumnType)], sql: &str, output: &[&str]
         },
         max_input_bytes: u64::MAX,
         max_rows: 100_000,
+        preview_limit: None,
         memory_limit_bytes: MEMORY,
     }
 }
@@ -176,6 +180,7 @@ fn fixtures_give_the_expected_rows_and_counts() {
         let Reply::Done {
             provenance,
             rows,
+            output_rows,
             input_rows,
             processed_rows,
             groups,
@@ -188,6 +193,7 @@ fn fixtures_give_the_expected_rows_and_counts() {
             .map(|row| json!({"cell": row[0], "events": row[1]}))
             .collect();
         assert_eq!(records, expected, "{input}");
+        assert_eq!(rows.len() as u64, output_rows);
         assert_eq!((input_rows, processed_rows, groups), counts, "{input}");
         let bytes = fs::read(fixture(input)).unwrap();
         assert_eq!(provenance.input_bytes, bytes.len() as u64);
@@ -707,4 +713,126 @@ fn messages_are_short_and_hold_no_control_characters() {
     // Text of the input cannot pass for a mark of the worker.
     let quoted = Fault::from_duckdb("Invalid Input Error: CSV Error\ngeox-coordinate: x");
     assert_eq!(quoted.failure, Failure::Engine);
+}
+
+#[test]
+fn preview_retains_the_ordered_prefix_and_enforces_the_full_output_limit() {
+    let mut job = first_run("multi-cell.csv");
+    job.preview_limit = Some(1);
+    job.max_rows = 2;
+    let Reply::Done {
+        rows,
+        output_rows,
+        groups,
+        ..
+    } = run::run(&job).unwrap()
+    else {
+        panic!("expected a completed preview")
+    };
+    assert_eq!(json!(rows), json!([["822d57fffffffff", 1]]));
+    assert_eq!(output_rows, 2);
+    assert_eq!(groups, Some(2));
+    job.max_rows = 1;
+    assert_eq!(failure(&job).0, Failure::RowLimit);
+}
+
+#[test]
+fn preview_drains_late_coordinate_checks_after_several_chunks() {
+    let folder = Folder::new();
+    let mut job = first_run("pings.csv");
+    let manifest = geox::manifest::load(Path::new(&fixture("geox.toml"))).unwrap();
+    let source = "from pings |> filter is_present(lon) and is_present(lat) \
+                  |> derive pos = point(lon: lon, lat: lat)";
+    let program = geox::syntax::parser::parse(source, "main.geox").unwrap();
+    let program = geox::semantics::check(&program, &manifest, "main.geox").unwrap();
+    let ir = geox::ir::lower(&program, &manifest, "main.geox").unwrap();
+    job.query = geox::sql::compile(&ir).unwrap();
+    job.preview_limit = Some(1);
+    let valid = format!("lon,lat\n{}", "40,45\n".repeat(5000));
+    job.input.path = folder.write("pings.csv", &valid);
+    let Reply::Done {
+        rows, output_rows, ..
+    } = run::run(&job).unwrap()
+    else {
+        panic!("expected a completed preview")
+    };
+    assert_eq!(rows.len(), 1);
+    assert_eq!(output_rows, 5000);
+    folder.write("pings.csv", format!("{valid}40,91\n"));
+    assert_eq!(failure(&job).0, Failure::Coordinate);
+}
+
+#[test]
+fn bound_parameters_round_trip_through_the_job_and_duckdb() {
+    use geox::job::Parameter::*;
+    let mut job = job(
+        fixture("pings.csv"),
+        &[("lat", ColumnType::Float64)],
+        "SELECT $2, $1, $1, $3, $4, $5, $6, $7, $8, $9",
+        &[
+            "max",
+            "s",
+            "again",
+            "min",
+            "negative_zero",
+            "tiny",
+            "big",
+            "bool",
+            "empty",
+            "precise",
+        ],
+    );
+    let text = "before\0after '\" $2 ? é";
+    let precise = 122.416_294_033_786_58_f64;
+    job.query.parameters = vec![
+        String(text.into()),
+        Int64(i64::MAX),
+        Int64(i64::MIN),
+        Float64(-0.0),
+        Float64(f64::from_bits(1)),
+        Float64(f64::MAX),
+        Bool(false),
+        String("".into()),
+        Float64(precise),
+    ];
+    let bytes = serde_json::to_vec(&job).unwrap();
+    let decoded = read_job(bytes.as_slice()).unwrap();
+    let result = rows(&decoded).unwrap();
+    let row = &result[0];
+    assert_eq!(row[0], i64::MAX);
+    assert_eq!(row[1], text);
+    assert_eq!(row[2], text);
+    assert_eq!(row[3], i64::MIN);
+    for (index, number) in [
+        (4, -0.0),
+        (5, f64::from_bits(1)),
+        (6, f64::MAX),
+        (9, precise),
+    ] {
+        assert_eq!(row[index].as_f64().unwrap().to_bits(), number.to_bits());
+    }
+    assert_eq!(row[7], false);
+    assert_eq!(row[8], "");
+}
+
+#[test]
+fn a_missing_or_extra_parameter_fails_without_echoing_its_value() {
+    use geox::job::Parameter;
+    let mut job = job(
+        fixture("pings.csv"),
+        &[("lat", ColumnType::Float64)],
+        "SELECT $1, $2",
+        &["a", "b"],
+    );
+    for count in [1, 3] {
+        job.query.parameters = (0..count)
+            .map(|_| Parameter::String("sensitive".into()))
+            .collect();
+        let (kind, reason) = failure(&job);
+        assert_eq!(kind, Failure::Engine);
+        assert!(reason.contains("parameter count") && !reason.contains("sensitive"));
+    }
+    job.query.parameters = vec![Parameter::Int64(1), Parameter::Bool(true)];
+    job.query.processed_sql = "SELECT count(*) FROM input WHERE $1 = $2 AND $3".into();
+    assert_eq!(failure(&job).0, Failure::Engine);
 }

@@ -124,7 +124,9 @@ fn show_describes_every_builtin() {
         assert_eq!(output.status.code(), Some(0));
         let text = String::from_utf8(output.stdout).unwrap();
         assert!(text.starts_with(&builtin.signature()));
-        assert!(text.contains("This build cannot run GeoX programs."));
+        let status = report["docs"]["status"].as_str().unwrap();
+        assert!(status.contains("`geox run` requires a matching local `geox-worker`"));
+        assert!(text.trim_end().ends_with(status));
         for code in builtin.diagnostics {
             assert!(text.contains(code.code.as_str()));
         }

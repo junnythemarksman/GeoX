@@ -12,7 +12,8 @@ use crate::cli::Success;
 /// Version of the `docs` field.
 const DOCS_VERSION: u32 = 1;
 
-const STATUS: &str = "This describes the language contract. This build cannot run GeoX programs.";
+const STATUS: &str = "`geox check` and `geox plan` work without a worker. \
+                      `geox run` requires a matching local `geox-worker`.";
 
 /// Lists the builtins that match `query`. Finding none is not an error.
 pub fn search_command(query: &str) -> Success {

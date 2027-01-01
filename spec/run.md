@@ -2,6 +2,25 @@
 
 `geox run main.geox --output out/result.json --json` writes the records to the output file and prints one [diagnostics report](schemas/diagnostics-v1.json) on stdout. A successful report includes `counts` and `run`. The latter is the [version 1 run manifest](schemas/run-v1.json). Save the report to keep the manifest. GeoX creates no second file. If validation, execution or publication fails, the error report omits both fields and any existing result remains unchanged.
 
+## Cancellation
+
+On Linux, press Ctrl+C or send `SIGINT` or `SIGTERM` to the CLI while a run or
+[preview](preview.md) executes. After static checks and worker discovery, the
+CLI listens for cancellation. A canceled command stops and waits for its worker,
+reports `GX-RUN-007` and exits with 6. The error report omits result records,
+counts and the run manifest. A worker timeout still reports `GX-RUN-004`.
+
+The parent checks for cancellation while waiting for the worker. A file
+operation already in progress can delay the response. For a run, the last
+check comes after staging and syncing the temporary file, immediately before
+the rename. If canceled there, GeoX discards the temporary file and keeps the
+prior output. After that check, the rename proceeds and its outcome stands.
+For a preview, the last check comes before returning the validated rows to
+the CLI for display. A later signal cannot retract a result.
+
+Forced termination such as `SIGKILL` bypasses this cleanup. See the
+[limits of worker isolation](../docs/worker-lockdown.md#operating-system-isolation).
+
 ## What a run records
 
 All hashes start with `sha256:` and have 64 lowercase hexadecimal digits. Each hash covers a different value.

@@ -2,8 +2,9 @@
 //!
 //! Each node except a sort becomes one common table expression, named like the
 //! node (`n1`). A field is a column named by its ID (`f1`), and a point is the
-//! two columns `f1_lon` and `f1_lat`. No name of the program or the manifest
-//! enters the SQL, and [`string`] is the only place that writes program text.
+//! two columns `f1_lon` and `f1_lat`. Names and literals stay outside the SQL.
+//! Each literal gets one typed parameter, even when a coordinate expression
+//! is used again in the validation branches.
 //!
 //! DuckDB may drop an unused column, evaluate an expression on rows that an
 //! earlier filter removes and reorder the operands of `AND`. A check inside
@@ -20,7 +21,7 @@ use crate::ir::{
     Argument, Expr, ExprKind, FieldRef, Ir, Literal, Node, Operation, OutputField, Range, SortKey,
     Unspecified,
 };
-use crate::job::{Column, ColumnType, OutputColumn, Query};
+use crate::job::{Column, ColumnType, OutputColumn, Parameter, Query};
 use crate::registry::{BuiltinId, BUILTINS};
 use crate::semantics::{CompareOp, SortDirection, Type};
 
@@ -68,6 +69,7 @@ pub fn compile(ir: &Ir) -> Result<Query, Refusal> {
         sql: compiler.result(output),
         processed_sql: compiler.count(processed),
         groups_sql: groups.map(|groups| compiler.count(groups)),
+        parameters: compiler.parameters,
         output: output
             .iter()
             .map(|field| OutputColumn {
@@ -95,6 +97,8 @@ fn input_column(field: &OutputField) -> Column {
 struct Compiler<'a> {
     /// The name and the query of each common table expression, in order.
     relations: Vec<(String, String)>,
+    /// Appended in relation order so every count uses a contiguous prefix.
+    parameters: Vec<Parameter>,
     /// Queries that return no row, or fail when the data breaks a rule.
     checks: Vec<String>,
     /// How many relations stand before the first aggregation.
@@ -105,7 +109,10 @@ struct Compiler<'a> {
 
 impl<'a> Compiler<'a> {
     fn node(&mut self, node: &'a Node) {
-        let mut ranges = Vec::new();
+        let mut expressions = Expressions {
+            parameters: &mut self.parameters,
+            ranges: Vec::new(),
+        };
         let input = self.relations.last().map(|(name, _)| name.clone());
         let input = input.unwrap_or_default();
         let query = match &node.operation {
@@ -116,12 +123,12 @@ impl<'a> Compiler<'a> {
                 format!("SELECT {columns} FROM input AS t({columns})")
             }
             Operation::Filter { predicate } => {
-                let predicate = scalar(predicate, &mut ranges);
+                let predicate = expressions.scalar(predicate);
                 let columns = columns(node.output.iter());
                 format!("SELECT {columns} FROM {input} WHERE {predicate}")
             }
             Operation::Derive { field, value } => {
-                let value = match expression(value, &mut ranges) {
+                let value = match expressions.expression(value) {
                     Value::Scalar(value) => format!("{value} AS {}", field.id),
                     Value::Point { lon, lat } => {
                         format!("{lon} AS {0}_lon, {lat} AS {0}_lat", field.id)
@@ -138,7 +145,7 @@ impl<'a> Compiler<'a> {
                 let keys = columns(node.output.iter().take(keys.len()));
                 let mut query = format!("SELECT {keys}");
                 for aggregate in aggregates {
-                    let value = scalar(&aggregate.value, &mut ranges);
+                    let value = expressions.scalar(&aggregate.value);
                     write!(query, ", {value} AS {}", aggregate.field.id).unwrap();
                 }
                 write!(query, " FROM {input} GROUP BY {keys}").unwrap();
@@ -150,8 +157,9 @@ impl<'a> Compiler<'a> {
                 return;
             }
         };
-        if !ranges.is_empty() {
-            self.check(&largest(&ranges), &input);
+        if !expressions.ranges.is_empty() {
+            let checks = largest(&expressions.ranges);
+            self.check(&checks, &input);
         }
         self.relations.push((node.id.to_string(), query));
         if matches!(node.operation, Operation::Scan { .. }) {
@@ -270,126 +278,119 @@ fn value_of(field: &FieldRef, ty: Type) -> Value {
     }
 }
 
-fn scalar(expr: &Expr, ranges: &mut Vec<String>) -> String {
-    match expression(expr, ranges) {
-        Value::Scalar(value) => value,
-        Value::Point { .. } => unreachable!("only is_present and h3 take a point"),
+/// Expressions in one relation share the parameter list with all preceding
+/// relations, but checks apply only to the rows reaching this one.
+struct Expressions<'a> {
+    parameters: &'a mut Vec<Parameter>,
+    ranges: Vec<String>,
+}
+
+impl Expressions<'_> {
+    fn literal(&mut self, value: &Literal) -> String {
+        let (parameter, ty) = match value {
+            Literal::Bool(v) => (Parameter::Bool(*v), "BOOLEAN"),
+            Literal::Int64(v) => (Parameter::Int64(*v), "BIGINT"),
+            Literal::Float64(v) => (Parameter::Float64(*v), "DOUBLE"),
+            Literal::String(v) => (Parameter::String(v.clone()), "VARCHAR"),
+        };
+        self.parameters.push(parameter);
+        // Tell the planner the type even before the values are bound.
+        format!("CAST(${} AS {ty})", self.parameters.len())
     }
-}
 
-/// Adds the checks that the run needs to `ranges`. The SQL has the exact type
-/// of `expr`, because DuckDB would give a small integer the type INTEGER and a
-/// decimal the type DECIMAL.
-fn expression(expr: &Expr, ranges: &mut Vec<String>) -> Value {
-    Value::Scalar(match &expr.kind {
-        ExprKind::Literal { value } => literal(value),
-        ExprKind::Field(field) => return value_of(field, expr.ty),
-        ExprKind::Call { function, args } => return call(function, args, ranges),
-        ExprKind::Negate { value } => format!("(-{})", scalar(value, ranges)),
-        ExprKind::Not { value } => format!("(NOT {})", scalar(value, ranges)),
-        ExprKind::Compare {
-            comparison,
-            left,
-            right,
-        } => {
-            let operator = match comparison {
-                CompareOp::Eq => "=",
-                CompareOp::NotEq => "<>",
-                CompareOp::Lt => "<",
-                CompareOp::LtEq => "<=",
-                CompareOp::Gt => ">",
-                CompareOp::GtEq => ">=",
-            };
-            let left = scalar(left, ranges);
-            format!("({left} {operator} {})", scalar(right, ranges))
+    fn scalar(&mut self, expr: &Expr) -> String {
+        match self.expression(expr) {
+            Value::Scalar(value) => value,
+            Value::Point { .. } => unreachable!("only is_present and h3 take a point"),
         }
-        ExprKind::And { operands } => joined(operands, " AND ", ranges),
-        ExprKind::Or { operands } => joined(operands, " OR ", ranges),
-        // DuckDB gives an error on overflow and an infinity for 1.0 / 0.0.
-        // Neither is a rule of the language, so there is nothing to generate.
-        ExprKind::Arithmetic { .. } => {
-            unreachable!("lowering marks all arithmetic as unspecified")
-        }
-    })
-}
+    }
 
-fn joined(operands: &[Expr], operator: &str, ranges: &mut Vec<String>) -> String {
-    let operands: Vec<String> = operands.iter().map(|o| scalar(o, ranges)).collect();
-    format!("({})", operands.join(operator))
-}
-
-fn call(function: &str, args: &[Argument], ranges: &mut Vec<String>) -> Value {
-    let builtin = BUILTINS.iter().find(|b| b.operator_id == function);
-    let id = builtin.expect("the registry holds every function").id;
-    Value::Scalar(match (id, args) {
-        (BuiltinId::IsPresent, [value]) => match expression(&value.value, ranges) {
-            Value::Scalar(value) => format!("({value} IS NOT NULL)"),
-            Value::Point { .. } => "TRUE".into(),
-        },
-        (BuiltinId::Point, [lon, lat]) => {
-            return Value::Point {
-                lon: coordinate(lon, ranges),
-                lat: coordinate(lat, ranges),
+    /// Collects any coordinate checks for this relation.
+    fn expression(&mut self, expr: &Expr) -> Value {
+        Value::Scalar(match &expr.kind {
+            ExprKind::Literal { value } => self.literal(value),
+            ExprKind::Field(field) => return value_of(field, expr.ty),
+            ExprKind::Call { function, args } => return self.call(function, args),
+            ExprKind::Negate { value } => format!("(-{})", self.scalar(value)),
+            ExprKind::Not { value } => format!("(NOT {})", self.scalar(value)),
+            ExprKind::Compare {
+                comparison,
+                left,
+                right,
+            } => {
+                let operator = match comparison {
+                    CompareOp::Eq => "=",
+                    CompareOp::NotEq => "<>",
+                    CompareOp::Lt => "<",
+                    CompareOp::LtEq => "<=",
+                    CompareOp::Gt => ">",
+                    CompareOp::GtEq => ">=",
+                };
+                let left = self.scalar(left);
+                format!("({left} {operator} {})", self.scalar(right))
             }
-        }
-        (BuiltinId::H3, [position, resolution]) => {
-            let Value::Point { lon, lat } = expression(&position.value, ranges) else {
-                unreachable!("h3 takes a point")
-            };
-            let resolution = scalar(&resolution.value, ranges);
-            format!("geox_h3({lat}, {lon}, CAST({resolution} AS INTEGER))")
-        }
-        (BuiltinId::Count, []) => "count(*)".into(),
-        _ => unreachable!("each call has the arguments of its builtin"),
-    })
-}
+            ExprKind::And { operands } => self.joined(operands, " AND "),
+            ExprKind::Or { operands } => self.joined(operands, " OR "),
+            // DuckDB gives an error on overflow and an infinity for 1.0 / 0.0.
+            // Neither is a rule of the language, so there is nothing to generate.
+            ExprKind::Arithmetic { .. } => {
+                unreachable!("lowering marks all arithmetic as unspecified")
+            }
+        })
+    }
 
-/// A DOUBLE, or null when the value is outside its range. The range holds only
-/// integers that DOUBLE represents exactly, and rounding keeps the order, so an
-/// Int64 is inside before the conversion exactly when it is inside after it.
-fn coordinate(argument: &Argument, ranges: &mut Vec<String>) -> String {
-    let value = format!("CAST({} AS DOUBLE)", scalar(&argument.value, ranges));
-    let Some(range) = argument.runtime_range else {
-        return value;
-    };
-    assert_eq!(range.min, -range.max, "geox_degrees takes one bound");
-    ranges.push(format!("geox_degrees({value}, {}e0)", range.max));
-    // DuckDB sorts NaN above every number, so NaN is outside too.
-    let Range { min, max } = range;
-    format!("(CASE WHEN {value} BETWEEN {min}e0 AND {max}e0 THEN {value} END)")
+    fn joined(&mut self, operands: &[Expr], operator: &str) -> String {
+        let operands: Vec<String> = operands.iter().map(|o| self.scalar(o)).collect();
+        format!("({})", operands.join(operator))
+    }
+
+    fn call(&mut self, function: &str, args: &[Argument]) -> Value {
+        let builtin = BUILTINS.iter().find(|b| b.operator_id == function);
+        let id = builtin.expect("the registry holds every function").id;
+        Value::Scalar(match (id, args) {
+            (BuiltinId::IsPresent, [value]) => match self.expression(&value.value) {
+                Value::Scalar(value) => format!("({value} IS NOT NULL)"),
+                // Keep both coordinates in the statement, including their
+                // parameters, even though a valid point is always present.
+                Value::Point { lon, lat } => format!("({lon} IS NOT NULL AND {lat} IS NOT NULL)"),
+            },
+            (BuiltinId::Point, [lon, lat]) => {
+                return Value::Point {
+                    lon: self.coordinate(lon),
+                    lat: self.coordinate(lat),
+                }
+            }
+            (BuiltinId::H3, [position, resolution]) => {
+                let Value::Point { lon, lat } = self.expression(&position.value) else {
+                    unreachable!("h3 takes a point")
+                };
+                let resolution = self.scalar(&resolution.value);
+                format!("geox_h3({lat}, {lon}, CAST({resolution} AS INTEGER))")
+            }
+            (BuiltinId::Count, []) => "count(*)".into(),
+            _ => unreachable!("each call has the arguments of its builtin"),
+        })
+    }
+
+    /// A DOUBLE, or null when the value is outside its range. The range holds only
+    /// integers that DOUBLE represents exactly, and rounding keeps the order, so an
+    /// Int64 is inside before the conversion exactly when it is inside after it.
+    fn coordinate(&mut self, argument: &Argument) -> String {
+        let value = format!("CAST({} AS DOUBLE)", self.scalar(&argument.value));
+        let Some(range) = argument.runtime_range else {
+            return value;
+        };
+        assert_eq!(range.min, -range.max, "geox_degrees takes one bound");
+        self.ranges
+            .push(format!("geox_degrees({value}, {}e0)", range.max));
+        // DuckDB sorts NaN above every number, so NaN is outside too.
+        let Range { min, max } = range;
+        format!("(CASE WHEN {value} BETWEEN {min}e0 AND {max}e0 THEN {value} END)")
+    }
 }
 
 /// The largest result of the checks over all rows. It skips nulls.
 fn largest(ranges: &[String]) -> String {
     let each: Vec<String> = ranges.iter().map(|r| format!("max({r})")).collect();
     format!("greatest({})", each.join(", "))
-}
-
-fn literal(value: &Literal) -> String {
-    match value {
-        Literal::Bool(true) => "TRUE".into(),
-        Literal::Bool(false) => "FALSE".into(),
-        Literal::Int64(value) => format!("CAST({value} AS BIGINT)"),
-        // The exponent makes it a DOUBLE at once. Without it DuckDB would read
-        // a DECIMAL. Rust writes digits that round to the same value.
-        Literal::Float64(value) => {
-            assert!(value.is_finite(), "a literal is finite");
-            format!("CAST({value:e} AS DOUBLE)")
-        }
-        Literal::String(value) => string(value),
-    }
-}
-
-/// A VARCHAR with exactly the bytes of `value`. Anything but printable ASCII is
-/// written in hexadecimal. A NUL would end the SQL early, and DuckDB rewrites
-/// some Unicode spaces in SQL text.
-fn string(value: &str) -> String {
-    if value.bytes().all(|byte| matches!(byte, b' '..=b'~')) {
-        return format!("'{}'", value.replace('\'', "''"));
-    }
-    let mut sql = String::from("decode(from_hex('");
-    for byte in value.bytes() {
-        write!(sql, "{byte:02x}").unwrap();
-    }
-    sql + "'))"
 }

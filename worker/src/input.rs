@@ -9,7 +9,7 @@ use std::os::fd::AsRawFd;
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
-use geox::job::{Column, ColumnType, Failure, Input, InputFormat};
+use geox::job::{Column, ColumnType, Failure, Input, InputFormat, Parameter};
 
 use crate::engine::Engine;
 use crate::fault::{Fault, Outcome, SCHEMA_MARK};
@@ -31,11 +31,12 @@ pub fn load(
     // DuckDB opens the file through its descriptor. It therefore reads the file
     // that was checked, and no character of the path can act as a pattern.
     let path = format!("/proc/self/fd/{}", file.as_raw_fd());
+    let mut parameters = Vec::new();
     let select = match input.format {
-        InputFormat::Csv => csv_select(&file, &path, columns)?,
+        InputFormat::Csv => csv_select(&file, &path, columns, &mut parameters)?,
         InputFormat::Parquet => parquet_select(engine, &path, columns)?,
     };
-    engine.execute(&format!("CREATE TABLE input AS {select}"))?;
+    engine.execute_bound(&format!("CREATE TABLE input AS {select}"), &parameters)?;
     fingerprint(&mut file, &initial)
 }
 
@@ -58,12 +59,14 @@ fn fingerprint(file: &mut File, initial: &fs::Metadata) -> Outcome<(u64, String)
 
 fn open(path: &str, max_input_bytes: u64) -> Outcome<(File, fs::Metadata)> {
     let failed = |error| Fault::engine(format!("cannot open the input: {error}"));
-    // The first check keeps the open from waiting on a pipe. The later checks
-    // apply to the file that was opened.
-    let regular = fs::metadata(path).map_err(failed)?.is_file();
+    // Reject an existing pipe before open can wait for a writer. A concurrent
+    // replacement can still block the open until the parent stops this worker.
+    if !fs::metadata(path).map_err(failed)?.is_file() {
+        return Err(Fault::engine("the input is not a regular file"));
+    }
     let file = File::open(path).map_err(failed)?;
     let metadata = file.metadata().map_err(failed)?;
-    if !regular || !metadata.is_file() {
+    if !metadata.is_file() {
         return Err(Fault::engine("the input is not a regular file"));
     }
     let opened = fs::read_link(format!("/proc/self/fd/{}", file.as_raw_fd())).map_err(failed)?;
@@ -111,13 +114,18 @@ fn first_repeated(names: &[String]) -> Option<&String> {
 
 /// Every option is explicit, so DuckDB guesses nothing about the file. It reads
 /// all fields as text under generated names, and `csv_value` converts them.
-fn csv_select(file: &File, path: &str, columns: &[Column]) -> Outcome<String> {
+fn csv_select(
+    file: &File,
+    path: &str,
+    columns: &[Column],
+    parameters: &mut Vec<Parameter>,
+) -> Outcome<String> {
     let header = csv_header(file)?;
     let positions = locate(&header, columns)?;
     let values: Vec<_> = (1..)
         .zip(positions.iter().zip(columns))
         .map(|(number, (position, column))| {
-            let value = csv_value(&format!("field{position}"), column);
+            let value = csv_value(&format!("field{position}"), column, parameters);
             format!("{value} AS c{number}")
         })
         .collect();
@@ -137,7 +145,7 @@ fn csv_select(file: &File, path: &str, columns: &[Column]) -> Outcome<String> {
 /// Converts one text field. DuckDB alone would round '1.5' to an integer and
 /// take 'yes' and '1' as booleans, so a pattern decides what a value may look
 /// like before the cast.
-fn csv_value(field: &str, column: &Column) -> String {
+fn csv_value(field: &str, column: &Column, parameters: &mut Vec<Parameter>) -> String {
     let (name, value) = match column.ty {
         ColumnType::String => return field.to_owned(),
         ColumnType::Bool => (
@@ -164,14 +172,16 @@ fn csv_value(field: &str, column: &Column) -> String {
             ),
         ),
     };
-    let message = literal(&format!(
+    // The error message can contain an arbitrary name from the job.
+    parameters.push(Parameter::String(format!(
         "{SCHEMA_MARK}the column {:?} is declared as {name} but holds the value ",
         column.name
-    ));
+    )));
+    let index = parameters.len();
     // An empty field is null. Quotes do not change that, except for a String.
     format!(
         "CASE WHEN {field} IS NULL OR {field} = '' THEN NULL \
-         ELSE coalesce({value}, error({message} || left({field}, 100))) END"
+         ELSE coalesce({value}, error(CAST(${index} AS VARCHAR) || left({field}, 100))) END"
     )
 }
 
@@ -248,7 +258,7 @@ fn parquet_select(engine: &Engine, path: &str, columns: &[Column]) -> Outcome<St
     // DuckDB renames columns that differ only in case but keeps their order.
     let described = texts(
         engine,
-        &format!("SELECT column_name, column_type FROM (DESCRIBE SELECT * FROM {source})"),
+        &format!("SELECT column_type FROM (DESCRIBE SELECT * FROM {source})"),
     )?;
     if described.len() != header.len() {
         return Err(Fault::engine(
@@ -257,7 +267,7 @@ fn parquet_select(engine: &Engine, path: &str, columns: &[Column]) -> Outcome<St
     }
     let mut values = Vec::new();
     for (number, (position, column)) in (1..).zip(positions.into_iter().zip(columns)) {
-        let [name, found] = &described[position][..] else {
+        let [found] = &described[position][..] else {
             return Err(Fault::engine("DuckDB described a column in an unknown way"));
         };
         let (wanted, target) = match column.ty {
@@ -272,12 +282,16 @@ fn parquet_select(engine: &Engine, path: &str, columns: &[Column]) -> Outcome<St
                 column.name
             )));
         }
-        values.push(format!(
-            "CAST({} AS {target}) AS c{number}",
-            identifier(name)
-        ));
+        values.push(format!("CAST(field{position} AS {target}) AS c{number}"));
     }
-    Ok(format!("SELECT {} FROM {source}", values.join(", ")))
+    // Rename every column by position, including undeclared ones. This keeps
+    // names returned by the reader out of SQL, even if DuckDB changed them.
+    let aliases: Vec<_> = (0..header.len()).map(|i| format!("field{i}")).collect();
+    Ok(format!(
+        "SELECT {} FROM {source} AS src({})",
+        values.join(", "),
+        aliases.join(", ")
+    ))
 }
 
 /// Whether every value of a DuckDB type has an equal value of the declared type.
@@ -338,10 +352,21 @@ fn texts(engine: &Engine, sql: &str) -> Outcome<Vec<Vec<String>>> {
     Ok(found)
 }
 
-fn identifier(name: &str) -> String {
-    format!("\"{}\"", name.replace('"', "\"\""))
-}
-
-fn literal(text: &str) -> String {
-    format!("'{}'", text.replace('\'', "''"))
+#[test]
+fn changing_a_csv_name_changes_only_the_bound_message() {
+    let compile = |name: &str| {
+        let column = Column {
+            name: name.into(),
+            ty: ColumnType::Int64,
+        };
+        let mut parameters = Vec::new();
+        let sql = csv_value("field0", &column, &mut parameters);
+        (sql, parameters)
+    };
+    let (first, ordinary) = compile("lon");
+    let (second, unusual) = compile("quoted ' field $2 \0 変数");
+    assert_eq!(first, second);
+    assert!(second.contains("CAST($1 AS VARCHAR)"));
+    assert_eq!(unusual.len(), 1);
+    assert_ne!(ordinary, unusual);
 }

@@ -1,4 +1,4 @@
-//! What `geox run` sends to the worker program and what comes back.
+//! What `geox run` and `geox preview` send to the worker and what comes back.
 //!
 //! The parent writes one [`Job`] as JSON to the worker's standard input and
 //! closes it. The worker writes one [`Reply`] as JSON to standard output and
@@ -21,7 +21,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-pub const JOB_VERSION: u32 = 2;
+pub const JOB_VERSION: u32 = 4;
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Job {
@@ -32,6 +32,9 @@ pub struct Job {
     pub max_input_bytes: u64,
     /// More result rows than this is [`Failure::RowLimit`].
     pub max_rows: u64,
+    /// A preview retains only the first N rows. It still checks the complete
+    /// result against `max_rows` and all data contracts.
+    pub preview_limit: Option<u64>,
     pub memory_limit_bytes: u64,
 }
 
@@ -48,11 +51,24 @@ pub enum InputFormat {
     Parquet,
 }
 
+/// Literal values travel separately from the SQL. Type tags distinguish
+/// integers from floats even when both represent a whole number.
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+pub enum Parameter {
+    Bool(bool),
+    Int64(i64),
+    Float64(f64),
+    String(String),
+}
+
 /// The SQL of one program. It depends on the program and not on any data.
-#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
 pub struct Query {
     /// The declared dataset fields. The input may hold them in any order.
     pub input_columns: Vec<Column>,
+    /// In IR traversal order, numbered from $1. The result uses all of them.
+    /// Each count uses the prefix belonging to its common table expressions.
+    pub parameters: Vec<Parameter>,
     /// The result. Its columns are BIGINT, DOUBLE, BOOLEAN or VARCHAR only.
     pub sql: String,
     /// One BIGINT: the input rows that pass every filter before the first
@@ -101,6 +117,8 @@ pub enum Reply {
         provenance: Provenance,
         /// One array per row, in the order of [`Query::output`].
         rows: Vec<Vec<Value>>,
+        /// Full result cardinality, including rows omitted from a preview.
+        output_rows: u64,
         input_rows: u64,
         processed_rows: u64,
         groups: Option<u64>,

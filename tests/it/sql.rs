@@ -1,7 +1,7 @@
 //! The SQL of a program, checked as text. No test runs DuckDB.
 
 use geox::ir::{ExprKind, Ir, Literal, Operation, Unspecified};
-use geox::job::{Column, ColumnType, OutputColumn, Query};
+use geox::job::{Column, ColumnType, OutputColumn, Parameter, Query};
 use geox::sql::compile;
 
 use crate::plan::{ir, manifest, manifest_text, SCHEMA};
@@ -41,6 +41,7 @@ fn fixture() {
     let source = include_str!("../../fixtures/first-run/main.geox");
     let query = compile(&ir(&manifest("sql-fixture", text), source)).unwrap();
 
+    assert_eq!(query.parameters, [Parameter::Int64(2)]);
     let to_cells = "WITH n1 AS (SELECT f1, f2 FROM input AS t(f1, f2)), \
         n2 AS (SELECT f1, f2 FROM n1 WHERE ((f1 IS NOT NULL) AND (f2 IS NOT NULL))), \
         n3 AS (SELECT *, \
@@ -49,7 +50,7 @@ fn fixture() {
         (CASE WHEN CAST(f2 AS DOUBLE) BETWEEN -90e0 AND 90e0 \
         THEN CAST(f2 AS DOUBLE) END) AS f3_lat FROM n2), \
         n4 AS (SELECT *, \
-        geox_h3(f3_lat, f3_lon, CAST(CAST(2 AS BIGINT) AS INTEGER)) AS f4 FROM n3)";
+        geox_h3(f3_lat, f3_lon, CAST(CAST($1 AS BIGINT) AS INTEGER)) AS f4 FROM n3)";
     let groups = "n5 AS (SELECT f4, count(*) AS f5 FROM n4 GROUP BY f4)";
     assert_eq!(
         query.sql,
@@ -141,19 +142,28 @@ fn no_name_enters_the_sql() {
 }
 
 #[test]
-fn strings() {
-    for (index, (literal, sql)) in [
-        (r#""""#, "''"),
-        (r#""a b~""#, "'a b~'"),
-        (r#""'; DROP TABLE input; --""#, "'''; DROP TABLE input; --'"),
-        (r#""\\' $1 ? \"""#, r#"'\'' $1 ? "'"#),
-        (r#""a\n'""#, "decode(from_hex('610a27'))"),
-        ("\"\u{a0}é\"", "decode(from_hex('c2a0c3a9'))"),
+fn strings_always_travel_outside_the_statement() {
+    let mut statements = None;
+    for (index, (literal, value)) in [
+        (r#""""#, ""),
+        (r#""a b~""#, "a b~"),
+        (r#""'; DROP TABLE input; --""#, "'; DROP TABLE input; --"),
+        (r#""\\' $1 ? \"""#, "\\' $1 ? \""),
+        (r#""a\n'""#, "a\n'"),
+        ("\"\u{a0}é\"", "\u{a0}é"),
     ]
     .into_iter()
     .enumerate()
     {
-        assert_eq!(derived(&format!("sql-strings-{index}"), literal), sql);
+        let source = format!("from d |> filter s == {literal} |> summarize n = count() by i");
+        let query = query(&format!("sql-strings-{index}"), &source);
+        assert_eq!(query.parameters, [Parameter::String(value.into())]);
+        let sql = [query.sql, query.processed_sql, query.groups_sql.unwrap()];
+        for statement in &sql {
+            assert!(statement.contains("(f4 = CAST($1 AS VARCHAR))"));
+        }
+        // Different literal values leave all three SQL texts identical.
+        assert_eq!(statements.get_or_insert_with(|| sql.clone()), &sql);
     }
 }
 
@@ -166,35 +176,69 @@ fn a_nul_does_not_end_the_sql() {
     value.kind = ExprKind::Literal {
         value: Literal::String("a\0b".into()),
     };
-    let sql = compile(&ir).unwrap().sql;
-    assert!(!sql.contains('\0'));
-    assert!(relation(&sql, "n2").contains("decode(from_hex('610062'))"));
+    let query = compile(&ir).unwrap();
+    assert!(!query.sql.contains('\0'));
+    assert!(relation(&query.sql, "n2").contains("CAST($1 AS VARCHAR)"));
+    assert_eq!(query.parameters, [Parameter::String("a\0b".into())]);
 }
 
 // Expressions.
 
 #[test]
 fn literals_have_their_exact_type() {
-    for (index, (literal, sql)) in [
-        ("true", "TRUE"),
-        ("5", "CAST(5 AS BIGINT)"),
-        (
-            "-9223372036854775807 - 1",
-            "CAST(-9223372036854775808 AS BIGINT)",
-        ),
-        ("0.1", "CAST(1e-1 AS DOUBLE)"),
-        ("-0.0", "CAST(-0e0 AS DOUBLE)"),
-        ("5e-324", "CAST(5e-324 AS DOUBLE)"),
-        (
-            "1.7976931348623157e308",
-            "CAST(1.7976931348623157e308 AS DOUBLE)",
-        ),
+    use Parameter::*;
+    for (index, (literal, ty, parameter)) in [
+        ("true", "BOOLEAN", Bool(true)),
+        ("5", "BIGINT", Int64(5)),
+        ("-9223372036854775807 - 1", "BIGINT", Int64(i64::MIN)),
+        ("0.1", "DOUBLE", Float64(0.1)),
+        ("-0.0", "DOUBLE", Float64(-0.0)),
+        ("5e-324", "DOUBLE", Float64(f64::from_bits(1))),
+        ("1.7976931348623157e308", "DOUBLE", Float64(f64::MAX)),
     ]
     .into_iter()
     .enumerate()
     {
-        assert_eq!(derived(&format!("sql-literals-{index}"), literal), sql);
+        let query = query(
+            &format!("sql-literals-{index}"),
+            &format!("from d |> derive x = {literal}"),
+        );
+        assert!(relation(&query.sql, "n2").contains(&format!("CAST($1 AS {ty})")));
+        if let Float64(expected) = parameter {
+            let Float64(actual) = query.parameters[0] else {
+                panic!("expected a float")
+            };
+            assert_eq!(actual.to_bits(), expected.to_bits());
+        }
+        assert_eq!(query.parameters, [parameter]);
     }
+}
+
+#[test]
+fn counts_bind_only_the_prefix_before_a_late_filter() {
+    let source = "from d |> filter i > 123456 |> summarize n = count() by i \
+                  |> filter n > 654321 |> derive label = \"test text\"";
+    let compiled = query("sql-param-counts", source);
+    assert_eq!(
+        compiled.parameters,
+        [
+            Parameter::Int64(123456),
+            Parameter::Int64(654321),
+            Parameter::String("test text".into())
+        ]
+    );
+    assert_eq!(compiled, query("sql-param-repeat", source));
+    for sql in [
+        &compiled.sql,
+        &compiled.processed_sql,
+        compiled.groups_sql.as_ref().unwrap(),
+    ] {
+        assert!(sql.contains("$1"));
+        assert!(!sql.contains("123456") && !sql.contains("654321") && !sql.contains("test text"));
+    }
+    assert!(compiled.sql.contains("$2") && compiled.sql.contains("$3"));
+    assert!(!compiled.processed_sql.contains("$2"));
+    assert!(!compiled.groups_sql.unwrap().contains("$2"));
 }
 
 #[test]
@@ -204,13 +248,14 @@ fn operators() {
         ("not (b or b and b)", "(NOT (f1 OR (f1 AND f1)))"),
         ("(b or b) and not b", "((f1 OR f1) AND (NOT f1))"),
         ("(i == i) != b", "((f2 = f2) <> f1)"),
-        ("s == \"a\"", "(f4 = 'a')"),
+        ("s == \"a\"", "(f4 = CAST($1 AS VARCHAR))"),
         ("i < i", "(f2 < f2)"),
         ("i <= i", "(f2 <= f2)"),
         ("i > i", "(f2 > f2)"),
         ("i >= i", "(f2 >= f2)"),
         ("is_present(sn)", "(f8 IS NOT NULL)"),
-        ("is_present(point(0, 0))", "TRUE"),
+        ("is_present(point(0, 0))",
+          "(CAST(CAST($1 AS BIGINT) AS DOUBLE) IS NOT NULL AND CAST(CAST($2 AS BIGINT) AS DOUBLE) IS NOT NULL)"),
     ]
     .into_iter()
     .enumerate()
@@ -241,10 +286,9 @@ fn a_check_inside_a_condition_covers_every_row() {
         "sql-check-filter",
         "from d |> filter b and is_present(point(f, f))",
     );
-    assert_eq!(
-        relation(&query.sql, "n2"),
-        "SELECT f1, f2, f3, f4, f5, f6, f7, f8 FROM n1 WHERE (f1 AND TRUE)"
-    );
+    let filter = relation(&query.sql, "n2");
+    assert!(filter.contains("FROM n1 WHERE (f1 AND ("));
+    assert_eq!(filter.matches("IS NOT NULL").count(), 2);
     assert!(query
         .sql
         .contains("max(geox_degrees(CAST(f3 AS DOUBLE), 90e0))) AS v FROM n1)"));

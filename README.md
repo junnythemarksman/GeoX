@@ -1,6 +1,6 @@
 # GeoX
 
-GeoX is a proposed declarative language for spatial programs written by AI agents and people. It is at an early stage. The `geox` command-line program formats, checks, plans and runs GeoX source files and shows the documentation of the builtin functions. It runs programs on a local DuckDB engine. The language, the types and the commands can still change.
+GeoX is a proposed declarative language for spatial programs written by AI agents and people. It is at an early stage. The `geox` command-line program formats, checks, plans, previews and runs GeoX source files and shows the documentation of the builtin functions. It runs programs on a local DuckDB engine. The language, the types and the commands can still change.
 
 ## The problem
 
@@ -40,7 +40,7 @@ The count covers input events and does not measure unique people or visits.
 
 ## Status
 
-The repository holds a plan, a compiler contract, the `geox` program, its worker, test fixtures and two backend experiments. The program implements `geox fmt [--check] <file>`, which rewrites a file in the canonical layout. It also implements `geox check <file>`, which checks names and types against the `geox.toml` in the current directory without opening the data. `geox plan <file>` runs the same checks and prints the typed [logical plan](spec/plan.md) with its semantic hash. `geox run <file> --output <path>` executes the program and writes a JSON array. It also implements `geox docs search <query>` and `geox docs show <name>`, which work offline. They describe the proposed contract of each builtin function, and [this schema](spec/schemas/docs-v1.json) gives the shape of their JSON output. It reports every other planned command as not implemented. GeoX is a working name that has not been cleared.
+The repository holds a plan, a compiler contract, the `geox` program, its worker, test fixtures and two backend experiments. The program implements `geox fmt [--check] <file>`, which rewrites a file in the canonical layout. It also implements `geox check <file>`, which checks names and types against the `geox.toml` in the current directory without opening the data. `geox plan <file>` runs the same checks and prints the typed [logical plan](spec/plan.md) with its semantic hash. `geox preview <file> --limit <rows>` prints a [read-only preview](spec/preview.md) with full validation. `geox run <file> --output <path>` executes the program and writes a JSON array. It also implements `geox docs search <query>` and `geox docs show <name>`, which work offline. They describe the proposed contract of each builtin function, and [this schema](spec/schemas/docs-v1.json) gives the shape of their JSON output. The offline command `geox agent skill` prints the [version-matched guide](skills/geox/SKILL.md) bundled with the compiler. It reports every other planned command as not implemented. GeoX is a working name that has not been cleared.
 
 Apache-2.0 is the proposed license. No license has been granted, and there is no LICENSE file.
 
@@ -54,25 +54,34 @@ Apache-2.0 is the proposed license. No license has been granted, and there is no
 - The [fixtures](fixtures/first-run/README.md) hold inputs, expected outputs and programs that must be rejected.
 - The [acceptance script](fixtures/first-run/acceptance.py) checks a GeoX command-line tool. It covers `check`, `plan` and `run`.
 - The [backend spike](spikes/duckdb-h3/README.md) tests DuckDB, its Spatial extension and a Rust H3 function on the fixtures.
+- The optional [Linux isolation probe](spikes/worker-isolation/README.md) tests a constrained synthetic worker fixture; it is not a sandbox for normal runs.
+- The [first-run benchmark](benchmarks/README.md) records raw timings while checking the synthetic fixture.
 
 ## Run the example
 
-`geox run` starts a second program named `geox-worker`, which holds the DuckDB engine. The other commands work without it. The setup below was written for Linux x86-64 and needs Rust. The script downloads the DuckDB library once and prints the folder that holds it.
+`geox preview` and `geox run` start a second program named `geox-worker`, which holds the DuckDB engine. The other commands work without it. The setup below was written for Linux x86-64 and needs Rust. The script downloads the DuckDB library once and prints the folder that holds it.
 
 ```sh
 scripts/setup-duckdb.sh
-GEOX_DUCKDB_LIB_DIR=/absolute/path/to/that/folder cargo build -p geox -p geox-worker
+GEOX_DUCKDB_LIB_DIR=/absolute/path/to/that/folder cargo build --locked -p geox -p geox-worker
 ```
+
+For a later offline build, the pinned Rust toolchain, Cargo dependencies and DuckDB library must already be present. While online, `cargo fetch --locked` fills the Cargo cache. Then use `GEOX_DUCKDB_LIB_DIR=/absolute/path/to/that/folder cargo build --locked --offline -p geox -p geox-worker`. The offline build fails if a required dependency is missing; it does not download one.
 
 Run the example in its project folder. The folder for the result must exist.
 
 ```sh
 cd fixtures/first-run
+../../target/debug/geox preview main.geox --limit 1 --json
 mkdir -p out
 ../../target/debug/geox run main.geox --output out/result.json
 ```
 
-Add `--json` to print the counts and [run manifest](spec/run.md) on stdout. The result file still holds just the records. Use a stable input file. The worker reads it again for the hash after staging the data, and concurrent writes can make the two reads disagree.
+The preview prints the first output row and reports whether more rows exist. It reads the full input and can expose sensitive data on stdout. It writes no files.
+
+On Linux, Ctrl+C cancels an executing run or preview. See the [cancellation rules](spec/run.md#cancellation) for publication and cleanup limits.
+
+For `geox run`, add `--json` to print the counts and [run manifest](spec/run.md) on stdout. The result file still holds just the records. Use a stable input file. The worker reads it again for the hash after staging the data, and concurrent writes can make the two reads disagree.
 
 GeoX looks for `geox-worker` in the folder of the `geox` program. Set `GEOX_WORKER` to an absolute path to use another one. GeoX never searches the current directory or `PATH` for it, and it downloads nothing during a run.
 

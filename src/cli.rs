@@ -11,9 +11,7 @@ use serde_json::{json, Value};
 use crate::{check, docs, fmt, plan, run_command};
 
 /// The commands of roadmap section 6.1 that this build lacks.
-const PLANNED_COMMANDS: [&str; 9] = [
-    "init", "doctor", "schema", "lint", "test", "preview", "explain", "agent", "mcp",
-];
+const PLANNED_COMMANDS: [&str; 7] = ["init", "doctor", "schema", "lint", "test", "explain", "mcp"];
 
 /// The result of a successful command in both output forms.
 pub struct Success {
@@ -54,18 +52,26 @@ pub fn execute(args: &[OsString]) -> Result<Success, Report> {
             let (file, _) = one_file("plan", args, None)?;
             plan::run(file).map_err(Report::new)
         }
+        ["preview", ref args @ ..] => {
+            let (file, value) = file_and_option("preview", "--limit", "rows", args)?;
+            let limit = value
+                .parse()
+                .ok()
+                .filter(|_| value.bytes().all(|b| b.is_ascii_digit()))
+                .ok_or_else(|| usage_error("`--limit` needs a positive integer.".into()))?;
+            run_command::execute(file, run_command::Action::Preview(limit)).map_err(Report::new)
+        }
         ["run", ref args @ ..] => {
-            let (file, output) = file_and_output(args)?;
-            run_command::run(file, output).map_err(Report::new)
+            let (file, output) = file_and_option("run", "--output", "path", args)?;
+            run_command::execute(file, run_command::Action::Run(output)).map_err(Report::new)
         }
         ["docs", ref args @ ..] => docs_command(args),
+        ["agent", "skill"] => Ok(agent_skill()),
+        ["agent", ..] => Err(usage_error("Use `geox agent skill`.".into())),
         [command, ..] if PLANNED_COMMANDS.contains(&command) => {
             Err(Report::new(vec![Diagnostic {
                 actual: Some(json!({"command": command})),
-                hint: Some(
-                    "This build supports only --version, --help, fmt, check, plan, run and docs."
-                        .into(),
-                ),
+                hint: Some("Run `geox --help` for supported commands.".into()),
                 ..Diagnostic::error(
                     Code::CliNotImplemented,
                     format!("The command `{command}` is not implemented yet."),
@@ -116,22 +122,28 @@ fn one_file<'a>(
     }
 }
 
-/// Reads `<file> --output <path>` in any order. A path that starts with a dash
-/// needs `./` before it.
-fn file_and_output<'a>(args: &[&'a str]) -> Result<(&'a str, &'a str), Report> {
+/// Reads one file and one required option with its value, in either order.
+fn file_and_option<'a>(
+    command: &str,
+    option: &str,
+    item: &str,
+    args: &[&'a str],
+) -> Result<(&'a str, &'a str), Report> {
     let options_end = args.iter().position(|arg| *arg == "--");
     let options = &args[..options_end.unwrap_or(args.len())];
-    let Some(at) = options.iter().position(|arg| *arg == "--output") else {
-        return Err(usage_error("`run` needs `--output <path>`.".into()));
+    let Some(at) = options.iter().position(|arg| *arg == option) else {
+        return Err(usage_error(format!(
+            "`{command}` needs `{option} <{item}>`."
+        )));
     };
-    let output = match options.get(at + 1) {
+    let value = match options.get(at + 1) {
         Some(path) if !path.starts_with('-') => *path,
-        _ => return Err(usage_error("`--output` needs a path.".into())),
+        _ => return Err(usage_error(format!("`{option}` needs a value."))),
     };
     let rest = [&args[..at], &args[at + 2..]].concat();
-    // A second `--output` is an unknown option there.
-    let (file, _) = one_file("run", &rest, None)?;
-    Ok((file, output))
+    // A duplicate of the required option is rejected by one_file.
+    let (file, _) = one_file(command, &rest, None)?;
+    Ok((file, value))
 }
 
 /// Reads `search [--] <query>` or `show [--] <name>`. Only an operand after
@@ -148,6 +160,26 @@ fn docs_command(args: &[&str]) -> Result<Success, Report> {
         _ => Err(usage_error(
             "`docs` takes `search` and one query that is not blank, or `show` and one name.".into(),
         )),
+    }
+}
+
+/// The path identifies the source in the bundle. Never load instructions from
+/// the caller's project or assume the build tree is still present.
+fn agent_skill() -> Success {
+    let path = "skills/geox/SKILL.md";
+    let markdown = include_str!("../skills/geox/SKILL.md");
+    Success {
+        text: format!("Bundled source path: {path}\n\n{}", markdown.trim_end()),
+        fields: vec![(
+            "skill",
+            json!({
+                "schema_version": 1,
+                "compiler": env!("CARGO_PKG_VERSION"),
+                "language": LANGUAGE_VERSION,
+                "path": path,
+                "markdown": markdown,
+            }),
+        )],
     }
 }
 
@@ -198,6 +230,9 @@ fn help() -> Success {
          \x20 plan <file>\n\
          \x20     Run the same checks and print the logical plan with its semantic\n\
          \x20     hash, effects and requested policy. The data is not opened.\n\
+         \x20 preview <file> --limit <rows>\n\
+         \x20     Validate the full result and print up to 1,000 rows on stdout.\n\
+         \x20     No files are written. The rows can contain sensitive data.\n\
          \x20 run <file> --output <path>\n\
          \x20     Run the same checks, execute the program on its data with DuckDB\n\
          \x20     and write the result as a JSON array. The policy of geox.toml\n\
@@ -210,6 +245,8 @@ fn help() -> Success {
          \x20     query. Quote a query of several words.\n\
          \x20 docs show <name>\n\
          \x20     Print the signature, rules and examples of one builtin.\n\
+         \x20 agent skill\n\
+         \x20     Print the bundled offline guide and its source path.\n\
          \n\
          Planned commands, not implemented in this build:\n\
          \x20 {}",

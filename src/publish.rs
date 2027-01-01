@@ -10,6 +10,16 @@ use std::path::{Path, PathBuf};
 ///
 /// `path` must be resolved and must not name a device or a pipe.
 pub fn publish(path: &Path, contents: &[u8]) -> io::Result<()> {
+    publish_if(path, contents, || true).map(|_| ())
+}
+
+/// Check for cancellation after staging and before committing to the rename.
+/// Returns false when the caller declines publication.
+pub(crate) fn publish_if(
+    path: &Path,
+    contents: &[u8],
+    proceed: impl FnOnce() -> bool,
+) -> io::Result<bool> {
     // A rename needs no write permission on the file itself, so ask for it.
     let original = match OpenOptions::new().write(true).open(path) {
         Ok(file) => Some(file),
@@ -17,9 +27,14 @@ pub fn publish(path: &Path, contents: &[u8]) -> io::Result<()> {
         Err(error) => return Err(error),
     };
     let (temporary_path, temporary) = create_beside(path, original.is_some())?;
-    let result = fill(temporary, contents, original.as_ref())
-        .and_then(|()| fs::rename(&temporary_path, path));
-    if result.is_err() {
+    let result = fill(temporary, contents, original.as_ref()).and_then(|()| {
+        if !proceed() {
+            return Ok(false);
+        }
+        fs::rename(&temporary_path, path)?;
+        Ok(true)
+    });
+    if !matches!(result, Ok(true)) {
         // The first error matters more than a leftover file.
         let _ = fs::remove_file(&temporary_path);
     }
@@ -66,4 +81,21 @@ fn fill(mut file: File, contents: &[u8], original: Option<&File>) -> io::Result<
         file.set_permissions(metadata.permissions())?;
     }
     file.sync_all()
+}
+
+#[test]
+fn cancellation_after_staging_discards_the_temporary_file() {
+    let folder = std::env::temp_dir().join(format!("geox-staged-{}", std::process::id()));
+    fs::create_dir(&folder).unwrap();
+    let path = folder.join("result.json");
+    fs::write(&path, "prior").unwrap();
+    let published = publish_if(&path, b"new", || {
+        assert_eq!(fs::read_dir(&folder).unwrap().count(), 2);
+        false
+    })
+    .unwrap();
+    assert!(!published);
+    assert_eq!(fs::read_to_string(&path).unwrap(), "prior");
+    fs::remove_file(path).unwrap();
+    fs::remove_dir(folder).unwrap();
 }

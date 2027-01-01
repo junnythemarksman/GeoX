@@ -6,7 +6,7 @@ use std::ffi::{c_char, CStr, CString};
 use std::marker::PhantomData;
 use std::ptr;
 
-use geox::job::{Capability, Failure};
+use geox::job::{Capability, Failure, Parameter};
 use libduckdb_sys as ffi;
 use serde_json::Value;
 
@@ -15,6 +15,13 @@ use crate::functions::{Function, FUNCTIONS};
 
 /// The bindings describe exactly this version.
 pub const DUCKDB_VERSION: &str = "v2.0.1";
+
+/// A count can end at an earlier relation than the full query, so it binds
+/// only the prefix of parameters declared by its prepared statement.
+pub enum Bindings<'a> {
+    All(&'a [Parameter]),
+    Prefix(&'a [Parameter]),
+}
 
 pub struct Engine {
     connection: Connection,
@@ -66,7 +73,13 @@ impl Engine {
 
     /// Runs one statement and drops its result.
     pub fn execute(&self, sql: &str) -> Outcome<()> {
+        self.execute_bound(sql, &[])
+    }
+
+    /// Executes one statement with a value for each numbered parameter.
+    pub fn execute_bound(&self, sql: &str, parameters: &[Parameter]) -> Outcome<()> {
         let statement = Statement::prepare(self, sql)?;
+        statement.bind(Bindings::All(parameters))?;
         let mut result = ResultSet::empty();
         // SAFETY: the statement is live and `result` is a valid place for the
         // result, which its owner destroys also after a failure.
@@ -76,12 +89,17 @@ impl Engine {
 
     /// Starts one SELECT statement. Its rows are computed while they are read.
     pub fn select(&self, sql: &str) -> Outcome<Rows<'_>> {
+        self.select_bound(sql, Bindings::All(&[]))
+    }
+
+    pub fn select_bound(&self, sql: &str, bindings: Bindings<'_>) -> Outcome<Rows<'_>> {
         let statement = Statement::prepare(self, sql)?;
         // SAFETY: the statement is live.
         let kind = unsafe { ffi::duckdb_prepared_statement_type(statement.0) };
         if kind != ffi::duckdb_statement_type_DUCKDB_STATEMENT_TYPE_SELECT {
             return Err(Fault::engine("a query must be a SELECT statement"));
         }
+        statement.bind(bindings)?;
         let mut result = ResultSet::empty();
         // The call is deprecated without a replacement in this C API. It stays
         // because a materialized result would be complete before the row limit
@@ -302,6 +320,48 @@ impl Statement {
             }
         }
         Ok(statement)
+    }
+
+    fn bind(&self, bindings: Bindings<'_>) -> Outcome<()> {
+        // SAFETY: the prepared statement is live.
+        let count = unsafe { ffi::duckdb_nparams(self.0) } as usize;
+        let parameters = match bindings {
+            Bindings::All(values) if values.len() == count => values,
+            Bindings::Prefix(values) if values.len() >= count => &values[..count],
+            _ => {
+                return Err(Fault::engine(
+                    "the SQL parameter count does not match the job",
+                ))
+            }
+        };
+        for (offset, value) in parameters.iter().enumerate() {
+            let index = offset as u64 + 1;
+            // SAFETY: the statement is live and indices are one-based. DuckDB
+            // copies the UTF-8 bytes before returning. Passing the byte length
+            // preserves embedded NULs and avoids reading past the string.
+            let status = unsafe {
+                match value {
+                    Parameter::Bool(v) => ffi::duckdb_bind_boolean(self.0, index, *v),
+                    Parameter::Int64(v) => ffi::duckdb_bind_int64(self.0, index, *v),
+                    Parameter::Float64(v) if v.is_finite() => {
+                        ffi::duckdb_bind_double(self.0, index, *v)
+                    }
+                    Parameter::Float64(_) => {
+                        return Err(Fault::engine("a Float64 parameter must be finite"))
+                    }
+                    Parameter::String(v) => ffi::duckdb_bind_varchar_length(
+                        self.0,
+                        index,
+                        v.as_ptr().cast(),
+                        v.len() as u64,
+                    ),
+                }
+            };
+            if status != ffi::DuckDBSuccess {
+                return Err(Fault::engine("DuckDB could not bind a query parameter"));
+            }
+        }
+        Ok(())
     }
 }
 

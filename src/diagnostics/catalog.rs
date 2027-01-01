@@ -136,11 +136,13 @@ pub enum Code {
     RunUnspecified,
     /// The result cannot be written. An existing file is left unchanged.
     RunOutput,
+    /// The caller canceled execution before publication.
+    RunCanceled,
 }
 
 impl Code {
     /// The whole catalog. Add each new code here and to the JSON schema.
-    pub const ALL: [Self; 43] = [
+    pub const ALL: [Self; 44] = [
         Self::CliUsage,
         Self::CliNotImplemented,
         Self::CliUnreadableSource,
@@ -184,6 +186,7 @@ impl Code {
         Self::RunTimeout,
         Self::RunUnspecified,
         Self::RunOutput,
+        Self::RunCanceled,
     ];
 
     const fn entry(self) -> (&'static str, Phase, ExitCode) {
@@ -232,6 +235,7 @@ impl Code {
             Self::RunTimeout => ("GX-RUN-004", Phase::Run, LimitOrCanceled),
             Self::RunUnspecified => ("GX-RUN-005", Phase::Run, Unsupported),
             Self::RunOutput => ("GX-RUN-006", Phase::Run, ExitCode::RunFailed),
+            Self::RunCanceled => ("GX-RUN-007", Phase::Run, LimitOrCanceled),
         }
     }
 

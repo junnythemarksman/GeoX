@@ -46,11 +46,89 @@ def verify_run(report, plan, source, data, output):
     for limit in ("max_input_bytes", "max_output_rows", "timeout_ms"):
         if policy[limit] != plan["requested_policy"][limit]:
             raise ValueError(f"{data.name}: incorrect effective {limit}")
-    for key, expected in [("duckdb", "v2.0.1"), ("h3o", "0.12.0"), ("job", 2)]:
+    for key, expected in [("duckdb", "v2.0.1"), ("h3o", "0.12.0"), ("job", 4)]:
         if run["versions"][key] != expected:
             raise ValueError(f"{data.name}: expected {key} version {expected}")
     if run["occurrence"]["started_unix_ms"] <= 0 or run["occurrence"]["elapsed_ms"] < 0:
         raise ValueError(f"{data.name}: invalid run timing")
+
+
+def check_parameters(project, output, invoke, bind):
+    """Carry literals from GeoX source through the worker and back as records."""
+    source = project / "parameters.geox"
+
+    def exercise(dataset, expected, counts):
+        bind(dataset)
+        invoke("check", source.name, 0)
+        plan = invoke("plan", source.name, 0)["plan"]
+        preview = invoke("preview", source.name, 0)["preview"]
+        report = invoke("run", source.name, 0)
+        verify_run(report, plan, source, project / dataset, output)
+        if preview["counts"] != counts or report["counts"] != counts:
+            raise ValueError(f"{dataset}: wrong counts for {source.read_text()}")
+        # Python equality treats False as 0 and -0.0 as 0.0. Compare the JSON
+        # encodings after parsing to retain the types and sign of zero.
+        for rows in (preview["rows"], json.loads(output.read_text())):
+            if json.dumps(rows, sort_keys=True) != json.dumps(expected, sort_keys=True):
+                raise ValueError(f"{dataset}: expected {expected}, got {rows}")
+
+    # Keep only the row with a null longitude. Point presence is always true,
+    # but its literals must not shift the later bindings. The nested H3 call
+    # uses the two axes in reverse order.
+    source.write_text(r'''from pings
+|> filter not is_present(lon)
+|> derive present = is_present(point(lon: 40, lat: 45))
+|> derive cell = h3(point(lon: 40, lat: 45), resolution: 2)
+|> derive flag = false
+|> derive blank = ""
+|> derive label = "東京\n\"quoted\"\\$1 ?"
+|> derive low = -9223372036854775807 - 1
+|> derive high = 9223372036854775807
+|> derive tiny = 5e-324
+|> derive huge = 1.7976931348623157e308
+|> derive precise = 122.41629403378658
+|> derive zero = -0.0
+''')
+    expected = [{
+        "lon": None, "lat": 45.0, "present": True, "cell": "822d57fffffffff",
+        "flag": False, "blank": "", "label": '東京\n"quoted"\\$1 ?',
+        "low": -(2**63), "high": 2**63 - 1, "tiny": 5e-324,
+        "huge": 1.7976931348623157e308, "precise": 122.41629403378658, "zero": -0.0,
+    }]
+    counts = dict(input=3, filtered=2, invalid=0, processed=1, groups=1, output=1)
+    for dataset in ("pings.csv", "pings.parquet"):
+        exercise(dataset, expected, counts)
+
+    # Both count queries stop before the last two literals. A misplaced
+    # binding here can change the results or the counts independently.
+    source.write_text("""from pings
+|> filter is_present(lon) and is_present(lat) and true
+|> derive label = "'; SELECT 42; -- $1 ?"
+|> filter label == "'; SELECT 42; -- $1 ?"
+|> derive position = point(lon: lon, lat: lat)
+|> derive cell = h3(position, resolution: 2)
+|> summarize events = count() by cell
+|> filter events > 1
+|> derive tag = "'; SELECT 42; -- $1 ?"
+|> sort cell
+""")
+    expected = [{"cell": "82c1affffffffff", "events": 2, "tag": "'; SELECT 42; -- $1 ?"}]
+    counts = dict(input=4, filtered=1, invalid=0, processed=3, groups=2, output=1)
+    for dataset in ("multi-cell.csv", "multi-cell.parquet"):
+        exercise(dataset, expected, counts)
+
+    # Validation must still see an invalid point even when the final filter
+    # would remove its group. Never publish a partial replacement.
+    before = output.read_bytes()
+    for dataset in ("invalid-coordinate.csv", "invalid-coordinate.parquet"):
+        bind(dataset)
+        for command in ("preview", "run"):
+            invoke(command, source.name, 5, "GX-DATA-001")
+    # Raw NUL is forbidden by the source grammar, even inside quotes.
+    source.write_bytes(b'from pings |> derive tag = "a\0b"\n')
+    invoke("run", source.name, 2, "GX-PARSE-001")
+    if output.read_bytes() != before:
+        raise ValueError("A failed parameter case changed the output")
 
 
 def main():
@@ -71,6 +149,8 @@ def main():
             argv = [geox, command, program]
             if command == "run":
                 argv.extend(["--output", "out/result.json"])
+            elif command == "preview":
+                argv.extend(["--limit", "1"])
             result = subprocess.run(
                 [*argv, "--json"], cwd=project, text=True,
                 capture_output=True, timeout=30,
@@ -140,6 +220,27 @@ def main():
             succeeds(dataset, single, 3, 1)
         for dataset in ("multi-cell.csv", "multi-cell.parquet"):
             succeeds(dataset, multi, 4, 1)
+
+        check_parameters(project, output, invoke, bind)
+
+        # Preview must return a labelled prefix without writing project files.
+        for dataset in ("multi-cell.csv", "multi-cell.parquet"):
+            bind(dataset)
+            before = {p.relative_to(project): p.read_bytes() for p in project.rglob("*") if p.is_file()}
+            report = invoke("preview", "main.geox", 0)["preview"]
+            after = {p.relative_to(project): p.read_bytes() for p in project.rglob("*") if p.is_file()}
+            if before != after:
+                raise ValueError(f"{dataset}: preview changed the project")
+            if (report["rows"] != multi[:1] or not report["partial"]
+                    or report["counts"]["output"] != 2 or report["returned"] != 1):
+                raise ValueError(f"{dataset}: incorrect preview: {report}")
+
+        for dataset in ("invalid-coordinate.csv", "invalid-coordinate.parquet"):
+            bind(dataset)
+            before = output.read_bytes()
+            report = invoke("preview", "main.geox", 5, "GX-DATA-001")
+            if "preview" in report or output.read_bytes() != before:
+                raise ValueError(f"{dataset}: invalid preview returned rows or changed output")
 
         # These out-of-range values never reach point() because the other
         # coordinate is null. A remaining null pair is also filtered out.

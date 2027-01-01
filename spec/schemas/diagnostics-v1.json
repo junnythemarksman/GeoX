@@ -67,7 +67,8 @@
             "GX-RUN-003",
             "GX-RUN-004",
             "GX-RUN-005",
-            "GX-RUN-006"
+            "GX-RUN-006",
+            "GX-RUN-007"
           ]
         },
         "severity": { "enum": ["error", "warning"] },

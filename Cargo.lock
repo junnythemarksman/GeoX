@@ -126,6 +126,7 @@ checksum = "28a80e3145d8ad11ba0995949bbcf48b9df2be62772b3d351ef017dff6ecb853"
 name = "geox"
 version = "0.1.0-dev"
 dependencies = [
+ "libc",
  "serde",
  "serde_json",
  "sha2",

@@ -17,6 +17,10 @@ serde_json = { version = "1.0.149", features = ["float_roundtrip"] }
 sha2 = { version = "0.11.3", default-features = false }
 toml = { version = "1.2.3", default-features = false, features = ["std", "parse"] }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+# The CLI temporarily handles cancellation while it owns a worker.
+libc = "0.2"
+
 # Keeps target/ small. Tests inherit this profile. For a debugger or a backtrace
 # with line numbers, set CARGO_PROFILE_DEV_DEBUG=2 for that one run.
 [profile.dev]

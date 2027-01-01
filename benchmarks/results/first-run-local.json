@@ -1,0 +1,220 @@
+{
+  "benchmark": "first-run",
+  "failed": 0,
+  "hashes": {
+    "Cargo.lock": "sha256:570197704e2566aa7516e6c59bb7893cf954c2d5d6af1f5c15c97ccf35b76285",
+    "SKILL.md": "sha256:e67413dab56762ab0beb1f60c45d2e395b129bb8fcae17f10ba528888a85216c",
+    "acceptance.py": "sha256:9306e3f8a14c8fef27bb97874c531eb2e526272fc9d6de53606af928a52b802e",
+    "compiler": "sha256:8f7f30afe788eef5ec9a99fc0bc31907d1e54181336ac00d98cf66b400723af6",
+    "expected.json": "sha256:b14ff52697dda7d58fc41d7ce3c25d3cbcf433a8fe669b0ca9a14f3b65378204",
+    "first_run.py": "sha256:f90b04b489cfae569a935c8e3984844e832937999583812f7fd825a5a610a6a9",
+    "geox.toml": "sha256:b9579ddfacc30c3a5943874ed2a33dd809e5deb296a6d5d54402f8a0e183904b",
+    "main.geox": "sha256:64ceb2b2fc96ada6eaf603841e9e10ca1ce232333a203d34481edcd7ef9e32fc",
+    "pings.csv": "sha256:5a2d0d675add9c070b1778de156ebc8ab184901627b2030bf938efda42e3f628",
+    "worker": "sha256:9406838f779f2c36a5ee76087dce9c3aca3690179aaccafec140539d6ef93b28"
+  },
+  "host": {
+    "architecture": "x86_64",
+    "logical_cpus": 20,
+    "os": "Linux",
+    "python": "3.12.3",
+    "release": "6.18.58.1"
+  },
+  "ok": true,
+  "passed": 5,
+  "requested": 5,
+  "samples": [
+    {
+      "counts": {
+        "filtered": 1,
+        "groups": 1,
+        "input": 3,
+        "invalid": 0,
+        "output": 1,
+        "processed": 2
+      },
+      "index": 1,
+      "input_bytes": 24,
+      "ok": true,
+      "output_bytes": 40,
+      "output_hash": "sha256:b14ff52697dda7d58fc41d7ce3c25d3cbcf433a8fe669b0ca9a14f3b65378204",
+      "plan_hash": "sha256:3fc48d4b6bc12d9fff5ef7af46aed1e18e4169b687b8e7e31b74005a57b113ab",
+      "run_elapsed_ms": 137,
+      "total_ns": 272822237,
+      "versions": {
+        "compiler": "0.1.0-dev",
+        "duckdb": "v2.0.1",
+        "h3o": "0.12.0",
+        "ir": 1,
+        "job": 4,
+        "language": "0.1",
+        "worker": "0.1.0-dev"
+      },
+      "wall_ns": {
+        "check": 1713810,
+        "example": 1382230,
+        "format": 1452796,
+        "plan": 2791167,
+        "preview": 117343549,
+        "run": 139507436,
+        "search": 1463055,
+        "skill": 1729284,
+        "version": 2414993
+      }
+    },
+    {
+      "counts": {
+        "filtered": 1,
+        "groups": 1,
+        "input": 3,
+        "invalid": 0,
+        "output": 1,
+        "processed": 2
+      },
+      "index": 2,
+      "input_bytes": 24,
+      "ok": true,
+      "output_bytes": 40,
+      "output_hash": "sha256:b14ff52697dda7d58fc41d7ce3c25d3cbcf433a8fe669b0ca9a14f3b65378204",
+      "plan_hash": "sha256:3fc48d4b6bc12d9fff5ef7af46aed1e18e4169b687b8e7e31b74005a57b113ab",
+      "run_elapsed_ms": 136,
+      "total_ns": 272968534,
+      "versions": {
+        "compiler": "0.1.0-dev",
+        "duckdb": "v2.0.1",
+        "h3o": "0.12.0",
+        "ir": 1,
+        "job": 4,
+        "language": "0.1",
+        "worker": "0.1.0-dev"
+      },
+      "wall_ns": {
+        "check": 2023943,
+        "example": 1802022,
+        "format": 1902268,
+        "plan": 2708939,
+        "preview": 117341789,
+        "run": 138144160,
+        "search": 2553101,
+        "skill": 2325631,
+        "version": 1629997
+      }
+    },
+    {
+      "counts": {
+        "filtered": 1,
+        "groups": 1,
+        "input": 3,
+        "invalid": 0,
+        "output": 1,
+        "processed": 2
+      },
+      "index": 3,
+      "input_bytes": 24,
+      "ok": true,
+      "output_bytes": 40,
+      "output_hash": "sha256:b14ff52697dda7d58fc41d7ce3c25d3cbcf433a8fe669b0ca9a14f3b65378204",
+      "plan_hash": "sha256:3fc48d4b6bc12d9fff5ef7af46aed1e18e4169b687b8e7e31b74005a57b113ab",
+      "run_elapsed_ms": 130,
+      "total_ns": 297358071,
+      "versions": {
+        "compiler": "0.1.0-dev",
+        "duckdb": "v2.0.1",
+        "h3o": "0.12.0",
+        "ir": 1,
+        "job": 4,
+        "language": "0.1",
+        "worker": "0.1.0-dev"
+      },
+      "wall_ns": {
+        "check": 2302619,
+        "example": 1842229,
+        "format": 2631376,
+        "plan": 3012011,
+        "preview": 145590370,
+        "run": 133124245,
+        "search": 1702893,
+        "skill": 1950975,
+        "version": 1851755
+      }
+    },
+    {
+      "counts": {
+        "filtered": 1,
+        "groups": 1,
+        "input": 3,
+        "invalid": 0,
+        "output": 1,
+        "processed": 2
+      },
+      "index": 4,
+      "input_bytes": 24,
+      "ok": true,
+      "output_bytes": 40,
+      "output_hash": "sha256:b14ff52697dda7d58fc41d7ce3c25d3cbcf433a8fe669b0ca9a14f3b65378204",
+      "plan_hash": "sha256:3fc48d4b6bc12d9fff5ef7af46aed1e18e4169b687b8e7e31b74005a57b113ab",
+      "run_elapsed_ms": 136,
+      "total_ns": 287139501,
+      "versions": {
+        "compiler": "0.1.0-dev",
+        "duckdb": "v2.0.1",
+        "h3o": "0.12.0",
+        "ir": 1,
+        "job": 4,
+        "language": "0.1",
+        "worker": "0.1.0-dev"
+      },
+      "wall_ns": {
+        "check": 3660480,
+        "example": 3374873,
+        "format": 3679374,
+        "plan": 6018002,
+        "preview": 116396292,
+        "run": 139468920,
+        "search": 3331735,
+        "skill": 3707280,
+        "version": 3349623
+      }
+    },
+    {
+      "counts": {
+        "filtered": 1,
+        "groups": 1,
+        "input": 3,
+        "invalid": 0,
+        "output": 1,
+        "processed": 2
+      },
+      "index": 5,
+      "input_bytes": 24,
+      "ok": true,
+      "output_bytes": 40,
+      "output_hash": "sha256:b14ff52697dda7d58fc41d7ce3c25d3cbcf433a8fe669b0ca9a14f3b65378204",
+      "plan_hash": "sha256:3fc48d4b6bc12d9fff5ef7af46aed1e18e4169b687b8e7e31b74005a57b113ab",
+      "run_elapsed_ms": 143,
+      "total_ns": 292857806,
+      "versions": {
+        "compiler": "0.1.0-dev",
+        "duckdb": "v2.0.1",
+        "h3o": "0.12.0",
+        "ir": 1,
+        "job": 4,
+        "language": "0.1",
+        "worker": "0.1.0-dev"
+      },
+      "wall_ns": {
+        "check": 3850072,
+        "example": 2764445,
+        "format": 2965616,
+        "plan": 4456884,
+        "preview": 121805802,
+        "run": 145574428,
+        "search": 2705608,
+        "skill": 2564993,
+        "version": 2950778
+      }
+    }
+  ],
+  "schema_version": 1,
+  "unattempted": 0
+}

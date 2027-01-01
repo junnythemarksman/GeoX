@@ -6,9 +6,7 @@ use std::process::{Command, Output};
 
 use serde_json::{json, Value};
 
-const UNIMPLEMENTED: [&str; 9] = [
-    "init", "doctor", "schema", "lint", "test", "preview", "explain", "agent", "mcp",
-];
+const UNIMPLEMENTED: [&str; 7] = ["init", "doctor", "schema", "lint", "test", "explain", "mcp"];
 
 pub fn geox(args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_geox"))
@@ -79,9 +77,11 @@ fn help_lists_every_command() {
     for usage in [
         "fmt [--check] <file>",
         "plan <file>",
+        "preview <file> --limit <rows>",
         "run <file> --output <path>",
         "docs search <query>",
         "docs show <name>",
+        "agent skill",
     ] {
         assert!(implemented.contains(usage), "{usage}");
     }
@@ -92,6 +92,52 @@ fn help_lists_every_command() {
     let (status, report) = geox_json(&["--json", "--help"]);
     assert_eq!(status, Some(0));
     assert_eq!(report["help"], help.trim_end());
+}
+
+#[test]
+fn agent_skill_is_bundled_with_the_cli() {
+    let directory = fresh_directory("agent-skill");
+    let invoke = |args: &[&str]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_geox"))
+            .current_dir(&directory)
+            .env("GEOX_WORKER", directory.join("missing-worker"))
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        assert!(output.stderr.is_empty());
+        String::from_utf8(output.stdout).unwrap()
+    };
+    let path = "skills/geox/SKILL.md";
+    let markdown = include_str!("../../skills/geox/SKILL.md");
+    let text = invoke(&["agent", "skill"]);
+    assert!(text.contains(path));
+    assert!(text.ends_with(markdown));
+    assert_eq!(fs::read_dir(&directory).unwrap().count(), 0);
+
+    // A project cannot substitute its own instructions for the bundled ones.
+    fs::create_dir_all(directory.join("skills/geox")).unwrap();
+    fs::write(directory.join(path), "unrelated local file").unwrap();
+    let report: Value = serde_json::from_str(&invoke(&["--json", "agent", "skill"])).unwrap();
+    assert_eq!(
+        report,
+        json!({
+            "schema_version": 1,
+            "ok": true,
+            "diagnostics": [],
+            "skill": {
+                "schema_version": 1,
+                "compiler": env!("CARGO_PKG_VERSION"),
+                "language": geox::manifest::LANGUAGE_VERSION,
+                "path": path,
+                "markdown": markdown,
+            }
+        })
+    );
+    let (_, docs) = geox_json(&["docs", "show", "count", "--json"]);
+    let example = docs["docs"]["builtin"]["examples"][0].as_str().unwrap();
+    assert_eq!(example, include_str!("../../fixtures/first-run/main.geox"));
+    assert!(markdown.contains(example));
 }
 
 #[test]
@@ -113,6 +159,9 @@ fn usage_errors_exit_2() {
         &["compile", "--json"],
         &["--verbose", "--json"],
         &["--version", "extra", "--json"],
+        &["agent", "--json"],
+        &["agent", "unknown", "--json"],
+        &["agent", "skill", "extra", "--json"],
         &["fmt", "--json"],
         &["fmt", "a.geox", "b.geox", "--json"],
         &["fmt", "--write", "a.geox", "--json"],

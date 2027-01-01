@@ -1,15 +1,22 @@
-//! `geox run`: executes one source file. The work is in [`geox::run`].
+//! Execute one source file with `geox run` or `geox preview`.
+
+#[cfg(target_os = "linux")]
+mod interrupts;
 
 use std::collections::BTreeSet;
 use std::env;
 use std::fs;
+use std::num::NonZeroU64;
 use std::path::Path;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use geox::diagnostics::{Code, Diagnostic};
-use geox::ir::{lower, Effect};
+use geox::ir::{lower, Effect, Operation};
 use geox::job::JOB_VERSION;
-use geox::run::{find_worker, refused, Run, MAX_REPLY_BYTES, MEMORY_LIMIT_BYTES};
+use geox::run::{
+    find_worker, refused, Evaluation, Preview, Run, MAX_PREVIEW_BYTES, MAX_REPLY_BYTES,
+    MEMORY_LIMIT_BYTES,
+};
 use geox::sql::compile;
 use serde_json::json;
 
@@ -19,9 +26,13 @@ use crate::cli::Success;
 /// Version of the `run` field, specified in spec/run.md.
 const RUN_VERSION: u32 = 1;
 
-/// Runs `file` after the checks and with the errors of `geox plan`, and writes
-/// the result to `output`.
-pub fn run(file: &str, output: &str) -> Result<Success, Vec<Diagnostic>> {
+pub enum Action<'a> {
+    Run(&'a str),
+    Preview(NonZeroU64),
+}
+
+/// Both commands go through the same static checks and SQL compiler.
+pub fn execute(file: &str, action: Action<'_>) -> Result<Success, Vec<Diagnostic>> {
     let started = Instant::now();
     let started_unix_ms = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -30,20 +41,59 @@ pub fn run(file: &str, output: &str) -> Result<Success, Vec<Diagnostic>> {
     let (program, manifest, source) = check::load_source(file)?;
     let ir = lower(&program, &manifest, file)?;
     let query = compile(&ir).map_err(|refusal| vec![refused(file, &refusal)])?;
-    let source_hash = geox::digest::bytes(&source);
-    let semantic_hash = ir.semantic_hash();
     let dataset = manifest
         .dataset(&program.dataset)
         .ok_or_else(|| lost("The dataset"))?;
+    let project = &fs::canonicalize(".").map_err(|_| lost("The current directory"))?;
+    let worker = &worker()?;
+    #[cfg(target_os = "linux")]
+    let signals = interrupts::listen().map_err(|error| {
+        vec![Diagnostic::error(
+            Code::RunFailed,
+            format!("Cannot listen for cancellation: {}.", error.kind()),
+        )]
+    })?;
+    #[cfg(target_os = "linux")]
+    let cancel = signals.flag();
+    #[cfg(not(target_os = "linux"))]
+    let cancel = &std::sync::atomic::AtomicBool::new(false);
+    let output = match action {
+        Action::Preview(limit) => {
+            let evaluation = Evaluation {
+                project,
+                manifest: &manifest,
+                dataset,
+                worker,
+            };
+            let result = evaluation
+                .preview_cancellable(query, limit, cancel)
+                .map_err(|error| vec![error])?;
+            // An aggregation discards the order established by earlier sorts.
+            let ordered = ir
+                .nodes
+                .iter()
+                .rev()
+                .find_map(|node| match node.operation {
+                    Operation::Sort { .. } => Some(true),
+                    Operation::Aggregate { .. } => Some(false),
+                    _ => None,
+                })
+                .unwrap_or(false);
+            return Ok(preview(result, limit, ordered));
+        }
+        Action::Run(path) => path,
+    };
+    let source_hash = geox::digest::bytes(&source);
+    let semantic_hash = ir.semantic_hash();
     let result = Run {
-        project: &fs::canonicalize(".").map_err(|_| lost("The current directory"))?,
+        project,
         manifest: &manifest,
         dataset,
         source: file,
         output,
-        worker: &worker()?,
+        worker,
     }
-    .execute_report(query)
+    .execute_cancellable(query, cancel)
     .map_err(|error| vec![error])?;
     let elapsed_ms = started.elapsed().as_millis();
     let counts = result.counts;
@@ -103,6 +153,49 @@ pub fn run(file: &str, output: &str) -> Result<Success, Vec<Diagnostic>> {
         ),
         fields: vec![("counts", json!(counts)), ("run", run)],
     })
+}
+
+fn preview(result: Preview, requested: NonZeroU64, ordered: bool) -> Success {
+    let policy = result.policy.terms();
+    let total = result.counts.output;
+    let returned = result.rows.len() as u64;
+    let partial = returned < total;
+    let label = if partial { "Partial" } else { "Complete" };
+    let order = if ordered {
+        "sorted"
+    } else {
+        "order unspecified"
+    };
+    let rows = serde_json::Value::Array(result.rows);
+    let text = format!(
+        "{label} preview, showing {returned} of {total} output rows ({order}).\n\
+         First rows after full validation. No file written.\n{rows}"
+    );
+    let report = json!({
+        "version": 1,
+        "sampling": "output_prefix",
+        "input_sampled": false,
+        "ordered": ordered,
+        "requested_limit": requested,
+        "effective_limit": result.limit,
+        "partial": partial,
+        "returned": returned,
+        "counts": result.counts,
+        "rows": rows,
+        "policy": {
+            "network": policy.network,
+            "write": !policy.write_roots.is_empty(),
+            "max_input_bytes": policy.max_input_bytes,
+            "max_output_rows": policy.max_output_rows,
+            "timeout_ms": policy.timeout_ms,
+            "max_reply_bytes": MAX_PREVIEW_BYTES,
+            "memory_limit_bytes": MEMORY_LIMIT_BYTES,
+        }
+    });
+    Success {
+        text,
+        fields: vec![("preview", report)],
+    }
 }
 
 fn worker() -> Result<std::path::PathBuf, Vec<Diagnostic>> {

@@ -2,10 +2,10 @@
 
 use std::mem::size_of;
 
-use geox::job::{Failure, Job, OutputColumn, Provenance, Reply, JOB_VERSION};
+use geox::job::{Failure, Job, Parameter, Provenance, Reply, JOB_VERSION};
 use serde_json::Value;
 
-use crate::engine::{Engine, DUCKDB_VERSION};
+use crate::engine::{Bindings, Engine, DUCKDB_VERSION};
 use crate::fault::{Fault, Outcome};
 use crate::{input, probe};
 
@@ -34,13 +34,7 @@ pub(crate) fn execute(engine: Engine, job: &Job) -> Outcome<Reply> {
     engine.lock_down()?;
 
     let query = &job.query;
-    let rows = collect(
-        &engine,
-        &query.sql,
-        &query.output,
-        job.max_rows,
-        job.memory_limit_bytes,
-    )?;
+    let (rows, output_rows) = collect(&engine, job)?;
     Ok(Reply::Done {
         provenance: Provenance {
             input_bytes,
@@ -50,26 +44,25 @@ pub(crate) fn execute(engine: Engine, job: &Job) -> Outcome<Reply> {
             h3o: H3O_VERSION.into(),
         },
         rows,
-        input_rows: count(&engine, "SELECT count(*) FROM input")?,
-        processed_rows: count(&engine, &query.processed_sql)?,
+        output_rows,
+        input_rows: count(&engine, "SELECT count(*) FROM input", &[])?,
+        processed_rows: count(&engine, &query.processed_sql, &query.parameters)?,
         groups: query
             .groups_sql
             .as_ref()
-            .map(|sql| count(&engine, sql))
+            .map(|sql| count(&engine, sql, &query.parameters))
             .transpose()?,
     })
 }
 
 /// DuckDB does not see the memory of the collected rows. An estimate of it must
 /// stay within `max_bytes` as well.
-fn collect(
-    engine: &Engine,
-    sql: &str,
-    output: &[OutputColumn],
-    max_rows: u64,
-    max_bytes: u64,
-) -> Outcome<Vec<Vec<Value>>> {
-    let mut source = engine.select(sql)?;
+fn collect(engine: &Engine, job: &Job) -> Outcome<(Vec<Vec<Value>>, u64)> {
+    let max_rows = job.max_rows;
+    let max_bytes = job.memory_limit_bytes;
+    let keep = job.preview_limit.unwrap_or(max_rows);
+    let output = &job.query.output;
+    let mut source = engine.select_bound(&job.query.sql, Bindings::All(&job.query.parameters))?;
     if source.columns() != output.len() {
         return Err(Fault::engine(format!(
             "the query returns {} columns and the job names {}",
@@ -78,26 +71,31 @@ fn collect(
         )));
     }
     let mut rows = Vec::new();
+    let mut total = 0_u64;
     let mut bytes = 0_u64;
+    // The compiler appends validation branches with UNION ALL. A SQL LIMIT
+    // or an early return here could hide an error after the preview prefix.
     while let Some(chunk) = source.next_chunk()? {
-        if (rows.len() + chunk.len()) as u64 > max_rows {
+        if chunk.len() as u64 > max_rows - total {
             return Err(Fault::new(
                 Failure::RowLimit,
                 format!("the result has more than {max_rows} rows"),
             ));
         }
+        total += chunk.len() as u64;
         for mut row in chunk {
-            bytes += size_of::<Vec<Value>>() as u64;
+            let retain = (rows.len() as u64) < keep;
+            let mut row_bytes = size_of::<Vec<Value>>() as u64;
             for (value, column) in row.iter_mut().zip(output) {
-                bytes += size_of::<Value>() as u64;
+                row_bytes += size_of::<Value>() as u64;
                 if let Value::String(text) = value {
                     // Parsed JSON takes about 13 times the space of its text
                     // for a GeoJSON point.
                     let factor = if column.json { 16 } else { 1 };
-                    bytes += text.len() as u64 * factor;
+                    row_bytes += text.len() as u64 * factor;
                 }
             }
-            if bytes > max_bytes {
+            if row_bytes > max_bytes - bytes {
                 return Err(Fault::new(
                     Failure::Memory,
                     format!("the result does not fit in {max_bytes} bytes"),
@@ -108,10 +106,13 @@ fn collect(
                     embed(value, &column.name)?;
                 }
             }
-            rows.push(row);
+            if retain {
+                bytes += row_bytes;
+                rows.push(row);
+            }
         }
     }
-    Ok(rows)
+    Ok((rows, total))
 }
 
 /// Replaces JSON text by the value that it holds.
@@ -126,8 +127,8 @@ fn embed(value: &mut Value, name: &str) -> Outcome<()> {
     Ok(())
 }
 
-fn count(engine: &Engine, sql: &str) -> Outcome<u64> {
-    let mut rows = engine.select(sql)?;
+fn count(engine: &Engine, sql: &str, parameters: &[Parameter]) -> Outcome<u64> {
+    let mut rows = engine.select_bound(sql, Bindings::Prefix(parameters))?;
     let first = rows.next_chunk()?.unwrap_or_default();
     match (&first[..], rows.next_chunk()?) {
         ([row], None) if row.len() == 1 => row[0].as_u64(),

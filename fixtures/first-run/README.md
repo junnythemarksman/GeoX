@@ -52,4 +52,6 @@ From the repository root, run `python3 fixtures/first-run/acceptance.py target/d
 
 For each successful run, the runner recomputes the source, input and output digests from the files. It checks the run report against `geox plan`, the requested limits and the pinned engine and worker protocol versions.
 
+The runner also creates temporary GeoX programs to exercise SQL parameter binding through both preview and run. One returns the row with a missing longitude alongside signed zero, numeric limits, booleans, Unicode text and a cell computed from literal coordinates. Another uses strings containing SQL punctuation and filters groups after counting. The two-cell input must yield three processed events, two groups and one output row in both CSV and Parquet.
+
 `multi-cell.parquet` and `invalid-coordinate.parquet` were generated with PyArrow 23.0.0. Each uses the rows of the matching CSV in order, with nullable double columns `lat,lon` and no compression.

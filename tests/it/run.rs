@@ -22,6 +22,9 @@ use serde_json::{json, Value};
 
 use crate::cli::{assert_failure, fresh_directory, project_without_data};
 
+#[cfg(target_os = "linux")]
+mod cancel;
+
 const PRIOR: &str = "prior result";
 
 /// A successful reply that fits [`query`].
@@ -53,6 +56,9 @@ fn with_provenance(reply: &str) -> String {
     let mut reply: Value = serde_json::from_str(reply).unwrap();
     if let Some(done) = reply.get_mut("Done") {
         let input = include_bytes!("../../fixtures/first-run/pings.csv");
+        if done.get("output_rows").is_none() {
+            done["output_rows"] = json!(done["rows"].as_array().unwrap().len());
+        }
         done["provenance"] = json!({
             "input_bytes": input.len(), "input_hash": geox::digest::bytes(input),
             "worker": "0.1.0-dev", "duckdb": "v2.0.1", "h3o": "0.12.0"
@@ -154,6 +160,7 @@ fn output_column(name: &str, json: bool) -> OutputColumn {
 
 fn query() -> Query {
     Query {
+        parameters: Vec::new(),
         input_columns: vec![
             column("lon", ColumnType::Float64),
             column("lat", ColumnType::Float64),
@@ -192,7 +199,8 @@ fn a_run_sends_the_job_and_publishes_the_records() {
     assert_eq!(
         job,
         json!({
-            "version": 2,
+            "version": geox::job::JOB_VERSION,
+            "preview_limit": null,
             "input": {"path": path.to_str().unwrap(), "format": "Csv"},
             "query": query(),
             "max_input_bytes": 1000,
@@ -843,4 +851,166 @@ fn an_unspecified_program_is_not_run() {
     let names = error["actual"]["unspecified"].as_array().unwrap();
     assert!(names.contains(&json!("null_placement")), "{names:?}");
     assert!(!directory.join("started").exists());
+}
+
+#[test]
+fn preview_requires_one_positive_limit_and_never_accepts_a_destination() {
+    for args in [
+        &["main.geox"][..],
+        &["main.geox", "--limit"],
+        &["main.geox", "--limit", "0"],
+        &["main.geox", "--limit", "-1"],
+        &["main.geox", "--limit", "+1"],
+        &["main.geox", "--limit", "1.5"],
+        &["main.geox", "--limit", "18446744073709551616"],
+        &["main.geox", "--limit", "1", "--limit", "2"],
+        &["main.geox", "--limit", "1", "--output", "out/result.json"],
+        &["main.geox", "--", "--limit", "1"],
+        &["--limit", "1"],
+        &["main.geox", "other.geox", "--limit", "1"],
+    ] {
+        assert_failure(&[&["preview", "--json"], args].concat(), 2, "GX-CLI-001");
+    }
+}
+
+fn preview(directory: &Path, worker: &Path, limit: &str) -> (i32, Value) {
+    let output = Command::new(env!("CARGO_BIN_EXE_geox"))
+        .args(["preview", "--limit", limit, "--json", "--", "main.geox"])
+        .env("GEOX_WORKER", worker)
+        .current_dir(directory)
+        .output()
+        .unwrap();
+    assert!(output.stderr.is_empty());
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(report.get("run").is_none());
+    (output.status.code().unwrap(), report)
+}
+
+#[test]
+fn preview_returns_a_labeled_prefix_and_full_counts_without_publishing() {
+    let directory = first_run("preview-partial");
+    let done = r#"{"Done":{"rows":[["822d57fffffffff",1]],"output_rows":2,"input_rows":4,"processed_rows":3,"groups":2}}"#;
+    let worker = script(&directory, &replies(done));
+    let (status, report) = preview(&directory, &worker, "1");
+    assert_eq!(status, 0, "{report}");
+    let result = &report["preview"];
+    let schema: Value =
+        serde_json::from_str(include_str!("../../spec/schemas/preview-v1.json")).unwrap();
+    crate::plan::validate(&schema, &schema, result).unwrap();
+    assert_eq!(
+        result["rows"],
+        json!([{"cell":"822d57fffffffff","events":1}])
+    );
+    assert_eq!(result["partial"], true);
+    assert_eq!(result["ordered"], true);
+    assert_eq!(result["returned"], 1);
+    assert_eq!(
+        result["counts"],
+        json!({"input":4,"processed":3,"groups":2,"output":2,"invalid":0,"filtered":1})
+    );
+    assert_eq!(result["policy"]["max_input_bytes"], 10485760);
+    assert_eq!(result["policy"]["timeout_ms"], 10000);
+    let job: Value =
+        serde_json::from_slice(&fs::read(directory.join("job.json")).unwrap()).unwrap();
+    assert_eq!(job["max_rows"], 10000);
+    assert_eq!(job["preview_limit"], 1);
+    let output = Command::new(env!("CARGO_BIN_EXE_geox"))
+        .args(["preview", "main.geox", "--limit", "1"])
+        .env("GEOX_WORKER", &worker)
+        .current_dir(&directory)
+        .output()
+        .unwrap();
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(text.contains("Partial preview") && text.contains("1 of 2"));
+    assert!(text.contains("822d57fffffffff"));
+    assert_eq!(
+        fs::read_to_string(directory.join("out/result.json")).unwrap(),
+        PRIOR
+    );
+    assert_eq!(fs::read_dir(directory.join("out")).unwrap().count(), 1);
+}
+
+#[test]
+fn preview_can_be_empty_or_exact_and_does_not_require_an_output_directory() {
+    let project = Project::new("preview-complete");
+    fs::rename(project.root.join("out"), project.directory.join("prior")).unwrap();
+    project.limits(u64::from(u32::MAX), 2000, 60000);
+    for (limit, rows, count, effective) in
+        [("1", json!([[40, 45]]), 1, 1), ("3000", json!([]), 0, 1000)]
+    {
+        let done =
+            json!({"Done":{"rows":rows,"input_rows":count,"processed_rows":count,"groups":null}});
+        let worker = script(&project.directory, &replies(&done.to_string()));
+        let (status, report) = preview(&project.root, &worker, limit);
+        assert_eq!(status, 0, "{report}");
+        let result = &report["preview"];
+        assert_eq!(result["partial"], false);
+        assert_eq!(result["ordered"], false);
+        assert_eq!(result["returned"], count);
+        assert_eq!(result["requested_limit"], limit.parse::<u64>().unwrap());
+        assert_eq!(result["effective_limit"], effective);
+        assert_eq!(result["policy"]["max_input_bytes"], 64 << 20);
+        assert_eq!(result["policy"]["timeout_ms"], 30000);
+        assert_eq!(result["policy"]["write"], false);
+        assert_eq!(result["policy"]["network"], false);
+        assert!(!project.root.join("out").exists());
+    }
+}
+
+#[test]
+fn preview_rejects_inconsistent_or_over_budget_replies_and_redacts_failures() {
+    let project = Project::new("preview-bad-reply");
+    project.limits(1000, 2, 20000);
+    for (reply, exit, code) in [
+        (
+            json!({"Done":{"rows":[],"input_rows":2,"processed_rows":2,"groups":null,"output_rows":2}}),
+            5,
+            "GX-RUN-001",
+        ),
+        (
+            json!({"Done":{"rows":[[1,2],[3,4]],"input_rows":2,"processed_rows":2,"groups":null}}),
+            5,
+            "GX-RUN-001",
+        ),
+        (
+            json!({"Done":{"rows":[[1,2]],"input_rows":3,"processed_rows":3,"groups":null,"output_rows":3}}),
+            6,
+            "GX-RUN-003",
+        ),
+        (
+            json!({"Failed":{"failure":"Coordinate","message":"private data"}}),
+            5,
+            "GX-DATA-001",
+        ),
+    ] {
+        let worker = script(&project.directory, &replies(&reply.to_string()));
+        let (status, report) = preview(&project.root, &worker, "1");
+        assert_eq!(status, exit, "{report}");
+        assert_eq!(report["diagnostics"][0]["code"], code);
+        assert!(report.get("preview").is_none());
+        assert!(!report.to_string().contains("private data"));
+    }
+    let worker = script(
+        &project.directory,
+        "cat > job.json\nhead -c 4194305 /dev/zero",
+    );
+    let (status, report) = preview(&project.root, &worker, "1");
+    assert_eq!(status, 6);
+    assert_eq!(
+        report["diagnostics"][0]["expected"]["max_reply_bytes"],
+        4 << 20
+    );
+    project.assert_untouched();
+}
+
+#[test]
+fn preview_checks_input_size_before_starting_the_worker() {
+    let project = Project::new("preview-size");
+    project.limits(1, 2, 20000);
+    let worker = script(&project.directory, MUST_NOT_START);
+    let (status, report) = preview(&project.root, &worker, "1");
+    assert_eq!(status, 6);
+    assert_eq!(report["diagnostics"][0]["code"], "GX-POLICY-002");
+    assert!(!project.directory.join("started").exists());
+    project.assert_untouched();
 }
