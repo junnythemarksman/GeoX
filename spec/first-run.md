@@ -11,6 +11,8 @@ The first compiler milestone takes the [fixture program](../fixtures/first-run/m
 5. `sort cell` orders the groups by ascending H3 index. Publish a JSON array of records containing a lowercase hexadecimal cell string and integer event count. Compare parsed JSON for correctness and require stable array order. For the canonical case, the run report includes `"counts": {"input":3,"filtered":1,"invalid":0,"processed":2,"groups":1,"output":1}`. All counts refer to rows at the named stage.
 6. `check` and `plan` use the declared schema without scanning the input. The typed plan exposes scan, filter, point derivation, H3 derivation, aggregation and sort in that order. At run time, enforce policy, probe backend capabilities, validate data and stage the result before publication. A failed run preserves an existing output file.
 
+The [run manifest](run.md) in a successful JSON report records the same counts, version information and digests. Its [schema](schemas/run-v1.json) describes the `run` field.
+
 ## First diagnostics
 
 | Condition | Code | CLI exit | Test observation |
@@ -19,6 +21,7 @@ The first compiler milestone takes the [fixture program](../fixtures/first-run/m
 | Unknown field | GX-BIND-001 | 2 | Static diagnostic spans the field token. |
 | Resolution 16 | GX-TYPE-001 | 2 | Static diagnostic spans the integer literal. |
 | Nullable coordinate passed to point | GX-TYPE-002 | 2 | Static diagnostic identifies the unrefined argument. |
+| Failed [worker capability check](../worker/README.md#before-opening-the-dataset) | GX-RUN-002 | 3 | The worker stops before reading the dataset. An existing output remains unchanged. |
 | Duplicate CSV header | GX-SCHEMA-001 | 5 | Input opening fails before processing records. |
 | Coordinate outside its allowed range | GX-DATA-001 | 5 | No new output is published, even after earlier valid rows. |
 

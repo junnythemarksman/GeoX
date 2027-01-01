@@ -333,14 +333,51 @@ pub fn project_without_data(name: &str) -> PathBuf {
 }
 
 fn check_json(directory: &Path, file: &str) -> (Option<i32>, Value) {
+    compiler_json(directory, "check", file)
+}
+
+fn compiler_json(directory: &Path, command: &str, file: &str) -> (Option<i32>, Value) {
     let output = Command::new(env!("CARGO_BIN_EXE_geox"))
-        .args(["check", file, "--json"])
+        .args([command, file, "--json"])
         .current_dir(directory)
         .output()
         .unwrap();
     assert!(output.stderr.is_empty());
     let report = serde_json::from_slice(&output.stdout).unwrap();
     (output.status.code(), report)
+}
+
+#[cfg(unix)]
+#[test]
+fn implicit_manifest_must_resolve_inside_the_project() {
+    use std::os::unix::fs::symlink;
+
+    let base = project_without_data("manifest-link");
+    let project = base.join("project");
+    fs::create_dir_all(project.join("config")).unwrap();
+    fs::copy(base.join("main.geox"), project.join("main.geox")).unwrap();
+    symlink("config/current.toml", project.join("geox.toml")).unwrap();
+    let target = project.join("config/current.toml");
+    // The target is valid TOML and the source matches it. Only the path is wrong.
+    symlink("../../geox.toml", &target).unwrap();
+    for command in ["check", "plan"] {
+        let (status, report) = compiler_json(&project, command, "main.geox");
+        assert_eq!(status, Some(2), "{report}");
+        assert_eq!(report["diagnostics"][0]["code"], "GX-MANIFEST-001");
+        assert_eq!(report["diagnostics"][0]["span"], Value::Null);
+        assert!(report.get(command).is_none());
+    }
+
+    // Keeping the manifest in a subdirectory must not move the project roots.
+    fs::remove_file(&target).unwrap();
+    fs::copy(base.join("geox.toml"), target).unwrap();
+    assert_eq!(check_json(&project, "main.geox").0, Some(0));
+    let (status, report) = compiler_json(&project, "plan", "main.geox");
+    assert_eq!(status, Some(0), "{report}");
+    assert_eq!(
+        report["plan"]["requested_policy"]["read_roots"],
+        json!(["."])
+    );
 }
 
 #[test]

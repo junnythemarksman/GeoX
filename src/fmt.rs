@@ -45,7 +45,7 @@ pub fn run(file: &str, check: bool) -> Result<Success, Vec<Diagnostic>> {
     let outcome = if changed { "is now" } else { "was already" };
     Ok(Success {
         text: format!("`{file}` {outcome} in the canonical layout."),
-        field: ("fmt", json!({ "file": file, "changed": changed })),
+        fields: vec![("fmt", json!({ "file": file, "changed": changed }))],
     })
 }
 

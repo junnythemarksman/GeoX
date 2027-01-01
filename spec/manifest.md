@@ -26,6 +26,8 @@ A field type is `Bool`, `Int64`, `Float64` or `String`. A `?` after the type mak
 
 ## Paths
 
+If `geox.toml` is a symbolic link, GeoX checks that its final target is inside the project directory before opening it. A link into a subdirectory does not change the project directory.
+
 Paths are relative to the project directory. An absolute path and a path with a `..` component are always rejected. GeoX follows symbolic links and rejects a path that leads out of the project directory. A dataset path must also lead into one of the read roots after its links are followed.
 
 A path may name something that does not exist. Loading a manifest never opens a dataset, so `check` and `plan` can run without the data. A path is rejected when the file system refuses to resolve it. This happens when a parent directory cannot be searched.
@@ -50,7 +52,7 @@ Each error exits with 2. It spans the key or value at fault in `geox.toml`. A mi
 
 | Code | Condition |
 |---|---|
-| GX-MANIFEST-001 | The manifest is missing, unreadable or too large. |
+| GX-MANIFEST-001 | The manifest is missing, unreadable or too large, or its path leads outside the project directory. |
 | GX-MANIFEST-002 | The file is not valid TOML in UTF-8. Repeated keys are included. |
 | GX-MANIFEST-003 | A key is unknown. |
 | GX-MANIFEST-004 | A required key is missing. |

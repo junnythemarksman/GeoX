@@ -21,13 +21,15 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-pub const JOB_VERSION: u32 = 1;
+pub const JOB_VERSION: u32 = 2;
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Job {
     pub version: u32,
     pub input: Input,
     pub query: Query,
+    /// Maximum size of the file when the worker opens it, in bytes.
+    pub max_input_bytes: u64,
     /// More result rows than this is [`Failure::RowLimit`].
     pub max_rows: u64,
     pub memory_limit_bytes: u64,
@@ -83,9 +85,20 @@ pub struct OutputColumn {
     pub json: bool,
 }
 
+/// Facts that only the worker can collect from the opened file and its build.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Provenance {
+    pub input_bytes: u64,
+    pub input_hash: String,
+    pub worker: String,
+    pub duckdb: String,
+    pub h3o: String,
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 pub enum Reply {
     Done {
+        provenance: Provenance,
         /// One array per row, in the order of [`Query::output`].
         rows: Vec<Vec<Value>>,
         input_rows: u64,
@@ -99,7 +112,21 @@ pub enum Reply {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Capability {
+    DuckDb,
+    H3,
+    Csv,
+    Parquet,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Failure {
+    /// A required capability failed its check before opening the dataset.
+    Unavailable(Capability),
+    /// The opened file is larger than the allowed size.
+    InputSize {
+        bytes: u64,
+    },
     /// The input names a column twice.
     DuplicateHeader,
     /// A declared column is missing or cannot be read as its declared type.

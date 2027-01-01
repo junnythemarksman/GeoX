@@ -383,6 +383,7 @@ fn argument_binding() {
         ("point()", &[("GX-BIND-006", "point()")]),
         ("is_present()", &[("GX-BIND-006", "is_present()")]),
         ("point(f, g, i, s)", &[("GX-BIND-007", "i")]),
+        ("point(1, 2, ((3)))", &[("GX-BIND-007", "3")]),
         // The missing `lat` is probably this one.
         (
             "point(lon: f, lt: q)",

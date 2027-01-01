@@ -473,6 +473,33 @@ fn a_grant_limits_the_request() {
     assert_eq!(policy.intersect(&grant).terms(), &terms(&[], &[], false, 0));
 }
 
+#[test]
+fn grant_intersection_uses_path_components_and_independent_limits() {
+    let project = directory("grant-boundaries");
+    let source = FIXTURE
+        .replace("pings.csv", "data/pings.csv")
+        .replace("read_roots = [\".\"]", "read_roots = [\"data\"]");
+    let request = load_in(&project, source).unwrap().policy;
+    let sibling_read = project.join("data-extra");
+    let sibling_write = project.join("out-extra");
+    let grant = OperatorGrant::new(PolicyTerms {
+        read_roots: vec![sibling_read],
+        write_roots: vec![sibling_write],
+        network: true,
+        max_input_bytes: 1,
+        max_output_rows: u64::MAX,
+        timeout_ms: 2,
+    })
+    .unwrap();
+    let effective = request.intersect(&grant);
+    assert!(effective.terms().read_roots.is_empty());
+    assert!(effective.terms().write_roots.is_empty());
+    assert!(!effective.terms().network);
+    assert_eq!(effective.terms().max_input_bytes, 1);
+    assert_eq!(effective.terms().max_output_rows, 10_000);
+    assert_eq!(effective.terms().timeout_ms, 2);
+}
+
 #[cfg(unix)]
 #[test]
 fn operator_roots_are_absolute_and_resolved() {

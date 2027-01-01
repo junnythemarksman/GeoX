@@ -6,6 +6,7 @@ use std::ffi::{c_char, CStr, CString};
 use std::marker::PhantomData;
 use std::ptr;
 
+use geox::job::{Capability, Failure};
 use libduckdb_sys as ffi;
 use serde_json::Value;
 
@@ -13,7 +14,7 @@ use crate::fault::{Fault, Outcome};
 use crate::functions::{Function, FUNCTIONS};
 
 /// The bindings describe exactly this version.
-const DUCKDB_VERSION: &str = "v2.0.1";
+pub const DUCKDB_VERSION: &str = "v2.0.1";
 
 pub struct Engine {
     connection: Connection,
@@ -28,9 +29,10 @@ impl Engine {
         // SAFETY: the function takes nothing and returns a static string.
         let version = unsafe { text(ffi::duckdb_library_version()) };
         if version != DUCKDB_VERSION {
-            return Err(Fault::engine(format!(
-                "the worker needs DuckDB {DUCKDB_VERSION} but found {version}"
-            )));
+            return Err(Fault::new(
+                Failure::Unavailable(Capability::DuckDb),
+                format!("the worker needs DuckDB {DUCKDB_VERSION} but found {version}"),
+            ));
         }
         // DuckDB would read zero as a limit that no query can meet.
         if memory_limit_bytes == 0 {
@@ -118,7 +120,10 @@ impl Engine {
             ffi::duckdb_register_scalar_function(self.connection.0, handle.0)
         };
         if status != ffi::DuckDBSuccess {
-            return Err(Fault::engine(format!("cannot register {}", function.name)));
+            return Err(Fault::new(
+                Failure::Unavailable(Capability::H3),
+                format!("cannot register {}", function.name),
+            ));
         }
         Ok(())
     }

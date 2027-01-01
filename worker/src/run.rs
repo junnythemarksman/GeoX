@@ -2,12 +2,15 @@
 
 use std::mem::size_of;
 
-use geox::job::{Failure, Job, OutputColumn, Reply, JOB_VERSION};
+use geox::job::{Failure, Job, OutputColumn, Provenance, Reply, JOB_VERSION};
 use serde_json::Value;
 
-use crate::engine::Engine;
+use crate::engine::{Engine, DUCKDB_VERSION};
 use crate::fault::{Fault, Outcome};
-use crate::input;
+use crate::{input, probe};
+
+// Exact dependency pin, checked against worker/Cargo.toml in the fixture test.
+const H3O_VERSION: &str = "0.12.0";
 
 pub fn run(job: &Job) -> Outcome<Reply> {
     if job.version != JOB_VERSION {
@@ -17,7 +20,17 @@ pub fn run(job: &Job) -> Outcome<Reply> {
         )));
     }
     let engine = Engine::open(job.memory_limit_bytes)?;
-    input::load(&engine, &job.input, &job.query.input_columns)?;
+    execute(engine, job)
+}
+
+pub(crate) fn execute(engine: Engine, job: &Job) -> Outcome<Reply> {
+    probe::verify(&engine, job.input.format)?;
+    let (input_bytes, input_hash) = input::load(
+        &engine,
+        &job.input,
+        &job.query.input_columns,
+        job.max_input_bytes,
+    )?;
     engine.lock_down()?;
 
     let query = &job.query;
@@ -29,6 +42,13 @@ pub fn run(job: &Job) -> Outcome<Reply> {
         job.memory_limit_bytes,
     )?;
     Ok(Reply::Done {
+        provenance: Provenance {
+            input_bytes,
+            input_hash,
+            worker: env!("CARGO_PKG_VERSION").into(),
+            duckdb: DUCKDB_VERSION.into(),
+            h3o: H3O_VERSION.into(),
+        },
         rows,
         input_rows: count(&engine, "SELECT count(*) FROM input")?,
         processed_rows: count(&engine, &query.processed_sql)?,

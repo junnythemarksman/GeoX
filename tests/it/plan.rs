@@ -70,7 +70,7 @@ fn schema() -> Value {
 /// Checks `value` against the JSON Schema keywords that ir-v1.json uses. Any
 /// other keyword panics. A property that the schema does not describe is an
 /// error too, which is stricter than JSON Schema.
-fn validate(root: &Value, rule: &Value, value: &Value) -> Result<(), String> {
+pub(super) fn validate(root: &Value, rule: &Value, value: &Value) -> Result<(), String> {
     let rule = rule.as_object().unwrap();
     // The type comes first, because the other keywords assume it.
     if let Some(ty) = rule.get("type") {

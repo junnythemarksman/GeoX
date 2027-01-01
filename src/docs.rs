@@ -40,10 +40,10 @@ pub fn search_command(query: &str) -> Success {
         .collect();
     Success {
         text,
-        field: (
+        fields: vec![(
             "docs",
             json!({"schema_version": DOCS_VERSION, "query": query, "results": results}),
-        ),
+        )],
     }
 }
 
@@ -62,14 +62,14 @@ pub fn show_command(name: &str) -> Result<Success, Report> {
     })?;
     Ok(Success {
         text: show_text(builtin),
-        field: (
+        fields: vec![(
             "docs",
             json!({
                 "schema_version": DOCS_VERSION,
                 "status": STATUS,
                 "builtin": show_json(builtin),
             }),
-        ),
+        )],
     })
 }
 

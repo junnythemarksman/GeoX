@@ -72,6 +72,8 @@ mkdir -p out
 ../../target/debug/geox run main.geox --output out/result.json
 ```
 
+Add `--json` to print the counts and [run manifest](spec/run.md) on stdout. The result file still holds just the records. Use a stable input file. The worker reads it again for the hash after staging the data, and concurrent writes can make the two reads disagree.
+
 GeoX looks for `geox-worker` in the folder of the `geox` program. Set `GEOX_WORKER` to an absolute path to use another one. GeoX never searches the current directory or `PATH` for it, and it downloads nothing during a run.
 
 The [acceptance script](fixtures/first-run/acceptance.py) runs every fixture.

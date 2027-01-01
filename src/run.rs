@@ -23,7 +23,10 @@ use serde::{Serialize, Serializer};
 use serde_json::{json, Value};
 
 use crate::diagnostics::{Code, Diagnostic, Location};
-use crate::job::{Failure, Input, InputFormat, Job, OutputColumn, Query, Reply, JOB_VERSION};
+use crate::job::{
+    Capability, Failure, Input, InputFormat, Job, OutputColumn, Provenance, Query, Reply,
+    JOB_VERSION,
+};
 use crate::manifest::{
     resolve, Dataset, Format, GrantedPolicy, Manifest, OperatorGrant, PolicyTerms,
 };
@@ -70,6 +73,17 @@ pub struct Counts {
     pub output: u64,
 }
 
+/// Evidence for one completed publication. The policy is the intersection
+/// applied by this run, which can be narrower than the project requested.
+#[derive(Debug)]
+pub struct Execution {
+    pub counts: Counts,
+    pub provenance: Provenance,
+    pub output_hash: String,
+    pub output_bytes: u64,
+    pub policy: GrantedPolicy,
+}
+
 /// The diagnostic for a program that [`crate::sql::compile`] refuses.
 pub fn refused(file: &str, refusal: &Refusal) -> Diagnostic {
     let names: Vec<&str> = refusal.unspecified.iter().map(|u| u.name()).collect();
@@ -113,6 +127,11 @@ impl Run<'_> {
     /// Executes `query` and publishes its result. After any error an existing
     /// output file is unchanged.
     pub fn execute(&self, query: Query) -> Result<Counts, Diagnostic> {
+        self.execute_report(query).map(|result| result.counts)
+    }
+
+    /// Like [`Run::execute`], with the evidence for the run manifest.
+    pub fn execute_report(&self, query: Query) -> Result<Execution, Diagnostic> {
         let policy = self.policy()?;
         let limits = policy.terms();
         let destination = self.destination(&policy)?;
@@ -120,12 +139,14 @@ impl Run<'_> {
             version: JOB_VERSION,
             input: self.input(&policy)?,
             query,
+            max_input_bytes: limits.max_input_bytes,
             max_rows: limits.max_output_rows,
             memory_limit_bytes: MEMORY_LIMIT_BYTES,
         };
         let timeout = Duration::from_millis(limits.timeout_ms);
         let reply = call_worker(self.worker, &job, timeout)?;
-        let (contents, counts) = self.accept(&job, reply)?;
+        let (contents, counts, provenance) = self.accept(&job, reply)?;
+        let output_hash = crate::digest::bytes(&contents);
 
         // The run may have taken long enough for the directories to change.
         if self.destination(&policy)? != destination {
@@ -133,7 +154,13 @@ impl Run<'_> {
         }
         crate::publish::publish(&destination, &contents)
             .map_err(|error| self.unwritable(&error.kind().to_string()))?;
-        Ok(counts)
+        Ok(Execution {
+            counts,
+            provenance,
+            output_hash,
+            output_bytes: contents.len() as u64,
+            policy,
+        })
     }
 
     fn policy(&self) -> Result<GrantedPolicy, Diagnostic> {
@@ -180,14 +207,7 @@ impl Run<'_> {
         }
         let (bytes, max) = (metadata.len(), limits.max_input_bytes);
         if bytes > max {
-            return Err(Diagnostic {
-                expected: Some(json!({"max_input_bytes": max})),
-                actual: Some(json!({"dataset": name, "bytes": bytes})),
-                ..Diagnostic::error(
-                    Code::PolicyInputSize,
-                    format!("The dataset `{name}` is larger than policy.max_input_bytes."),
-                )
-            });
+            return Err(self.input_too_large(bytes, max));
         }
         Ok(Input {
             path: path
@@ -199,6 +219,18 @@ impl Run<'_> {
                 Format::Parquet => InputFormat::Parquet,
             },
         })
+    }
+
+    fn input_too_large(&self, bytes: u64, max: u64) -> Diagnostic {
+        let name = &self.dataset.name;
+        Diagnostic {
+            expected: Some(json!({"max_input_bytes": max})),
+            actual: Some(json!({"dataset": name, "bytes": bytes})),
+            ..Diagnostic::error(
+                Code::PolicyInputSize,
+                format!("The dataset `{name}` is larger than policy.max_input_bytes."),
+            )
+        }
     }
 
     /// The output path with every link followed, also a link at its end, if the
@@ -259,14 +291,15 @@ impl Run<'_> {
     }
 
     /// The file contents and the counts of a reply that fits the job.
-    fn accept(&self, job: &Job, reply: Reply) -> Result<(Vec<u8>, Counts), Diagnostic> {
-        let (rows, input, processed, groups) = match reply {
+    fn accept(&self, job: &Job, reply: Reply) -> Result<(Vec<u8>, Counts, Provenance), Diagnostic> {
+        let (rows, input, processed, groups, provenance) = match reply {
             Reply::Done {
+                provenance,
                 rows,
                 input_rows,
                 processed_rows,
                 groups,
-            } => (rows, input_rows, processed_rows, groups),
+            } => (rows, input_rows, processed_rows, groups, provenance),
             // The message can quote a value of the input, and a diagnostic must
             // not hold raw data.
             Reply::Failed { failure, .. } => return Err(self.failure(job, failure)),
@@ -274,6 +307,12 @@ impl Run<'_> {
         let output = rows.len() as u64;
         if output > job.max_rows {
             return Err(self.failure(job, Failure::RowLimit));
+        }
+        if provenance.input_bytes > job.max_input_bytes {
+            return Err(self.input_too_large(provenance.input_bytes, job.max_input_bytes));
+        }
+        if !valid_provenance(&provenance) {
+            return Err(broken("sent invalid run metadata"));
         }
         let columns = &job.query.output;
         let consistent = groups.is_some() == job.query.groups_sql.is_some()
@@ -298,12 +337,29 @@ impl Run<'_> {
             groups: groups.unwrap_or(output),
             output,
         };
-        Ok((contents, counts))
+        Ok((contents, counts, provenance))
     }
 
     fn failure(&self, job: &Job, failure: Failure) -> Diagnostic {
         let name = &self.dataset.name;
         let (code, message, expected) = match failure {
+            Failure::Unavailable(capability) => {
+                let reason = match capability {
+                    Capability::DuckDb => "The worker requires a different version of DuckDB.",
+                    Capability::H3 => {
+                        "The worker could not verify the GeoX coordinate and H3 functions."
+                    }
+                    Capability::Csv => "The worker could not verify the DuckDB CSV reader.",
+                    Capability::Parquet => "The worker could not verify the DuckDB Parquet reader.",
+                };
+                return Diagnostic {
+                    actual: Some(json!({"unavailable": capability})),
+                    ..unavailable(reason.into())
+                };
+            }
+            Failure::InputSize { bytes } => {
+                return self.input_too_large(bytes, job.max_input_bytes)
+            }
             Failure::DuplicateHeader => (
                 Code::SchemaDuplicateHeader,
                 format!("The dataset `{name}` names a column twice."),
@@ -349,6 +405,19 @@ impl Run<'_> {
             ..Diagnostic::error(code, message)
         }
     }
+}
+
+fn valid_provenance(p: &Provenance) -> bool {
+    let hash_ok = p.input_hash.strip_prefix("sha256:").is_some_and(|hex| {
+        hex.len() == 64 && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    });
+    hash_ok
+        && [&p.worker, &p.duckdb, &p.h3o].iter().all(|version| {
+            (1..=128).contains(&version.len())
+                && version
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b".-+".contains(&b))
+        })
 }
 
 fn inside(roots: &[PathBuf], path: &Path) -> bool {

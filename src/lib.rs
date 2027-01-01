@@ -3,6 +3,7 @@
 //! the logical IR and the parent side of `geox run`.
 
 pub mod diagnostics;
+pub mod digest;
 pub mod ir;
 pub mod job;
 pub mod manifest;

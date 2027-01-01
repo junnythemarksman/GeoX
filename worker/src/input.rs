@@ -4,8 +4,9 @@
 //! DuckDB compares names without case and GeoX allows both `lon` and `Lon`.
 
 use std::fs::{self, File};
-use std::io::{BufRead, BufReader, Read};
+use std::io::{BufRead, BufReader, Read, Seek};
 use std::os::fd::AsRawFd;
+use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
 use geox::job::{Column, ColumnType, Failure, Input, InputFormat};
@@ -16,12 +17,17 @@ use crate::fault::{Fault, Outcome, SCHEMA_MARK};
 /// Bounds the memory that a hostile header can take.
 const MAX_HEADER_BYTES: u64 = 1 << 20;
 
-pub fn load(engine: &Engine, input: &Input, columns: &[Column]) -> Outcome<()> {
+pub fn load(
+    engine: &Engine,
+    input: &Input,
+    columns: &[Column],
+    max_input_bytes: u64,
+) -> Outcome<(u64, String)> {
     // DuckDB has no table without columns.
     if columns.is_empty() {
         return Err(Fault::engine("the job declares no input column"));
     }
-    let file = open(&input.path)?;
+    let (mut file, initial) = open(&input.path, max_input_bytes)?;
     // DuckDB opens the file through its descriptor. It therefore reads the file
     // that was checked, and no character of the path can act as a pattern.
     let path = format!("/proc/self/fd/{}", file.as_raw_fd());
@@ -29,16 +35,35 @@ pub fn load(engine: &Engine, input: &Input, columns: &[Column]) -> Outcome<()> {
         InputFormat::Csv => csv_select(&file, &path, columns)?,
         InputFormat::Parquet => parquet_select(engine, &path, columns)?,
     };
-    engine.execute(&format!("CREATE TABLE input AS {select}"))
+    engine.execute(&format!("CREATE TABLE input AS {select}"))?;
+    fingerprint(&mut file, &initial)
 }
 
-fn open(path: &str) -> Outcome<File> {
+// CSV header parsing advances the descriptor, and DuckDB opens it separately.
+// Reading the same descriptor avoids following a different path after staging.
+// Metadata checks can detect ordinary edits, but cannot guarantee a snapshot.
+fn fingerprint(file: &mut File, initial: &fs::Metadata) -> Outcome<(u64, String)> {
+    let failed = |error| Fault::engine(format!("cannot fingerprint the input: {error}"));
+    file.rewind().map_err(failed)?;
+    let hash = geox::digest::read(&mut *file, initial.len()).map_err(failed)?;
+    let after = file.metadata().map_err(failed)?;
+    if initial.len() != after.len()
+        || initial.ctime() != after.ctime()
+        || initial.ctime_nsec() != after.ctime_nsec()
+    {
+        return Err(Fault::engine("the input changed while it was read"));
+    }
+    Ok((initial.len(), hash))
+}
+
+fn open(path: &str, max_input_bytes: u64) -> Outcome<(File, fs::Metadata)> {
     let failed = |error| Fault::engine(format!("cannot open the input: {error}"));
     // The first check keeps the open from waiting on a pipe. The later checks
     // apply to the file that was opened.
     let regular = fs::metadata(path).map_err(failed)?.is_file();
     let file = File::open(path).map_err(failed)?;
-    if !regular || !file.metadata().map_err(failed)?.is_file() {
+    let metadata = file.metadata().map_err(failed)?;
+    if !regular || !metadata.is_file() {
         return Err(Fault::engine("the input is not a regular file"));
     }
     let opened = fs::read_link(format!("/proc/self/fd/{}", file.as_raw_fd())).map_err(failed)?;
@@ -47,7 +72,15 @@ fn open(path: &str) -> Outcome<File> {
             "the path of the input is not resolved or changed after it was checked",
         ));
     }
-    Ok(file)
+    // The file may have grown or been replaced since the parent checked it.
+    let bytes = metadata.len();
+    if bytes > max_input_bytes {
+        return Err(Fault::new(
+            Failure::InputSize { bytes },
+            "the input exceeds its size limit",
+        ));
+    }
+    Ok((file, metadata))
 }
 
 /// Returns the position in the file of each declared column.

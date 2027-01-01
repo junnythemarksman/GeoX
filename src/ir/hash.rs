@@ -3,7 +3,6 @@
 use std::fmt::Write;
 
 use serde_json::Value;
-use sha2::{Digest, Sha256};
 
 use super::Ir;
 
@@ -23,11 +22,7 @@ impl Ir {
         let json = serde_json::to_value(self).expect("every key of the IR is a string");
         let mut canonical = String::new();
         write_canonical(&json, &mut canonical);
-        let mut hash = "sha256:".to_owned();
-        for byte in Sha256::digest(canonical) {
-            write!(hash, "{byte:02x}").expect("a String accepts every write");
-        }
-        hash
+        crate::digest::bytes(canonical.as_bytes())
     }
 }
 

@@ -115,22 +115,28 @@ pub fn load(path: &Path) -> Result<Manifest, Vec<Diagnostic>> {
 /// says why there are none.
 fn read(path: &Path) -> Result<(PathBuf, Vec<u8>), String> {
     let describe = |error: io::Error| error.kind().to_string();
+    // The project is where geox.toml was requested, even if it is a link.
+    let directory = match path.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent,
+        _ => Path::new("."),
+    };
+    let project = directory.canonicalize().map_err(describe)?;
+    let resolved = path.canonicalize().map_err(describe)?;
+    if !resolved.starts_with(&project) {
+        return Err("it leads outside the project directory".into());
+    }
     // Opening a pipe could block forever, so look before opening.
-    if !fs::metadata(path).map_err(describe)?.is_file() {
+    if !fs::metadata(&resolved).map_err(describe)?.is_file() {
         return Err("it is not a regular file".into());
     }
     let mut bytes = Vec::new();
-    File::open(path)
+    File::open(resolved)
         .and_then(|file| file.take(MAX_MANIFEST_BYTES + 1).read_to_end(&mut bytes))
         .map_err(describe)?;
     if bytes.len() as u64 > MAX_MANIFEST_BYTES {
         return Err(format!("it is larger than {MAX_MANIFEST_BYTES} bytes"));
     }
-    let directory = match path.parent() {
-        Some(parent) if !parent.as_os_str().is_empty() => parent,
-        _ => Path::new("."),
-    };
-    Ok((directory.canonicalize().map_err(describe)?, bytes))
+    Ok((project, bytes))
 }
 
 type Item<'t, 'i> = &'t Spanned<DeValue<'i>>;

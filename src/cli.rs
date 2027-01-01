@@ -18,8 +18,8 @@ const PLANNED_COMMANDS: [&str; 9] = [
 /// The result of a successful command in both output forms.
 pub struct Success {
     pub text: String,
-    /// The name and value of the field this command adds to the JSON report.
-    pub field: (&'static str, Value),
+    /// Fields this command adds to the JSON report.
+    pub fields: Vec<(&'static str, Value)>,
 }
 
 /// True when `--json` occurs before any `--`.
@@ -167,7 +167,7 @@ fn version() -> Success {
              language: {LANGUAGE_VERSION}\n\
              IR: {IR_VERSION}"
         ),
-        field: (
+        fields: vec![(
             "versions",
             json!({
                 "compiler": compiler,
@@ -175,7 +175,7 @@ fn version() -> Success {
                 "language": LANGUAGE_VERSION,
                 "ir": IR_VERSION,
             }),
-        ),
+        )],
     }
 }
 
@@ -202,6 +202,7 @@ fn help() -> Success {
          \x20     Run the same checks, execute the program on its data with DuckDB\n\
          \x20     and write the result as a JSON array. The policy of geox.toml\n\
          \x20     applies. A failed run leaves an existing output file unchanged.\n\
+         \x20     With --json, report counts and a versioned run manifest.\n\
          \x20     GEOX_WORKER can hold the absolute path of the worker program,\n\
          \x20     which is otherwise geox-worker beside geox.\n\
          \x20 docs search <query>\n\
@@ -215,7 +216,7 @@ fn help() -> Success {
         PLANNED_COMMANDS.join(", ")
     );
     Success {
-        field: ("help", json!(text)),
+        fields: vec![("help", json!(text))],
         text,
     }
 }

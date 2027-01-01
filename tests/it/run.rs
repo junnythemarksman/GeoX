@@ -45,7 +45,20 @@ fn script(directory: &Path, body: &str) -> PathBuf {
 
 /// A worker that reads its job and then sends `reply`.
 fn replies(reply: &str) -> String {
+    let reply = with_provenance(reply);
     format!("cat > job.json\ncat <<'END'\n{reply}\nEND")
+}
+
+fn with_provenance(reply: &str) -> String {
+    let mut reply: Value = serde_json::from_str(reply).unwrap();
+    if let Some(done) = reply.get_mut("Done") {
+        let input = include_bytes!("../../fixtures/first-run/pings.csv");
+        done["provenance"] = json!({
+            "input_bytes": input.len(), "input_hash": geox::digest::bytes(input),
+            "worker": "0.1.0-dev", "duckdb": "v2.0.1", "h3o": "0.12.0"
+        });
+    }
+    reply.to_string()
 }
 
 /// A test directory with a `project` that has a dataset and a prior result.
@@ -179,9 +192,10 @@ fn a_run_sends_the_job_and_publishes_the_records() {
     assert_eq!(
         job,
         json!({
-            "version": 1,
+            "version": 2,
             "input": {"path": path.to_str().unwrap(), "format": "Csv"},
             "query": query(),
+            "max_input_bytes": 1000,
             "max_rows": 10,
             "memory_limit_bytes": MEMORY_LIMIT_BYTES,
         })
@@ -261,6 +275,20 @@ fn each_reported_failure_has_its_code() {
 }
 
 #[test]
+fn a_failed_capability_probe_is_unavailable_and_preserves_the_result() {
+    let project = Project::new("run-capability");
+    for capability in ["DuckDb", "H3", "Csv", "Parquet"] {
+        let reply = json!({"Failed": {
+            "failure": {"Unavailable": capability}, "message": "private worker details"
+        }});
+        let error = project.fails(&replies(&reply.to_string()), "GX-RUN-002");
+        assert_eq!(error.code.exit_code() as i32, 3);
+        assert_eq!(error.actual, Some(json!({"unavailable": capability})));
+        assert!(!json!(error).to_string().contains("private worker details"));
+    }
+}
+
+#[test]
 fn a_broken_worker_is_a_failed_run() {
     let project = Project::new("run-broken");
     let bad_status = format!("{}\nexit 3", replies(DONE));
@@ -301,6 +329,22 @@ fn a_missing_worker_or_library_is_unavailable() {
         assert_eq!(error.code.as_str(), "GX-RUN-002");
     }
     project.assert_untouched();
+}
+
+#[test]
+fn invalid_provenance_prevents_publication() {
+    let project = Project::new("run-invalid-provenance");
+    for (key, value, code) in [
+        ("input_hash", json!("a raw value"), "GX-RUN-001"),
+        ("worker", json!("a path/to/a/file"), "GX-RUN-001"),
+        ("input_bytes", json!(1001), "GX-POLICY-002"),
+    ] {
+        let mut reply: Value = serde_json::from_str(&with_provenance(DONE)).unwrap();
+        reply["Done"]["provenance"][key] = value;
+        project.fails(&format!("echo '{reply}'"), code);
+    }
+    // An old reply with no metadata must fail too.
+    project.fails(&format!("echo '{DONE}'"), "GX-RUN-001");
 }
 
 #[test]
@@ -380,7 +424,7 @@ fn full_pipes_do_not_block_the_run() {
     // This worker never reads its job.
     let mut long = query();
     long.sql = "x".repeat(1_000_000);
-    let body = format!("echo '{DONE}'");
+    let body = format!("echo '{}'", with_provenance(DONE));
     let counts = project.execute_query(&manifest, "out/result.json", &body, long);
     assert_eq!(counts.unwrap().output, 1);
 }
@@ -570,6 +614,23 @@ fn the_dataset_must_be_a_file_of_the_allowed_size() {
     assert!(!project.directory.join("started").exists());
 }
 
+#[test]
+fn an_oversized_file_at_worker_open_has_the_same_policy_diagnostic() {
+    let project = Project::new("run-input-worker");
+    let reply = json!({"Failed": {
+        "failure": {"InputSize": {"bytes": 1001}},
+        "message": "private worker details"
+    }});
+    let error = project.fails(&replies(&reply.to_string()), "GX-POLICY-002");
+    assert_eq!(error.code.exit_code() as i32, 6);
+    assert_eq!(error.expected, Some(json!({"max_input_bytes": 1000})));
+    assert_eq!(
+        error.actual,
+        Some(json!({"dataset": "pings", "bytes": 1001}))
+    );
+    assert!(!error.message.contains("private"));
+}
+
 // The worker path, the refusal and the command line.
 
 #[test]
@@ -670,8 +731,20 @@ fn run_writes_the_first_run_result() {
     let directory = first_run("run-first");
     let done = DONE.replace("[2,\"a\"]", "[\"822d57fffffffff\",2]");
     let worker = script(&directory, &replies(&done));
-    let (status, report) = geox_run(&directory, worker.as_os_str(), &FIRST_RUN);
+    let (status, mut report) = geox_run(&directory, worker.as_os_str(), &FIRST_RUN);
     assert_eq!(status, Some(0), "{report}");
+    let run = report.as_object_mut().unwrap().remove("run").unwrap();
+    let schema: Value =
+        serde_json::from_str(include_str!("../../spec/schemas/run-v1.json")).unwrap();
+    crate::plan::validate(&schema, &schema, &run).unwrap();
+    assert_eq!(run["counts"], report["counts"]);
+    assert_eq!(run["input"]["hash_basis"], "descriptor_after_staging");
+    assert_eq!(run["output"]["schema"][0]["type"], "H3Cell<2>");
+    assert_eq!(run["versions"]["job"], geox::job::JOB_VERSION);
+    assert_eq!(run["policy"]["memory_limit_bytes"], MEMORY_LIMIT_BYTES);
+    assert_eq!(run["policy"]["max_reply_bytes"], MAX_REPLY_BYTES);
+    assert!(!run.to_string().contains("pings.csv"));
+    assert!(!run.to_string().contains("822d57fffffffff"));
     assert_eq!(
         report,
         json!({
@@ -684,6 +757,8 @@ fn run_writes_the_first_run_result() {
         })
     );
     let result = fs::read(directory.join("out/result.json")).unwrap();
+    assert_eq!(run["output"]["hash"], geox::digest::bytes(&result));
+    assert_eq!(run["output"]["bytes"], result.len());
     let expected = include_str!("../../fixtures/first-run/expected.json");
     assert_eq!(
         serde_json::from_slice::<Value>(&result).unwrap(),
@@ -704,6 +779,37 @@ fn run_writes_the_first_run_result() {
 }
 
 #[test]
+fn the_manifest_uses_checked_source_bytes_and_the_effective_policy() {
+    let directory = first_run("run-source-hash");
+    let source = directory.join("main.geox");
+    let original = fs::read(&source).unwrap();
+    let manifest = directory.join("geox.toml");
+    let request = fs::read_to_string(&manifest)
+        .unwrap()
+        .replace("network = false", "network = true");
+    fs::write(manifest, request).unwrap();
+
+    // The worker appends a comment after the compiler checked the file.
+    let done = DONE.replace("[2,\"a\"]", "[\"822d57fffffffff\",2]");
+    let body = format!("echo '# private comment' >> main.geox\n{}", replies(&done));
+    let worker = script(&directory, &body);
+    let invoke = || {
+        let (status, report) = geox_run(&directory, worker.as_os_str(), &FIRST_RUN);
+        assert_eq!(status, Some(0), "{report}");
+        report["run"].clone()
+    };
+    let first = invoke();
+    let edited = fs::read(&source).unwrap();
+    let second = invoke();
+    assert_ne!(original, edited);
+    assert_eq!(first["source_hash"], geox::digest::bytes(&original));
+    assert_eq!(second["source_hash"], geox::digest::bytes(&edited));
+    assert_eq!(first["plan"], second["plan"]);
+    assert_eq!(first["policy"]["network"], false);
+    assert!(!second.to_string().contains("private comment"));
+}
+
+#[test]
 fn a_failed_run_exits_with_the_code_of_its_diagnostic() {
     let directory = first_run("run-failed");
     let reply = r#"{"Failed":{"failure":"Coordinate","message":""}}"#;
@@ -715,6 +821,7 @@ fn a_failed_run_exits_with_the_code_of_its_diagnostic() {
     ] {
         let (status, report) = geox_run(&directory, worker, &FIRST_RUN);
         assert_eq!(status, Some(exit), "{report}");
+        assert!(report.get("run").is_none() && report.get("counts").is_none());
         assert_eq!(report["diagnostics"][0]["code"], code);
         let result = fs::read_to_string(directory.join("out/result.json"));
         assert_eq!(result.unwrap(), PRIOR);

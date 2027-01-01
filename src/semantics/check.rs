@@ -708,7 +708,7 @@ impl<'a> Checker<'a> {
 
         for (index, argument) in call.positional.iter().enumerate() {
             if index == params.len() {
-                self.too_many_arguments(builtin, call.positional.len(), argument.span);
+                self.too_many_arguments(builtin, call.positional.len(), ungroup(argument).span);
                 valid = false;
                 break;
             }

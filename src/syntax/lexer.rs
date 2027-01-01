@@ -129,10 +129,6 @@ impl Lexer<'_> {
 
     /// An `Integer` is in `[0, i64::MAX]` and a `Float` in `[0, f64::MAX]`, so
     /// neither is ever negative, infinite or NaN. A small float may round to 0.
-    ///
-    /// The standard library rounds a float correctly while its literal is
-    /// shorter than 65,000 bytes. Beyond that it may cut off an exponent of six
-    /// or more digits that offsets the length of the mantissa.
     fn number(&mut self, start: usize) -> (TokenKind, usize) {
         let bytes = self.source.as_bytes();
         let is_digit_at = |at: usize| bytes.get(at).is_some_and(u8::is_ascii_digit);
@@ -171,7 +167,7 @@ impl Lexer<'_> {
         // The text is well formed, so parsing fails only on overflow.
         let text = &self.source[start..end];
         let kind = if is_float {
-            let value = text.parse().ok().filter(|value: &f64| value.is_finite());
+            let value = float(text).filter(|value| value.is_finite());
             value.map(TokenKind::Float)
         } else {
             text.parse().ok().map(TokenKind::Integer)
@@ -266,6 +262,39 @@ impl Lexer<'_> {
         );
         (TokenKind::Invalid, start + length)
     }
+}
+
+/// Rust can cap a very large exponent before it cancels the length of the
+/// mantissa. For long literals, combine the scales before asking Rust to round.
+fn float(text: &str) -> Option<f64> {
+    if text.len() < 65_000 {
+        return text.parse().ok();
+    }
+    let (mantissa, exponent) = text.split_once(['e', 'E']).unwrap_or((text, "0"));
+    let (whole, fraction) = mantissa.split_once('.').unwrap_or((mantissa, ""));
+    let digits = whole.bytes().chain(fraction.bytes());
+    let zeros = digits.clone().take_while(|&digit| digit == b'0').count();
+    let mut significant = digits.skip(zeros);
+
+    // Every Float64 rounding midpoint has fewer than 800 significant decimal
+    // digits. For a fractional midpoint the numerator is below 2^54 and
+    // clearing its denominator multiplies by at most 5^1075. Beyond that
+    // prefix only a nonzero tail matters, because it breaks an exact tie.
+    let mut prefix: String = significant.by_ref().take(800).map(char::from).collect();
+    if prefix.is_empty() {
+        return Some(0.0);
+    }
+    if significant.any(|digit| digit != b'0') {
+        prefix.push('1');
+    }
+    // An exponent too large for i128 dominates any possible source length.
+    let scale = whole.len() as i128 - zeros as i128 - prefix.len() as i128;
+    let exponent = match exponent.parse::<i128>() {
+        Ok(value) => value.saturating_add(scale),
+        Err(_) if exponent.starts_with('-') => return Some(0.0),
+        Err(_) => return None,
+    };
+    format!("{prefix}e{exponent}").parse().ok()
 }
 
 /// Whether a token, whitespace or a comment starts at the first byte of `rest`.

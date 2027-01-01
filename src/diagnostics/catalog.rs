@@ -126,7 +126,7 @@ pub enum Code {
     PolicyInputSize,
     /// The engine or its worker failed while executing.
     RunFailed,
-    /// The worker program or the DuckDB library is not available.
+    /// The worker, DuckDB library or a required engine capability is unavailable.
     RunUnavailable,
     /// The result has more rows than the policy allows.
     RunRowLimit,

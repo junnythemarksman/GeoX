@@ -6,6 +6,7 @@ mod engine;
 mod fault;
 mod functions;
 mod input;
+mod probe;
 mod run;
 #[cfg(test)]
 mod tests;

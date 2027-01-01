@@ -15,12 +15,17 @@ use crate::fmt::read_source;
 /// The checked `file` and the `geox.toml` in the current directory. Syntax errors
 /// come alone, and so do manifest errors. No dataset is opened.
 pub fn load(file: &str) -> Result<(Program, Manifest), Vec<Diagnostic>> {
+    load_source(file).map(|(program, manifest, _)| (program, manifest))
+}
+
+/// Returns the exact bytes that were checked so a run never reopens the source.
+pub fn load_source(file: &str) -> Result<(Program, Manifest, Vec<u8>), Vec<Diagnostic>> {
     let (_, bytes) = read_source(file)?;
     let source = decode(&bytes, file).map_err(|error| vec![error])?;
     let syntax = parse(source, file)?;
     let manifest = geox::manifest::load(Path::new("geox.toml"))?;
     let program = check(&syntax, &manifest, file)?;
-    Ok((program, manifest))
+    Ok((program, manifest, bytes))
 }
 
 /// Lists the fields that the program returns.
@@ -41,9 +46,9 @@ pub fn run(file: &str) -> Result<Success, Vec<Diagnostic>> {
         .collect();
     Ok(Success {
         text,
-        field: (
+        fields: vec![(
             "check",
             json!({"file": file, "dataset": program.dataset, "output": output}),
-        ),
+        )],
     })
 }

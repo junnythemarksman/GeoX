@@ -29,8 +29,9 @@ fn run(args: &[OsString]) -> io::Result<ExitCode> {
     };
     if cli::wants_json(args) {
         let added: Map<String, Value> = success
-            .map(|s| (s.field.0.to_owned(), s.field.1))
             .into_iter()
+            .flat_map(|s| s.fields)
+            .map(|(name, value)| (name.to_owned(), value))
             .collect();
         print_json(&report, added)?;
     } else if let Some(success) = success {

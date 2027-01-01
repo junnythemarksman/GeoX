@@ -10,6 +10,7 @@ schema and bind `pings` to the indicated file and format.
 | `reordered.csv` | 3 | 1 | 2 | 1 | [expected.json](expected.json) |
 | `pings.parquet` | 3 | 1 | 2 | 1 | [expected.json](expected.json) |
 | `multi-cell.csv` | 4 | 1 | 3 | 2 | [multi-cell.expected.json](multi-cell.expected.json) |
+| `multi-cell.parquet` | 4 | 1 | 3 | 2 | [multi-cell.expected.json](multi-cell.expected.json) |
 
 The first three files encode the same events. The CSV with reversed
 columns tests binding by name against Parquet's `lon,lat` order. Empty CSV
@@ -43,3 +44,12 @@ invalid dataset. Each failure must leave any existing output intact.
 | `nullable-input.geox` | `GX-TYPE-002` because `lon` can still be null |
 | `duplicate-header.csv` | `GX-SCHEMA-001` for repeated `lon` |
 | `invalid-coordinate.csv` | `GX-DATA-001` for latitude 91 after two valid events |
+| `invalid-coordinate.parquet` | `GX-DATA-001` for the same late invalid latitude with reversed columns |
+
+## Running the cases
+
+From the repository root, run `python3 fixtures/first-run/acceptance.py target/debug/geox` with the matching worker built. The runner uses the Python standard library and a temporary project. It checks ordered records and counts at the exact input byte and output row limits, then lowers each limit by one for the two-cell files. It also tests filtered null pairs, non-finite and malformed values, a truncated Parquet footer and an output link outside the write root. On failure it checks the output directory for changes, including leftover staging files.
+
+For each successful run, the runner recomputes the source, input and output digests from the files. It checks the run report against `geox plan`, the requested limits and the pinned engine and worker protocol versions.
+
+`multi-cell.parquet` and `invalid-coordinate.parquet` were generated with PyArrow 23.0.0. Each uses the rows of the matching CSV in order, with nullable double columns `lat,lon` and no compression.

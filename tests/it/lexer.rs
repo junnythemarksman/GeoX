@@ -261,6 +261,69 @@ fn numbers() {
 }
 
 #[test]
+fn long_floats_preserve_their_scale_and_rounding() {
+    let zeros = "0".repeat(1_000_000);
+    for (text, value) in [
+        (format!("0.{zeros}181e1000003"), 181.0),
+        (format!("45{zeros}E-1000000"), 45.0),
+        (format!("0.{zeros}5e999677"), 5e-324),
+    ] {
+        let lexed = lex(&text, FILE);
+        assert_eq!(lexed.tokens[0].kind, Float(value));
+    }
+
+    // Midpoint between adjacent Float64 values, then just above the tie.
+    let zeros = &zeros[..65_000];
+    let tie = format!("9007199254740993.{zeros}");
+    assert_eq!(
+        lex(&tie, FILE).tokens[0].kind,
+        Float(9_007_199_254_740_992.0)
+    );
+    let above = format!("{tie}1");
+    assert_eq!(
+        lex(&above, FILE).tokens[0].kind,
+        Float(9_007_199_254_740_994.0)
+    );
+
+    let huge = "9".repeat(65_000);
+    for text in [format!("0e{huge}"), format!("1e-{huge}")] {
+        assert_eq!(lex(&text, FILE).tokens[0].kind, Float(0.0));
+    }
+    let overflow = format!("1e{huge}");
+    assert_lexes(
+        &overflow,
+        &[(BadLiteral, &overflow)],
+        &[(0, overflow.len())],
+    );
+}
+
+#[test]
+fn padding_decimals_preserves_the_float64_value() {
+    let zeros = "0".repeat(65_000);
+    for short in [
+        "0.1",
+        "180.00000000000003",
+        "9007199254740995.0",
+        "1.7976931348623158e308",
+        "1.7976931348623159e308",
+        "2.2250738585072014e-308",
+        "2.2250738585072011e-308",
+        "2.4703282292062327e-324",
+        "2.4703282292062328e-324",
+    ] {
+        let (mantissa, exponent) = short.split_once('e').unwrap_or((short, "0"));
+        let padded = format!("{mantissa}{zeros}e{exponent}");
+        let expected = short.parse::<f64>().unwrap();
+        let expected = if expected.is_finite() {
+            Float(expected)
+        } else {
+            BadLiteral
+        };
+        assert_eq!(lex(&padded, FILE).tokens[0].kind, expected, "{short}");
+    }
+}
+
+#[test]
 fn malformed_numbers_cover_the_word_characters_after_them() {
     for text in [
         "10km",

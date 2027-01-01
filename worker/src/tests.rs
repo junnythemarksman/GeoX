@@ -1,5 +1,7 @@
 //! Tests on the real DuckDB library.
 
+mod probe;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -100,6 +102,7 @@ fn job(path: String, declared: &[(&str, ColumnType)], sql: &str, output: &[&str]
                 })
                 .collect(),
         },
+        max_input_bytes: u64::MAX,
         max_rows: 100_000,
         memory_limit_bytes: MEMORY,
     }
@@ -171,6 +174,7 @@ fn fixtures_give_the_expected_rows_and_counts() {
         let expected: Value =
             serde_json::from_str(&fs::read_to_string(fixture(expected)).unwrap()).unwrap();
         let Reply::Done {
+            provenance,
             rows,
             input_rows,
             processed_rows,
@@ -185,6 +189,13 @@ fn fixtures_give_the_expected_rows_and_counts() {
             .collect();
         assert_eq!(records, expected, "{input}");
         assert_eq!((input_rows, processed_rows, groups), counts, "{input}");
+        let bytes = fs::read(fixture(input)).unwrap();
+        assert_eq!(provenance.input_bytes, bytes.len() as u64);
+        assert_eq!(provenance.input_hash, geox::digest::bytes(&bytes));
+        assert_eq!(provenance.worker, env!("CARGO_PKG_VERSION"));
+        assert_eq!(provenance.duckdb, "v2.0.1");
+        let pin = format!("h3o = {{ version = \"={}\"", provenance.h3o);
+        assert!(include_str!("../Cargo.toml").contains(&pin));
     }
 }
 
@@ -465,6 +476,34 @@ fn a_job_runs_locked_and_only_select_statements() {
     ] {
         job.query.sql = sql;
         assert_eq!(failure(&job).0, Failure::Engine, "{}", job.query.sql);
+    }
+}
+
+#[test]
+fn the_input_size_limit_applies_to_the_opened_file_before_reading_it() {
+    for name in ["pings.csv", "pings.parquet"] {
+        let mut job = first_run(name);
+        let bytes = fs::metadata(&job.input.path).unwrap().len();
+        job.max_input_bytes = bytes;
+        assert_eq!(rows(&job).unwrap(), json!([["822d57fffffffff", 2]]));
+        job.max_input_bytes = bytes - 1;
+        assert_eq!(failure(&job).0, Failure::InputSize { bytes });
+    }
+
+    // Replace a file that fit when the parent prepared the job. Even a bad
+    // header or Parquet footer must go unread if the new file is too large.
+    let folder = Folder::new();
+    for name in ["input.csv", "input.parquet"] {
+        let path = folder.write(name, "x");
+        let mut job = job(
+            path,
+            &[("x", ColumnType::Int64)],
+            "SELECT c1 FROM input",
+            &["x"],
+        );
+        job.max_input_bytes = 1;
+        fs::rename(folder.write("replacement", "x,x\n"), &job.input.path).unwrap();
+        assert_eq!(failure(&job).0, Failure::InputSize { bytes: 4 });
     }
 }
 

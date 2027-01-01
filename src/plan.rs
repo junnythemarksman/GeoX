@@ -58,7 +58,7 @@ pub fn run(file: &str) -> Result<Success, Vec<Diagnostic>> {
     );
     Ok(Success {
         text,
-        field: (
+        fields: vec![(
             "plan",
             json!({
                 "file": file,
@@ -76,7 +76,7 @@ pub fn run(file: &str) -> Result<Success, Vec<Diagnostic>> {
                 },
                 "unknowns": UNKNOWNS,
             }),
-        ),
+        )],
     })
 }
 
