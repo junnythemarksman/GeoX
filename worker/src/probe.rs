@@ -26,6 +26,13 @@ pub fn verify(engine: &Engine, format: InputFormat) -> Outcome<()> {
         "SELECT geox_planar_distance(1, 2, 4, 6) = 5 \
             AND abs(geox_great_circle_distance(179, 0, -179, 0) - 222390.1604670658) < 1e-6",
     )?;
+    require(
+        engine,
+        Capability::Area,
+        r#"SELECT geox_planar_area(g) = 1
+           AND abs(geox_spherical_area(g) - 12363718145.180046) < 1e-4
+           FROM (SELECT '{"type":"Polygon","coordinates":[[[0,0],[1,0],[1,1],[0,1],[0,0]]]}' AS g)"#,
+    )?;
     // Binding a reader to a file can already read it. Instead, check the
     // catalog for every table function used by the selected input format.
     match format {
@@ -42,6 +49,26 @@ pub fn verify(engine: &Engine, format: InputFormat) -> Outcome<()> {
              WHERE function_type = 'table' AND function_name IN ('read_parquet', 'parquet_schema', 'parquet_kv_metadata')",
         ),
     }
+}
+
+/// Verify the optional staging callback and GEOS orientation on a
+/// clockwise triangle before the input is copied or opened by DuckDB.
+pub fn polygon(engine: &Engine) -> Outcome<()> {
+    let triangle =
+        geox::spatial::PolygonGeometry::Polygon(vec![vec![[0., 0.], [0., 2.], [1., 0.], [0., 0.]]]);
+    let hex: String = triangle
+        .wkb()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    require(
+        engine,
+        Capability::Geos,
+        &format!(
+            r#"SELECT geox_wkb_polygon(from_hex('{hex}'), false, true) =
+           '{{"type":"Polygon","coordinates":[[[0.0,0.0],[1.0,0.0],[0.0,2.0],[0.0,0.0]]]}}'"#
+        ),
+    )
 }
 
 fn require(engine: &Engine, capability: Capability, sql: &str) -> Outcome<()> {

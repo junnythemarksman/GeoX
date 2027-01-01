@@ -1,5 +1,5 @@
 //! The logical IR, its semantic hash and `geox plan`, against spec/plan.md and
-//! spec/schemas/ir-v3.json.
+//! spec/schemas/ir-v4.json.
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -64,12 +64,11 @@ fn plan(directory: &Path, args: &[&str]) -> (Option<i32>, Value) {
 // The JSON form.
 
 fn schema() -> Value {
-    serde_json::from_str(include_str!("../../spec/schemas/ir-v3.json")).unwrap()
+    serde_json::from_str(include_str!("../../spec/schemas/ir-v4.json")).unwrap()
 }
 
-/// Checks `value` against the JSON Schema keywords that ir-v3.json uses. Any
-/// other keyword panics. A property that the schema does not describe is an
-/// error too, which is stricter than JSON Schema.
+/// Checks `value` against the JSON Schema keywords that ir-v4.json uses. Any
+/// other keyword panics.
 pub(super) fn validate(root: &Value, rule: &Value, value: &Value) -> Result<(), String> {
     let rule = rule.as_object().unwrap();
     // The type comes first, because the other keywords assume it.
@@ -82,9 +81,19 @@ pub(super) fn validate(root: &Value, rule: &Value, value: &Value) -> Result<(), 
             return Err(format!("the type is not {ty}: {value}"));
         }
     }
+    if let Some(condition) = rule.get("if") {
+        let branch = if validate(root, condition, value).is_ok() {
+            "then"
+        } else {
+            "else"
+        };
+        if let Some(selected) = rule.get(branch) {
+            validate(root, selected, value)?;
+        }
+    }
     for (keyword, expected) in rule {
         let valid = match keyword.as_str() {
-            "$schema" | "$defs" | "title" | "description" | "type" => true,
+            "$schema" | "$defs" | "title" | "description" | "type" | "if" | "then" | "else" => true,
             "$ref" => {
                 let pointer = expected.as_str().unwrap().strip_prefix('#').unwrap();
                 validate(root, root.pointer(pointer).unwrap(), value)?;
@@ -116,9 +125,10 @@ pub(super) fn validate(root: &Value, rule: &Value, value: &Value) -> Result<(), 
                     .all(|key| value.get(key.as_str().unwrap()).is_some())
             }
             "properties" => {
-                for (key, value) in value.as_object().unwrap() {
-                    let rule = expected.get(key).ok_or(format!("`{key}` is undescribed"))?;
-                    validate(root, rule, value).map_err(|error| format!("{key}: {error}"))?;
+                for (key, rule) in expected.as_object().unwrap() {
+                    if let Some(value) = value.get(key) {
+                        validate(root, rule, value).map_err(|error| format!("{key}: {error}"))?;
+                    }
                 }
                 true
             }
@@ -128,12 +138,21 @@ pub(super) fn validate(root: &Value, rule: &Value, value: &Value) -> Result<(), 
                 }
                 true
             }
+            "allOf" => {
+                for rule in expected.as_array().unwrap() {
+                    validate(root, rule, value)?;
+                }
+                true
+            }
+            "not" => validate(root, expected, value).is_err(),
             "oneOf" | "anyOf" => {
                 let rules = expected.as_array().unwrap();
                 let results = rules.iter().map(|rule| validate(root, rule, value));
                 let errors: Vec<String> = results.filter_map(Result::err).collect();
-                if errors.len() + 1 != rules.len() {
-                    return Err(format!("not exactly one of: {errors:?}"));
+                if (keyword == "oneOf" && errors.len() + 1 != rules.len())
+                    || (keyword == "anyOf" && errors.len() == rules.len())
+                {
+                    return Err(format!("no valid match for {keyword}: {errors:?}"));
                 }
                 true
             }
@@ -176,8 +195,8 @@ fn matches(pattern: &str, text: &str) -> bool {
                     .bytes()
                     .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
         }),
-        "^(Bool|Int64|Float64|String|Point<OGC:CRS84>|Point<EPSG:3857>|H3Boundary<OGC:CRS84>|Area<m²>|ProjectedDistance<m>|SphericalDistance<m>|H3Cell<([0-9]|1[0-5])>)$" => {
-            let scalars = ["Bool", "Int64", "Float64", "String", "Point<OGC:CRS84>", "Point<EPSG:3857>", "H3Boundary<OGC:CRS84>", "Area<m²>", "ProjectedDistance<m>", "SphericalDistance<m>"];
+        "^(Bool|Int64|Float64|String|Timestamp<UTC,ms>|Point<OGC:CRS84>|Point<EPSG:3857>|Polygon<OGC:CRS84>|Polygon<EPSG:3857>|MultiPolygon<OGC:CRS84>|MultiPolygon<EPSG:3857>|H3Boundary<OGC:CRS84>|Area<m²>|ProjectedArea<m²>|SphericalArea<m²>|ProjectedDistance<m>|SphericalDistance<m>|H3Cell<([0-9]|1[0-5])>)$" => {
+            let scalars = ["Bool", "Int64", "Float64", "String", "Timestamp<UTC,ms>", "Point<OGC:CRS84>", "Point<EPSG:3857>", "Polygon<OGC:CRS84>", "Polygon<EPSG:3857>", "MultiPolygon<OGC:CRS84>", "MultiPolygon<EPSG:3857>", "H3Boundary<OGC:CRS84>", "Area<m²>", "ProjectedArea<m²>", "SphericalArea<m²>", "ProjectedDistance<m>", "SphericalDistance<m>"];
             scalars.contains(&text) || (0..=15).any(|r| text == format!("H3Cell<{r}>"))
         }
         other => panic!("unknown pattern {other}"),
@@ -216,6 +235,80 @@ fn file_backed_join_matches_the_current_ir_schema() {
     let manifest = manifest("file-join-schema", &text);
     let program = ir(&manifest, "from d |> derive p = web_mercator(point(i, f)) |> spatial_join zone = within(p, zones_3857(zones))");
     assert_valid(&program);
+}
+
+#[test]
+fn geometry_metadata_schemas_require_matching_kind_crs_axes_and_units() {
+    let ir = schema();
+    let run: Value = serde_json::from_str(include_str!("../../spec/schemas/run-v4.json")).unwrap();
+    for (root, pointer) in [(&ir, "/$defs/output/items"), (&run, "/$defs/fields/items")] {
+        let rule = root.pointer(pointer).unwrap();
+        for (kind, crs, axes, unit) in [
+            (
+                "Point",
+                "OGC:CRS84",
+                json!(["longitude", "latitude"]),
+                "degree",
+            ),
+            (
+                "Polygon",
+                "OGC:CRS84",
+                json!(["longitude", "latitude"]),
+                "degree",
+            ),
+            (
+                "MultiPolygon",
+                "OGC:CRS84",
+                json!(["longitude", "latitude"]),
+                "degree",
+            ),
+            (
+                "Point",
+                "EPSG:3857",
+                json!(["easting", "northing"]),
+                "metre",
+            ),
+            (
+                "Polygon",
+                "EPSG:3857",
+                json!(["easting", "northing"]),
+                "metre",
+            ),
+            (
+                "MultiPolygon",
+                "EPSG:3857",
+                json!(["easting", "northing"]),
+                "metre",
+            ),
+        ] {
+            let field = json!({"id":"f1", "name":"shape", "type":format!("{kind}<{crs}>"), "nullable":false,
+                "geometry":{"kind":kind,"crs":crs,"axes":axes,"unit":unit,"dimensions":2,"edges":"planar"}});
+            assert!(validate(root, rule, &field).is_ok(), "{field}");
+            let mut missing = field.clone();
+            missing.as_object_mut().unwrap().remove("geometry");
+            assert!(validate(root, rule, &missing).is_err(), "{missing}");
+            let mut wrong_kind = field.clone();
+            wrong_kind["geometry"]["kind"] =
+                json!(if kind == "Point" { "Polygon" } else { "Point" });
+            assert!(validate(root, rule, &wrong_kind).is_err(), "{wrong_kind}");
+            let mut wrong_axis = field.clone();
+            wrong_axis["geometry"]["axes"] = json!(["latitude", "longitude"]);
+            assert!(validate(root, rule, &wrong_axis).is_err(), "{wrong_axis}");
+            let mut wrong_crs = field.clone();
+            wrong_crs["type"] = json!(format!(
+                "{kind}<{}>",
+                if crs == "EPSG:3857" {
+                    "OGC:CRS84"
+                } else {
+                    "EPSG:3857"
+                }
+            ));
+            assert!(validate(root, rule, &wrong_crs).is_err(), "{wrong_crs}");
+        }
+        let scalar = json!({"id":"f1","name":"n","type":"Int64","nullable":false,
+            "geometry":{"kind":"Point","crs":"OGC:CRS84","axes":["longitude","latitude"],"unit":"degree","dimensions":2,"edges":"planar"}});
+        assert!(validate(root, rule, &scalar).is_err(), "{scalar}");
+    }
 }
 
 /// The nodes of the fixture as roadmap section 5.3 and spec/first-run.md ask
@@ -441,7 +534,7 @@ fn the_hash_follows_its_definition() {
     let (_, report) = plan(&directory, &["main.geox"]);
     assert_eq!(
         report["plan"]["semantic_hash"],
-        "sha256:7833d0e71b4a41ff92ce8606cc523d0cce5bf95c1bf83d9d935c70e69a444395"
+        "sha256:ce6b0bd89b0c87e25385372374393346af49821d4ee45ea7f3936897309f22a1"
     );
 
     let manifest = manifest("plan-golden-scalars", &manifest_text(SCHEMA));
@@ -449,7 +542,7 @@ fn the_hash_follows_its_definition() {
                   |> derive x = i - 9223372036854775807";
     assert_eq!(
         ir(&manifest, source).semantic_hash(),
-        "sha256:08ee1c250218b155106384e0e81e52dc1b3229253f7c268d9fd3ddc01227b8fb"
+        "sha256:fbbccffc404d6192165d30cf572d136ac2902c9d70fd0b380c5db8a7c93d8b3c"
     );
 }
 
@@ -808,7 +901,7 @@ fn projection_tracks_the_latitude_check_separately_from_point_construction() {
     );
     assert_valid(&program);
     let ir = serde_json::to_value(program).unwrap();
-    assert_eq!(ir["ir_version"], 3);
+    assert_eq!(ir["ir_version"], 4);
     let nodes = &ir["nodes"];
     let latitude = json!({"min": -85.0511287798066, "max": 85.0511287798066});
     for index in [2, 4] {

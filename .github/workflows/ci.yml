@@ -1,0 +1,43 @@
+name: GeoX Linux
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Linux x86-64 / ${{ matrix.suite }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [test, install]
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - name: Install build and runtime dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential libgeos-c1t64
+      - name: Prepare independent reference tools
+        if: matrix.suite == 'install'
+        run: |
+          sudo apt-get install -y --no-install-recommends \
+            proj-bin python3-venv python3-gdal python3-jsonschema python3-mpmath
+          /usr/bin/python3 -m venv --system-site-packages "$RUNNER_TEMP/fixtures"
+          "$RUNNER_TEMP/fixtures/bin/python3" -m pip install --only-binary=:all: \
+            --require-hashes -r scripts/ci-requirements.txt
+          echo "$RUNNER_TEMP/fixtures/bin" >> "$GITHUB_PATH"
+      - name: Prepare pinned Rust and DuckDB dependencies
+        run: |
+          rustup show active-toolchain
+          cargo fetch --locked --target x86_64-unknown-linux-gnu
+          scripts/setup-duckdb.sh
+      - name: Verify offline
+        run: scripts/ci-linux.sh "${{ matrix.suite }}"

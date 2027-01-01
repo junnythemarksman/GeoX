@@ -1,24 +1,45 @@
-//! RFC 7946 Point FeatureCollection serialization. A typed source column
+//! RFC 7946 FeatureCollection serialization. A typed source column
 //! becomes geometry. Every other field becomes a property under its own name.
 
 use super::OutputColumn;
+use crate::{job::ColumnType, spatial::PolygonGeometry};
 use serde::{Serialize, Serializer};
 use serde_json::Value;
 use std::io::{self, Write};
 
-pub(super) fn point_column(columns: &[OutputColumn]) -> Option<usize> {
+pub(super) fn geometry_column(columns: &[OutputColumn]) -> Option<usize> {
     let mut geometry = columns.iter().enumerate().filter(|(_, c)| c.json);
     let (index, column) = geometry.next()?;
-    (column.storage == Some(crate::job::ColumnType::Point) && geometry.next().is_none())
-        .then_some(index)
+    (column.storage?.geometry()?.crs == "OGC:CRS84" && geometry.next().is_none()).then_some(index)
 }
 
 #[derive(Serialize)]
 struct Feature<'a> {
     #[serde(rename = "type")]
     kind: &'static str,
-    geometry: Point,
+    geometry: Geometry,
     properties: Properties<'a>,
+}
+
+#[derive(Serialize)]
+#[serde(untagged)]
+enum Geometry {
+    Point(Point),
+    Polygon(PolygonGeometry),
+}
+
+pub(super) fn polygon(value: &Value, ty: ColumnType) -> io::Result<PolygonGeometry> {
+    let invalid = io::ErrorKind::InvalidData;
+    let meta = ty.geometry().ok_or(invalid)?;
+    if value["type"] != meta.kind {
+        return Err(invalid.into());
+    }
+    let polygon =
+        <PolygonGeometry as serde::Deserialize>::deserialize(value).map_err(|_| invalid)?;
+    polygon
+        .check(meta.crs == "OGC:CRS84")
+        .map_err(|_| invalid)?;
+    Ok(polygon)
 }
 
 #[derive(Serialize)]
@@ -56,19 +77,26 @@ pub(super) fn write(
     out: &mut impl Write,
     columns: &[OutputColumn],
     rows: &[Vec<Value>],
-    point: usize,
+    index_of_geometry: usize,
 ) -> io::Result<()> {
     // Write one feature at a time. Avoid constructing a second tree of all
     // records and keep publication atomic if a later record is malformed.
     out.write_all(br#"{"type":"FeatureCollection","features":["#)?;
     for (index, row) in rows.iter().enumerate() {
-        let coordinates = coordinates(&row[point]).ok_or(io::ErrorKind::InvalidData)?;
+        let value = &row[index_of_geometry];
+        let geometry = match columns[index_of_geometry].storage {
+            Some(ColumnType::Point) => Geometry::Point(Point {
+                kind: "Point",
+                coordinates: coordinates(value).ok_or(io::ErrorKind::InvalidData)?,
+            }),
+            Some(ty @ (ColumnType::Polygon | ColumnType::MultiPolygon)) => {
+                Geometry::Polygon(polygon(value, ty)?)
+            }
+            _ => return Err(io::ErrorKind::InvalidData.into()),
+        };
         let feature = Feature {
             kind: "Feature",
-            geometry: Point {
-                kind: "Point",
-                coordinates,
-            },
+            geometry,
             properties: Properties { columns, row },
         };
         if index != 0 {

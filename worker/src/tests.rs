@@ -962,3 +962,35 @@ fn a_missing_or_extra_parameter_fails_without_echoing_its_value() {
     job.query.processed_sql = "SELECT count(*) FROM input WHERE $1 = $2 AND $3".into();
     assert_eq!(failure(&job).0, Failure::Engine);
 }
+
+#[test]
+fn utc_input_stages_exact_milliseconds_from_csv_and_parquet_text() {
+    let folder = Folder::new();
+    let csv = folder.write(
+        "utc.csv",
+        "t,id\n1970-01-01T00:00:00Z,0\n1970-01-01T00:00:00.001Z,1\n\
+         2000-02-29T00:00:00.1Z,2\n9999-12-31T23:59:59.999Z,3\n,4\n",
+    );
+    assert_eq!(
+        read(csv, "t", ColumnType::Timestamp).unwrap(),
+        json!([0, 1, 951_782_400_100_i64, 253_402_300_799_999_i64, null])
+    );
+    let parquet = folder.parquet(
+        "utc.parquet",
+        "SELECT '1970-01-01T00:00:00.12Z' AS t UNION ALL SELECT NULL",
+    );
+    assert_eq!(
+        read(parquet, "t", ColumnType::Timestamp).unwrap(),
+        json!([120, null])
+    );
+    for bad in [
+        "0",
+        "''",
+        "'2100-02-29T00:00:00Z'",
+        "TIMESTAMP '2024-01-01'",
+    ] {
+        let path = folder.parquet("bad.parquet", &format!("SELECT {bad} AS t"));
+        let error = read(path, "t", ColumnType::Timestamp).unwrap_err();
+        assert_eq!(error.failure, Failure::Schema, "{bad}");
+    }
+}

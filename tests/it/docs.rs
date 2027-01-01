@@ -42,6 +42,7 @@ fn names_and_operator_ids() {
         ids,
         [
             ("is_present", "is_present"),
+            ("utc_window", "utc_window"),
             ("point", "point"),
             ("h3", "h3"),
             ("count", "count_rows"),
@@ -50,6 +51,8 @@ fn names_and_operator_ids() {
             ("h3_parent", "h3_parent"),
             ("h3_boundary", "h3_boundary"),
             ("h3_area", "h3_area"),
+            ("planar_area", "planar_area"),
+            ("spherical_area", "spherical_area"),
             ("planar_distance", "planar_distance"),
             ("great_circle_distance", "great_circle_distance"),
         ]
@@ -63,6 +66,7 @@ fn signatures() {
         signatures,
         [
             "is_present(value: T?) -> Bool",
+            "utc_window(timestamp: Timestamp<UTC,ms>, hours: Int64) -> Timestamp<UTC,ms>",
             "point(lon: Float64 or Int64, lat: Float64 or Int64) -> Point<OGC:CRS84>",
             "h3(position: Point<OGC:CRS84>, resolution: Int64) -> H3Cell<resolution>",
             "count() -> Int64",
@@ -71,6 +75,8 @@ fn signatures() {
             "h3_parent(cell: H3Cell<R>, resolution: Int64) -> H3Cell<resolution>",
             "h3_boundary(cell: H3Cell<R>) -> H3Boundary<OGC:CRS84>",
             "h3_area(cell: H3Cell<R>) -> Area<m²>",
+            "planar_area(geometry: Polygon<EPSG:3857> or MultiPolygon<EPSG:3857>) -> ProjectedArea<m²>",
+            "spherical_area(geometry: Polygon<OGC:CRS84> or MultiPolygon<OGC:CRS84>) -> SphericalArea<m²>",
             "planar_distance(start: Point<EPSG:3857>, end: Point<EPSG:3857>) -> ProjectedDistance<m>",
             "great_circle_distance(start: Point<OGC:CRS84>, end: Point<OGC:CRS84>) -> SphericalDistance<m>",
         ]
@@ -199,9 +205,9 @@ fn unknown_name_exits_3() {
         assert_eq!(diagnostic["actual"], json!({"name": "H3"}));
         assert_eq!(
             diagnostic["expected"],
-            json!({"names": ["is_present", "point", "h3", "count", "web_mercator",
+            json!({"names": ["is_present", "utc_window", "point", "h3", "count", "web_mercator",
                              "inverse_web_mercator", "h3_parent", "h3_boundary", "h3_area",
-                             "planar_distance", "great_circle_distance"]})
+                             "planar_area", "spherical_area", "planar_distance", "great_circle_distance"]})
         );
         assert_eq!(report.get("docs"), None);
     }

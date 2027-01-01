@@ -485,6 +485,49 @@ fn unreadable_manifests() {
     unreadable(&project.join("big.toml"));
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn a_manifest_link_accepts_a_regular_target_and_rejects_a_fifo_without_a_writer() {
+    use std::os::unix::fs::symlink;
+    use std::process::Command;
+    use std::sync::mpsc;
+
+    let project = directory("manifest-fifo");
+    fs::create_dir(project.join("config")).unwrap();
+    let path = project.join("geox.toml");
+    let target = project.join("config/current.toml");
+    fs::write(&target, FIXTURE).unwrap();
+    symlink(&target, &path).unwrap();
+    let manifest = load(&path).unwrap();
+    assert_eq!(manifest.datasets[0].path, project.join("pings.csv"));
+
+    fs::remove_file(&target).unwrap();
+    assert!(Command::new("mkfifo")
+        .arg(&target)
+        .status()
+        .unwrap()
+        .success());
+    let (sender, receiver) = mpsc::channel();
+    let reader = std::thread::spawn(move || sender.send(load(&path)).unwrap());
+    let result = receiver.recv_timeout(Duration::from_secs(5));
+    if result.is_err() {
+        // Wake a blocked reader on regression and close both ends.
+        drop(
+            fs::File::options()
+                .read(true)
+                .write(true)
+                .open(&target)
+                .unwrap(),
+        );
+        panic!("the loader did not reject the FIFO before opening it");
+    }
+    reader.join().unwrap();
+    let errors = result.unwrap().unwrap_err();
+    assert_eq!(errors.len(), 1);
+    assert_eq!(errors[0].code, Code::ManifestUnreadable);
+    assert_eq!(errors[0].span, None);
+}
+
 fn terms(read: &[&Path], write: &[&Path], network: bool, limit: u64) -> PolicyTerms {
     let owned = |paths: &[&Path]| paths.iter().map(|p| p.to_path_buf()).collect();
     PolicyTerms {

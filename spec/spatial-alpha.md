@@ -1,9 +1,9 @@
 # Spatial alpha contracts
 
 GeoX supports forward and inverse projection of points in its square map
-extent. Other sections describe additional acceptance criteria. The
+extent, 2D polygon interoperability and distinct area models. The
 [conformance cases](../fixtures/spatial-alpha/README.md) distinguish CLI
-checks from reference calculations. They do not establish the full M3 gate.
+checks from independent reference calculations.
 
 ## Forward projection
 
@@ -81,7 +81,7 @@ transforms. This bounds generated SQL while retaining the same numeric steps.
 
 ## Source and transform requirements
 
-The [point reader](vector.md) supports a narrowly defined GeoParquet profile.
+The [vector reader](vector.md) supports a narrowly defined GeoParquet profile.
 Additional geometry readers must retain the geometry kind, declared CRS,
 coordinate storage order, axis meanings, units, dimensions, edge model
 and any epoch. Validate the declaration against the source encoding.
@@ -229,3 +229,44 @@ latitude, longitude for each endpoint), or the Euclidean distance
 between outputs of `cs2cs -f %.12f OGC:CRS84 EPSG:3857` (longitude,
 latitude). The tolerance compares implementations of the same model.
 It gives no bound on the difference from an ellipsoidal geodesic.
+
+## Polygon area
+
+Both operations take a non-null 2D Polygon or MultiPolygon from the
+[vector profile](vector.md). Each polygon contributes the area of its first
+ring minus those of all remaining rings. Winding direction has no effect.
+Parts are summed. The reader validates topology with GEOS and rejects empty
+or invalid inputs before filtering, including self-intersections, collapsed
+rings, holes outside their shell and overlapping parts. There is no repair,
+wrapping, snapping or implicit transformation.
+
+* `planar_area(map_shape)` accepts EPSG:3857 and returns
+  `ProjectedArea<m²>`. Integrate `y dx` around each ring in projected metres
+  and take the absolute value. Map scale varies with latitude.
+* `spherical_area(shape)` accepts OGC:CRS84 and returns
+  `SphericalArea<m²>`. Use the same 6,371,008.8 m sphere as
+  `great_circle_distance`. The geographic profile requires absolute
+  latitude below 90° and total longitude span below 180° across all parts.
+  The source's planar edges interpolate linearly in longitude and latitude.
+  Integrate the spherical surface element `R² cos(φ) dλ dφ` over this
+  region. Equivalently, take the absolute ring integral of
+  `R² sin(φ) dλ`, with angles in radians. Each edge contributes
+  `R² Δλ sin((φ₁ + φ₂)/2) sinc((φ₂ − φ₁)/2)`, where
+  `sinc(x) = sin(x)/x` and `sinc(0) = 1`. This models neither ellipsoidal
+  flattening nor great-circle edges.
+
+JSON represents each area as a number. The two types and the H3 cell area
+type cannot be compared to one another. Coordinates are interpreted as their
+exact binary64 values. Projected area is accumulated exactly and rounded once
+to binary64, nearest with ties to even. Spherical area uses the exact decimal
+radius 31855044/5 metres and integer enclosures of π and the trigonometric
+terms. A result is returned only when both enclosure endpoints round to the
+same binary64 value, nearest with ties to even. See the
+[numerical method](../docs/numerical-area.md) for the bounds and assumptions.
+
+An exact total below the smallest positive normal binary64 value is rejected.
+Spherical calculation also rejects when its bounded 1,280-bit retry cannot
+certify one rounded result, including an exact halfway case. This is a
+fail-closed resource/precision limit, not a claim that all valid polygons will
+succeed. A failed check gives `GX-RUN-001` even if the result is discarded.
+See the [area checks](../fixtures/spatial-alpha/check_area.py).

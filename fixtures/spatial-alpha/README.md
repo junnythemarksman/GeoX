@@ -74,10 +74,12 @@ after building the CLI and worker:
 python3 -B fixtures/spatial-alpha/random_projection.py target/debug/geox
 python3 -B fixtures/spatial-alpha/vector.py target/debug/geox
 python3 -B fixtures/spatial-alpha/check_join.py target/debug/geox
+python3 -B fixtures/spatial-alpha/check_polygons.py target/debug/geox
 ```
 
-The first requires PROJ's `cs2cs`. The latter two require PyArrow; the join
-also requires the supported GEOS runtime. The simple reference ring checks
+The first requires PROJ's `cs2cs`. The other checks require PyArrow; the join
+and polygon checks also require the supported GEOS runtime. Polygon interchange
+checks additionally require GDAL/OGR Python bindings. The simple reference ring checks
 cover this corpus and cannot validate arbitrary geometry or file encodings.
 
 ## H3 reference vectors
@@ -110,3 +112,25 @@ diff -u fixtures/spatial-alpha/h3-reference.json "$work/h3-reference.json"
 ```
 
 Inspect any floating-point differences using the tolerances above.
+
+## Polygon area
+
+Run `python3 -B fixtures/spatial-alpha/check_area.py target/debug/geox` with
+PyArrow, mpmath and the supported GEOS runtime. The fixture builds 2D WKB independently,
+checks the typed plan and compares CLI results to hand-calculated planar areas
+and numerical integration of horizontal strips on a sphere. Relative tolerance
+is 1e−12 for this corpus. Cases include sloping sides, reversed rings, holes,
+multiple parts and tiny parcels far from the origin. Malformed and invalid
+polygons, unsupported geographic extents and unknown CRSs must fail without
+publishing, including when a later operation discards the area.
+
+Run `python3 -B fixtures/spatial-alpha/differential_area.py target/debug/geox`
+for deterministic randomized CLI comparisons with Python `Fraction` for the
+projected plane and 400-digit mpmath for the spherical model. The checks
+compare the final binary64 values, including previously rejected slivers and
+normal areas with subnormal coordinate differences. mpmath is a test-only
+reference and not a GeoX runtime dependency.
+
+`python3 -B fixtures/spatial-alpha/stress_area.py target/debug/geox` checks
+the maximum 4,096-pair geographic polygon with a tiny hole under the fixture
+timeout. Its elapsed time is an observation, not a performance guarantee.

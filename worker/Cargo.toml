@@ -8,6 +8,8 @@ publish = false
 [dependencies]
 geox = { path = ".." }
 h3o = { version = "=0.12.0", default-features = false }
+# Exact integer arithmetic for certified spherical area intervals.
+num-bigint = "=0.4.8"
 # The raw C API of DuckDB 2.0.1. Without the default features it neither
 # downloads nor compiles DuckDB.
 libduckdb-sys = { version = "=1.20001.0", default-features = false, features = ["capi-v1"] }

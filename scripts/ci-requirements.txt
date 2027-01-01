@@ -1,0 +1,2 @@
+# CPython 3.12, manylinux_2_28_x86_64, https://pypi.org/project/pyarrow/23.0.0/#files
+pyarrow==23.0.0 --hash=sha256:b73519f8b52ae28127000986bf228fda781e81d3095cd2d3ece76eb5cf760e1b

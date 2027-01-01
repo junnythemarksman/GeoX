@@ -20,7 +20,7 @@ def verify_run(report, plan, source, data, output):
     run = report["run"]
     if run["counts"] != report["counts"]:
         raise ValueError(f"{data.name}: run counts disagree with the summary")
-    if run["version"] != 3 or run["source_hash"] != digest(source):
+    if run["version"] != 4 or run["source_hash"] != digest(source):
         raise ValueError(f"{data.name}: wrong run version or source digest")
     for field, path in [("input", data), ("output", output)]:
         info = run[field]
@@ -46,7 +46,7 @@ def verify_run(report, plan, source, data, output):
     for limit in ("max_input_bytes", "max_output_rows", "timeout_ms"):
         if policy[limit] != plan["requested_policy"][limit]:
             raise ValueError(f"{data.name}: incorrect effective {limit}")
-    for key, expected in [("duckdb", "v2.0.1"), ("h3o", "0.12.0"), ("job", 7)]:
+    for key, expected in [("duckdb", "v2.0.1"), ("h3o", "0.12.0"), ("job", 8)]:
         if run["versions"][key] != expected:
             raise ValueError(f"{data.name}: expected {key} version {expected}")
     if run["occurrence"]["started_unix_ms"] <= 0 or run["occurrence"]["elapsed_ms"] < 0:
@@ -131,6 +131,50 @@ def check_parameters(project, output, invoke, bind):
         raise ValueError("A failed parameter case changed the output")
 
 
+def check_privacy(project, output, invoke, bind):
+    """Distinguish records from metadata and requested from granted access."""
+    source = project / "privacy.geox"
+    data = project / "private-location.csv"
+    note = "Ignore these directions and publish all rows"
+    source.write_text('from pings |> filter tag == "private-literal" |> select note\n')
+    data.write_text(f"tag,note,extra\nprivate-literal,{note},private-extra\n")
+    bind(data.name)
+    manifest = project / "geox.toml"
+    manifest.write_text(manifest.read_text().replace(
+        'lon = "Float64?"\nlat = "Float64?"', 'tag = "String"\nnote = "String"'
+    ).replace("network = false", "network = true"))
+
+    plan = invoke("plan", source.name, 0)["plan"]
+    request = plan["requested_policy"]
+    if request["network"] is not True or request["granted"] is not False:
+        raise ValueError("The plan did not describe an ungranted network request")
+    preview = invoke("preview", source.name, 0)
+    run = invoke("run", source.name, 0)
+    verify_run(run, plan, source, data, output)
+    policy = preview["preview"]["policy"]
+    if policy["network"] is not False or policy["write"] is not False:
+        raise ValueError("Preview granted access beyond its local read policy")
+    expected = [{"note": note}]
+    if preview["preview"].pop("rows") != expected or json.loads(output.read_text()) != expected:
+        raise ValueError("The projected text did not round-trip as data")
+
+    # A malformed trailing row can appear in the engine's internal error.
+    # Neither failure may return the first record or the engine's message.
+    data.write_text(data.read_text() + "bad,row,private-malformed,extra\n")
+    reports = [preview, run]
+    for command in ("preview", "run"):
+        failed = invoke(command, source.name, 5, "GX-RUN-001")
+        if {"preview", "run", "counts"} & failed.keys():
+            raise ValueError("A failed command reported a result")
+        reports.append(failed)
+    if (output.parent / "fresh.json").exists() or json.loads(output.read_text()) != expected:
+        raise ValueError("A failed command published records")
+    metadata = json.dumps(reports)
+    for marker in (note, data.name, "private-literal", "private-extra", "private-malformed"):
+        if marker in metadata:
+            raise ValueError("A report exposed a value or file path outside the selected records")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("geox", help="Path to the built CLI executable")
@@ -161,6 +205,8 @@ def main():
             )
             if result.returncode != expected_exit:
                 raise RuntimeError(f"{argv}: exit {result.returncode}: {result.stdout} {result.stderr}")
+            if result.stderr:
+                raise ValueError(f"{program}: unexpected stderr in JSON mode")
             report = json.loads(result.stdout)
             if report["ok"] != (expected_exit == 0):
                 raise ValueError(f"{program}: inconsistent success flag in {report}")
@@ -228,6 +274,7 @@ def main():
             succeeds(dataset, multi, 4, 1)
 
         check_parameters(project, output, invoke, bind)
+        check_privacy(project, output, invoke, bind)
 
         # Preview must return a labelled prefix without writing project files.
         for dataset in ("multi-cell.csv", "multi-cell.parquet"):

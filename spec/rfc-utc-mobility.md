@@ -1,50 +1,54 @@
-# Proposal: UTC time and a spatial event fixture
+# UTC timestamps and spatial event windows
 
-**Status: proposed, not implemented.** This document fixes a small acceptance
-target before adding time types or mobility operators. It does not authorize
-local-time inference, trajectory reconstruction, or identifying people.
+The implemented profile counts events. It does not infer local times,
+reconstruct trajectories, or identify people.
 
 ## Input and type
 
-Introduce a distinct non-null `Timestamp<UTC,ms>` type. Its interchange
-syntax is a four-digit year, month, day, `T`, hour, minute and second,
-an optional one-to-three-digit decimal fraction, and an uppercase `Z`.
-Interpret the text as UTC, padding a fraction on the right to milliseconds.
-Permit calendar years 1970 through 9999 and valid Gregorian dates. Reject
-missing zones, numeric offsets, lowercase alternatives, whitespace, leap
-seconds, more than three fraction digits, out-of-range fields and impossible
-dates rather than guessing or rounding. A nullable declaration remains
-explicitly nullable; null and empty values are not timestamps.
+Declare `Timestamp<UTC,ms>` or `Timestamp<UTC,ms>?` in the manifest.
+CSV fields and Parquet UTF-8 string columns use
+`YYYY-MM-DDTHH:MM:SS[.fff]Z` with a mandatory uppercase T and Z and
+zero-padded fields. An optional decimal fraction has one to three digits
+and is padded on the right to milliseconds. The supported range runs
+from 1970-01-01T00:00:00Z through 9999-12-31T23:59:59.999Z inclusive.
+Dates follow the Gregorian calendar. Hours run from 00 to 23, minutes
+and seconds from 00 to 59. Numeric offsets, whitespace, leap seconds,
+invalid dates and excess precision fail. Native Parquet time types and
+epoch integers are outside this text interchange profile.
 
-Represent an accepted instant internally as a signed 64-bit count of
-milliseconds since 1970-01-01T00:00:00Z. Parsing is independent of host time
-zone, locale and clock. Record the time type in typed IR and schemas, and
-version the semantic plan and worker protocol when the type is implemented.
-Do not treat a timestamp as an ordinary integer or String in source programs.
+An empty CSV field is null. In Parquet, only a physical null is null,
+and an empty string is malformed. A non-null declaration rejects null.
+As with other declared scalar fields the entire input is validated
+before filtering. Any mismatch fails with `GX-SCHEMA-002` and exit 5.
+For a nullable declaration, `filter is_present(timestamp)` narrows the
+field for later stages. It cannot discard malformed input.
+
+The worker uses signed 64-bit milliseconds since 1970-01-01T00:00:00Z,
+independent of timezone, locale and clock. Source programs can compare
+timestamps with timestamps, group by them and sort them under the usual
+ordering rules. No implicit conversions or arithmetic are defined.
+Output uses UTC text with exactly three fractional digits. GeoParquet
+stores this as UTF-8. The typed plan and run schemas retain the declared
+timestamp type.
 
 ## Fixed UTC windows
 
-The first proposed operation maps a timestamp to a fixed, positive whole-hour
-window starting at the Unix epoch. Windows are half-open: an event at the
-start is included, and an event at the end belongs to the next window. Use
-integer arithmetic, checked overflow and a compile-time duration. No local
-calendar days, daylight-saving transitions or time-zone database are involved.
-The result retains the UTC millisecond type. Operator names and grammar remain
-to be specified alongside implementation; no such operation exists today.
+`utc_window(timestamp, hours: 1)` takes a non-null timestamp and a positive
+compile-time integer count of whole hours. The usual argument and integer
+constant rules apply. The maximum is 2,562,047,788,015 hours so the width
+in milliseconds fits Int64. Out-of-range durations give `GX-TYPE-001`.
+The result is a non-null `Timestamp<UTC,ms>`.
+
+For instant t and width w in milliseconds the result is floor(t / w) × w,
+computed with integer arithmetic. Since t is nonnegative the product
+never exceeds t. Each window includes its start and excludes its end.
+Windows do not restart at midnight, a year boundary or a clock change.
 
 ## Spatial event acceptance case
 
-The [synthetic fixture](../fixtures/mobility-utc/README.md) combines UTC
-window boundaries with the established CRS84/H3 first-run point. Each row is
-an event, including repeated timestamps and positions. Count all rows; do not
-deduplicate or infer visits, trajectories or individuals. Group by H3 level 2
-and UTC one-hour window. Output ordering, if requested, is by window then cell.
-The fixture specifies exact valid outputs and a separate rejection corpus.
-
-Every invalid timestamp or coordinate that reaches its operation must fail the
-whole run without publishing output, including when a preview is limited or a
-later operation drops the result. A preceding explicit filter can narrow the
-input only when the language has a documented validator for that predicate.
-Static checking must not read dataset rows. The implementing change must add
-parser, runtime, schema, counts, interoperability and independent UTC reference
-tests, plus overflow, epoch, leap-day, month/year and half-open boundary cases.
+The [executable fixture](../fixtures/mobility-utc/README.md) counts every
+event, including repeated timestamps and positions, grouped by UTC hour
+and H3 cell at resolution 2. Ordering uses the complete group key.
+Static checking does not read the dataset. Invalid timestamps or invalid
+coordinates reaching point construction fail a run without publication,
+including when a preview is limited or a later stage drops the result.

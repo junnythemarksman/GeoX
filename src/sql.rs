@@ -114,7 +114,7 @@ pub fn compile(ir: &Ir) -> Result<Query, Refusal> {
                 name: field.field.name.clone(),
                 storage: match field.ty {
                     Type::H3Cell(_) => Some(ColumnType::String),
-                    ty => storage(ty),
+                    ty => ColumnType::from_type(ty),
                 },
                 nullable: field.nullable,
                 json: field.ty.is_geometry(),
@@ -126,20 +126,8 @@ pub fn compile(ir: &Ir) -> Result<Query, Refusal> {
 fn input_column(field: &OutputField) -> Column {
     Column {
         name: field.field.name.clone(),
-        ty: storage(field.ty).expect("a dataset cannot declare a derived type"),
+        ty: ColumnType::from_type(field.ty).expect("a dataset cannot declare a derived type"),
     }
-}
-
-fn storage(ty: Type) -> Option<ColumnType> {
-    Some(match ty {
-        Type::Bool => ColumnType::Bool,
-        Type::Int64 => ColumnType::Int64,
-        Type::Float64 => ColumnType::Float64,
-        Type::String => ColumnType::String,
-        Type::Point => ColumnType::Point,
-        Type::WebMercator => ColumnType::WebMercator,
-        _ => return None,
-    })
 }
 
 #[derive(Default)]
@@ -345,6 +333,9 @@ fn columns<'f>(fields: impl Iterator<Item = &'f OutputField>) -> String {
 /// The value of a result column in its published form.
 fn published(field: &OutputField) -> String {
     match (value_of(&field.field, field.ty), field.ty) {
+        (Value::Scalar(ms), Type::Timestamp) => {
+            format!("strftime(epoch_ms({ms}), '%Y-%m-%dT%H:%M:%S.%gZ')")
+        }
         // A valid coordinate is finite, and DuckDB writes a finite DOUBLE with
         // the fewest digits that give the same value, in the syntax of JSON.
         (Value::Point { lon, lat }, _) => format!(
@@ -453,6 +444,14 @@ impl Expressions<'_> {
         let builtin = BUILTINS.iter().find(|b| b.operator_id == function);
         let id = builtin.expect("the registry holds every function").id;
         Value::Scalar(match (id, args) {
+            (BuiltinId::UtcWindow, [instant, hours]) => {
+                let ms = self.scalar(&instant.value);
+                let hours = self.scalar(&hours.value);
+                // The type checker bounds the positive duration in milliseconds.
+                // For nonnegative instants this integer product never exceeds ms.
+                let width = format!("({hours} * 3600000)");
+                format!("(({ms} // {width}) * {width})")
+            }
             (BuiltinId::IsPresent, [value]) => match self.expression(&value.value) {
                 Value::Scalar(value) => format!("({value} IS NOT NULL)"),
                 // Keep both coordinates in the statement, including their
@@ -492,6 +491,13 @@ impl Expressions<'_> {
                 }
             }
             (BuiltinId::WebMercator, [position]) => return self.web_mercator(position),
+            (BuiltinId::PlanarArea | BuiltinId::SphericalArea, [geometry]) => {
+                let geometry = self.scalar(&geometry.value);
+                let area = format!("geox_{function}({geometry})");
+                // A later projection must not mask failed numeric validation.
+                self.ranges.push(format!("-{area}"));
+                area
+            }
             (BuiltinId::PlanarDistance | BuiltinId::GreatCircleDistance, [start, end]) => {
                 let start = self.expression(&start.value);
                 let end = self.expression(&end.value);

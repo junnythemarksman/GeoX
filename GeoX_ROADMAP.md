@@ -10,7 +10,7 @@
 
 > **North star:** Blood is the architectural and developer-experience reference, not a runtime dependency. GeoX should match its agent-first feedback philosophy and outperform general-purpose alternatives on measured geospatial tasks. No superiority or performance claim is established until independently reproducible benchmarks exist.
 
-This is a proposed plan for the owner and future contributors. A local compiler and worker now exist, while the M3 gate and later milestones remain open. The examples and goals below include proposals as well as implemented features; use the [README](README.md) and milestone status for the current scope. A release, trademark clearance and performance superiority are not represented as complete.
+This is a proposed plan for the owner and future contributors. A local compiler and worker now exist; M3 is accepted for its documented local profile and later milestones remain open. The examples and goals below include proposals as well as implemented features; use the [README](README.md) and milestone status for the current scope. A release, trademark clearance and performance superiority are not represented as complete.
 
 **Historical spike (Linux x86-64).** The [backend spike](spikes/duckdb-h3/README.md) ran the first-run fixtures offline with DuckDB 1.4.3, Spatial and a resolution-2 h3o function. Canonical CSV, reordered CSV and Parquet produced the same cell counts. The two-cell case matched the independent h3-js reference. The current worker uses its separately documented pinned engine; a clean-machine release gate remains open.
 
@@ -763,19 +763,28 @@ Dates are relative to kickoff and are estimates for one experienced primary deve
 
 ### M3 — Spatial alpha
 
-The current alpha implements forward and inverse point transforms, distinct projected and spherical point distances, H3 hierarchy and bounded boundary/area operations, GeoParquet point input/output, GeoJSON Point export, and exact point-in-polygon joins against bounded inline or CSV-backed projected zones. See the [spatial contract](spec/spatial-alpha.md), [point interchange](spec/vector.md), [join contract](spec/spatial-join.md) and [conformance fixtures](fixtures/spatial-alpha/README.md). The M3 gate remains open: vector interoperability is limited to points, polygon area and broader geometry operations are absent, and UTC mobility semantics are specified only as a proposal.
+The current alpha implements point transforms, explicit geometry/CRS metadata, projected and spherical point distances and polygon areas, H3 operations, 2D Point/Polygon/MultiPolygon GeoParquet interchange, CRS84 GeoJSON export, bounded exact point-in-polygon joins and fixed UTC event windows. See the [spatial contract](spec/spatial-alpha.md), [vector interchange](spec/vector.md), [join contract](spec/spatial-join.md), [UTC contract](spec/rfc-utc-mobility.md) and [conformance fixtures](fixtures/spatial-alpha/README.md). The accepted profile is deliberately narrow: no 3D, polygon reprojection, GeoJSON input, ellipsoidal area or unrecognized CRS definitions.
 
-- [ ] Add geometry types and explicit CRSMetadata plus transforms; implement only supported narrow semantics.
-- [ ] Distinguish projected and geographic distance/area.
-- [ ] Add vector inputs/outputs, GeoParquet metadata handling, GeoJSON export with defined coordinate order.
-- [ ] Spatial predicates and joins; exact/refined results, explicit approximate mode if any.
-- [ ] H3 hierarchy/boundary/area with conformance.
-- [ ] Implement UTC time and the spatial mobility fixture after reviewing the [proposed type and semantics RFC](spec/rfc-utc-mobility.md); the [reference fixture](fixtures/mobility-utc/README.md) is not yet executable in GeoX.
-- [ ] Document unsupported polar, antimeridian, 3D and edge cases.
+- [x] Add 2D geometry types and explicit CRS metadata plus bounded point transforms; reject unsupported geometry/CRS semantics.
+- [x] Distinguish projected and geographic point distances and polygon areas.
+- [x] Add 2D vector input/output, GeoParquet metadata handling and CRS84 GeoJSON export with defined coordinate order.
+- [x] Spatial predicates and joins for the documented bounded projected point-in-polygon profile; exact `within` and `covers` results.
+- [x] H3 parent/boundary/cell-area operations with conformance for the documented measurement domain.
+- [x] Implement typed UTC time, fixed windows and the [executable spatial mobility fixture](fixtures/mobility-utc/README.md) under the [UTC contract](spec/rfc-utc-mobility.md).
+- [x] Document unsupported polar, antimeridian, 3D and edge cases in the current spatial profile.
 
 **Gate:** manually labeled topology tests, coordinate/CRS/axis tests, and differential results match defined tolerances; unsupported cases reject rather than silently calculate.
 
+**Technical gate decision (2027-01-01):** accepted for the documented trusted-local
+Linux x86-64 spatial profile. See the [M3 gate review](docs/m3-gate-review.md)
+for evidence and limitations. M4 release, packaging, security and license gates
+remain separate.
+
 ### M4 — Private-to-public preview
+
+M4 work has begun. The [readiness record](docs/m4-progress.md) distinguishes
+local evidence from the remaining release, fresh-machine and owner decisions.
+The preview gate remains open.
 
 - [ ] Ship installed skill, searchable reference, predictable errors, versioned docs.
 - [ ] Implement and prove incremental check/test parity against clean runs.
@@ -1059,4 +1068,4 @@ Official or project-primary references consulted for the plan (checked during pr
 
 **Revision 0.2 review:** Ten GPT-6.3 Astra reviewers at high reasoning effort examined vector overlay, raster alignment, build sequencing, field interoperability, change detection, transit time, scan costs, coverage validation, demand validation and tabular interchange. The candidate fixtures describe future acceptance checks.
 
-**Earlier review provenance:** technical architecture and release gates reviewed by a delegated GPT-6.3 Astra agent at high reasoning effort; assembled and edited into this roadmap by the primary agent. The roadmap contains proposals and independently referenced technical nuances but no built or tested GeoX implementation.
+**Earlier review provenance:** technical architecture and release gates were reviewed by a delegated GPT-6.3 Astra agent at high reasoning effort; assembled and edited into this roadmap by the primary agent. That review predated the current implementation.

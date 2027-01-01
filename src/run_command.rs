@@ -24,7 +24,7 @@ use crate::check;
 use crate::cli::Success;
 
 /// Version of the `run` field, specified in spec/run.md.
-const RUN_VERSION: u32 = 3;
+const RUN_VERSION: u32 = 4;
 
 pub enum Action<'a> {
     Run(&'a str),
@@ -138,7 +138,12 @@ pub fn execute(file: &str, action: Action<'_>) -> Result<Success, Vec<Diagnostic
     if let Some(inputs) = result.join_inputs {
         run["join_inputs"] = json!(inputs);
     }
-    if counts.join.is_some() {
+    if counts.join.is_some()
+        || ir.nodes[0]
+            .output
+            .iter()
+            .any(|f| f.geometry.is_some_and(|g| g.kind != "Point"))
+    {
         run["versions"]["geos"] = json!(geox::spatial::GEOS_VERSION);
     }
     Ok(Success {

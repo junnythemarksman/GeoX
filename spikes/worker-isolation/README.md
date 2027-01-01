@@ -7,7 +7,7 @@ unchanged. It does not establish that GeoX can run hostile jobs safely.
 ## Reproduce the experiment
 
 Use Python 3.11 or newer, the project's Rust toolchain, a trusted build of
-`geox-worker` with job protocol 7,
+`geox-worker` with job protocol 8,
 and the [pinned DuckDB library](../../worker/README.md#build-and-test-on-linux-x86-64).
 The probe assumes a Debian-style Linux x86-64 loader and library layout. It
 uses `unshare`, `bwrap`, `dash`, `readlink` and `cat` from `/usr/bin`. The host must

@@ -8,9 +8,14 @@ Spatial code can run successfully and still answer the wrong question. GeoX make
 
 The parser, formatter, type checker, planner and local worker are implemented. The [first-run fixtures](fixtures/first-run/README.md) exercise the local slice on Linux x86-64. The [gate review](docs/m1-m2-gate-review.md) records scoped M1/M2 acceptance and its limits; later changes require the affected checks again.
 
-Use trusted local projects, data and binaries. `run` and `preview` require a Linux worker sandbox; setup fails closed when its required controls are unavailable. This is not a claim of hostile multi-user safety. The [roadmap](GeoX_ROADMAP.md#12-milestones-and-release-gates) lists the gate criteria and plans for M3, including coordinate reference systems, geometry types, spatial joins and GeoParquet.
+Use trusted local projects, data and binaries. `run` and `preview` require a Linux worker sandbox; setup fails closed when its required controls are unavailable. This is not a claim of hostile multi-user safety. The [roadmap](GeoX_ROADMAP.md#12-milestones-and-release-gates) lists the milestone criteria and later release work.
 
-M3 adds bounded forward and inverse Web Mercator point transforms, distinct projected and spherical point distances, a restricted GeoParquet point reader and writer, GeoJSON Point output, and exact joins against bounded inline or CSV-backed projected polygon zones. Joins require the supported GEOS runtime. The M3 gate remains open while broader vector interoperability, polygon measurements and executable UTC mobility semantics are completed. See the [spatial contract](spec/spatial-alpha.md), [point interchange](spec/vector.md), [join contract](spec/spatial-join.md) and [conformance fixtures](fixtures/spatial-alpha/README.md).
+The M3 technical gate is accepted for its documented, trusted-local Linux x86-64 profile. GeoX supports bounded point transforms; distinct projected and spherical distances and polygon areas; 2D Point, Polygon and MultiPolygon GeoParquet input/output and CRS84 GeoJSON export; exact joins against bounded projected zones; and fixed UTC event windows. Polygon inputs and joins require the supported GEOS runtime. The profile rejects unsupported geometry and CRS cases; polygon reprojection, GeoJSON input, 3D and ellipsoidal measurements are not implemented. See the [gate review](docs/m3-gate-review.md), [spatial contract](spec/spatial-alpha.md), [vector contract](spec/vector.md) and [UTC contract](spec/rfc-utc-mobility.md).
+
+M4 preview preparation is in progress; its release gate remains open. The
+[M4 readiness record](docs/m4-progress.md) tracks local evidence and remaining
+checks. A [private Linux installation workflow](docs/install-linux.md) is
+available for a prepared host; a fresh-machine release test is still needed.
 
 GeoX is a working name that has not been cleared. The language, types and commands can change. Apache-2.0 is the proposed license. No license has been granted, and there is no LICENSE file.
 
@@ -80,7 +85,11 @@ python3 fixtures/first-run/acceptance.py target/debug/geox
 
 ### CLI reference
 
-Run project commands in the directory containing `geox.toml`. Add `--json` for machine-readable output.
+Run project commands in the directory containing `geox.toml`. On Linux,
+manifest loading requires a trusted `/proc/self/fd`; a manifest whose resolved
+target is in a subdirectory also requires `openat2` and cannot cross a mount
+point beneath the project. See the [manifest path contract](spec/manifest.md#paths).
+Add `--json` for machine-readable output.
 
 | Command | Behavior |
 | --- | --- |
@@ -88,7 +97,7 @@ Run project commands in the directory containing `geox.toml`. Add `--json` for m
 | `geox check <file>` | Checks syntax, names and types against the manifest without reading the dataset. |
 | `geox plan <file>` | Performs the same checks and prints the typed [logical plan](spec/plan.md), semantic hash and requested policy. |
 | `geox preview <file> --limit <rows>` | Validates the full result and prints up to 1,000 rows. The [preview](spec/preview.md) can expose sensitive data on stdout. |
-| `geox run <file> --output <path>` | Writes a JSON array, a GeoJSON Point FeatureCollection, or a GeoParquet Point file to a new filename; output format follows the filename and geometry must meet the relevant contract. Existing files and links are rejected. With `--json`, stdout includes counts and the run manifest. |
+| `geox run <file> --output <path>` | Writes a JSON array, a supported GeoJSON FeatureCollection, or a GeoParquet file to a new filename; output format follows the filename and geometry must meet the relevant contract. Existing files and links are rejected. With `--json`, stdout includes counts and the run manifest. |
 | `geox docs search <query>`, `geox docs show <name>` | Search offline builtin documentation or inspect a signature and examples. See the [JSON schema](spec/schemas/docs-v1.json). |
 | `geox agent skill` | Prints the [version-matched guide](skills/geox/SKILL.md) bundled with the compiler. |
 
@@ -108,7 +117,7 @@ The policy limits input bytes, output rows and elapsed time. A run accepts at mo
 - The [plan description](spec/plan.md) defines the logical plan and its semantic hash.
 - The [compiler contract](spec/first-run.md) fixes the behavior of the example program and its diagnostic codes.
 - The [spatial contract](spec/spatial-alpha.md) describes point transforms, H3 operations and the boundaries of the spatial alpha.
-- The [point interchange contract](spec/vector.md) and [spatial join contract](spec/spatial-join.md) document the supported vector formats, exact predicates and limitations.
+- The [vector interchange contract](spec/vector.md) and [spatial join contract](spec/spatial-join.md) document the supported vector formats, exact predicates and limitations.
 - The [fixtures](fixtures/first-run/README.md) hold inputs, expected outputs and programs that must be rejected.
 - The [acceptance script](fixtures/first-run/acceptance.py) checks a GeoX command-line tool. It covers `check`, `plan`, `preview` and `run`.
 - The [backend spike](spikes/duckdb-h3/README.md) tests DuckDB, its Spatial extension and a Rust H3 function on the fixtures.

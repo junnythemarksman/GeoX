@@ -25,16 +25,23 @@ pub enum Type {
     Int64,
     Float64,
     String,
+    Timestamp,
     /// A point in OGC:CRS84.
     Point,
     /// A projected point in EPSG:3857, in metres.
     WebMercator,
+    Polygon,
+    MultiPolygon,
+    WebMercatorPolygon,
+    WebMercatorMultiPolygon,
     /// An H3 cell with its resolution in `[0, 15]`.
     H3Cell(u8),
     /// A closed ring of H3 vertices in geographic degrees on the H3 sphere.
     H3Boundary,
     /// A finite area in square metres.
     Area,
+    ProjectedArea,
+    SphericalArea,
     /// A Euclidean distance in projected metres.
     ProjectedDistance,
     /// A great-circle distance in metres.
@@ -47,7 +54,15 @@ impl Type {
     }
 
     pub(crate) fn is_geometry(self) -> bool {
-        self.is_point() || matches!(self, Self::H3Boundary)
+        self.is_point()
+            || matches!(
+                self,
+                Self::H3Boundary
+                    | Self::Polygon
+                    | Self::MultiPolygon
+                    | Self::WebMercatorPolygon
+                    | Self::WebMercatorMultiPolygon
+            )
     }
 }
 
@@ -58,6 +73,11 @@ impl From<ScalarType> for Type {
             ScalarType::Int64 => Self::Int64,
             ScalarType::Float64 => Self::Float64,
             ScalarType::String => Self::String,
+            ScalarType::Timestamp => Self::Timestamp,
+            ScalarType::Polygon => Self::Polygon,
+            ScalarType::MultiPolygon => Self::MultiPolygon,
+            ScalarType::WebMercatorPolygon => Self::WebMercatorPolygon,
+            ScalarType::WebMercatorMultiPolygon => Self::WebMercatorMultiPolygon,
             ScalarType::Point => Self::Point,
             ScalarType::WebMercator => Self::WebMercator,
         }
@@ -71,11 +91,18 @@ impl fmt::Display for Type {
             Self::Int64 => f.write_str("Int64"),
             Self::Float64 => f.write_str("Float64"),
             Self::String => f.write_str("String"),
+            Self::Timestamp => f.write_str("Timestamp<UTC,ms>"),
+            Self::Polygon => f.write_str("Polygon<OGC:CRS84>"),
+            Self::MultiPolygon => f.write_str("MultiPolygon<OGC:CRS84>"),
+            Self::WebMercatorPolygon => f.write_str("Polygon<EPSG:3857>"),
+            Self::WebMercatorMultiPolygon => f.write_str("MultiPolygon<EPSG:3857>"),
             Self::Point => f.write_str("Point<OGC:CRS84>"),
             Self::WebMercator => f.write_str("Point<EPSG:3857>"),
             Self::H3Cell(resolution) => write!(f, "H3Cell<{resolution}>"),
             Self::H3Boundary => f.write_str("H3Boundary<OGC:CRS84>"),
             Self::Area => f.write_str("Area<m²>"),
+            Self::ProjectedArea => f.write_str("ProjectedArea<m²>"),
+            Self::SphericalArea => f.write_str("SphericalArea<m²>"),
             Self::ProjectedDistance => f.write_str("ProjectedDistance<m>"),
             Self::SphericalDistance => f.write_str("SphericalDistance<m>"),
         }

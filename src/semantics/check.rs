@@ -37,8 +37,11 @@ const COMPARABLE: &[&str] = &[
     "Int64",
     "Float64",
     "String",
+    "Timestamp<UTC,ms>",
     "H3Cell",
     "Area<m²>",
+    "ProjectedArea<m²>",
+    "SphericalArea<m²>",
     "ProjectedDistance<m>",
     "SphericalDistance<m>",
 ];
@@ -798,6 +801,7 @@ impl<'a> Checker<'a> {
     fn return_type(&mut self, result: ReturnType, args: &[Expr]) -> Option<Type> {
         Some(match result {
             ReturnType::Bool => Type::Bool,
+            ReturnType::Timestamp => Type::Timestamp,
             ReturnType::Int64 => Type::Int64,
             ReturnType::Point => Type::Point,
             ReturnType::WebMercator => {
@@ -841,6 +845,8 @@ impl<'a> Checker<'a> {
             }
             ReturnType::H3Boundary => Type::H3Boundary,
             ReturnType::Area => Type::Area,
+            ReturnType::ProjectedArea => Type::ProjectedArea,
+            ReturnType::SphericalArea => Type::SphericalArea,
             ReturnType::ProjectedDistance => Type::ProjectedDistance,
             ReturnType::SphericalDistance => Type::SphericalDistance,
         })
@@ -961,8 +967,20 @@ impl<'a> Checker<'a> {
         let what = format!("The argument `{}` of `{}`", param.name, builtin.name);
         let (type_fits, types) = match param.accepts {
             ParamType::Any => return Some(value),
+            ParamType::Timestamp => (value.ty.ty == Type::Timestamp, &["Timestamp<UTC,ms>"][..]),
             ParamType::Degrees { .. } => (is_numeric(value.ty.ty), NUMERIC),
             ParamType::Point => (value.ty.ty == Type::Point, &["Point<OGC:CRS84>"][..]),
+            ParamType::ProjectedPolygon => (
+                matches!(
+                    value.ty.ty,
+                    Type::WebMercatorPolygon | Type::WebMercatorMultiPolygon
+                ),
+                &["Polygon<EPSG:3857>", "MultiPolygon<EPSG:3857>"][..],
+            ),
+            ParamType::SphericalPolygon => (
+                matches!(value.ty.ty, Type::Polygon | Type::MultiPolygon),
+                &["Polygon<OGC:CRS84>", "MultiPolygon<OGC:CRS84>"][..],
+            ),
             ParamType::ProjectedPoint => {
                 (value.ty.ty == Type::WebMercator, &["Point<EPSG:3857>"][..])
             }
@@ -1007,9 +1025,12 @@ impl<'a> Checker<'a> {
         let (kind, min, max) = match param.accepts {
             ParamType::Degrees { max } => ("number", -i64::from(max), i64::from(max)),
             ParamType::ConstantInteger { min, max } => ("integer", min, max),
-            ParamType::Any | ParamType::Point | ParamType::ProjectedPoint | ParamType::H3Cell => {
-                return Some(value)
-            }
+            ParamType::ProjectedPolygon | ParamType::SphericalPolygon => return Some(value),
+            ParamType::Any
+            | ParamType::Timestamp
+            | ParamType::Point
+            | ParamType::ProjectedPoint
+            | ParamType::H3Cell => return Some(value),
         };
         let (in_range, actual) = match value.kind {
             ExprKind::Integer(v) => ((min..=max).contains(&v), json!(v)),

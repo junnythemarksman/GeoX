@@ -1,0 +1,146 @@
+{
+  "tasks": {
+    "regions": [
+      {
+        "cases": [
+          "silent_wrong"
+        ],
+        "ok": false,
+        "grading_ns": 103871883,
+        "elapsed_ms": null,
+        "tool_calls": null,
+        "input_tokens": null,
+        "output_tokens": null
+      },
+      {
+        "cases": [
+          "pass"
+        ],
+        "ok": true,
+        "grading_ns": 103998178,
+        "elapsed_ms": null,
+        "tool_calls": null,
+        "input_tokens": null,
+        "output_tokens": null
+      }
+    ],
+    "strict": [
+      {
+        "cases": [
+          "pass",
+          "pass",
+          "pass"
+        ],
+        "ok": true,
+        "grading_ns": 281699889,
+        "elapsed_ms": null,
+        "tool_calls": null,
+        "input_tokens": null,
+        "output_tokens": null
+      }
+    ],
+    "lengths": [
+      {
+        "cases": [
+          "rejected"
+        ],
+        "ok": false,
+        "grading_ns": 3258845,
+        "elapsed_ms": null,
+        "tool_calls": null,
+        "input_tokens": null,
+        "output_tokens": null
+      },
+      {
+        "cases": [
+          "pass"
+        ],
+        "ok": true,
+        "grading_ns": 91066719,
+        "elapsed_ms": null,
+        "tool_calls": null,
+        "input_tokens": null,
+        "output_tokens": null
+      }
+    ],
+    "blocks": [
+      {
+        "cases": [
+          "pass"
+        ],
+        "ok": true,
+        "grading_ns": 97273396,
+        "elapsed_ms": null,
+        "tool_calls": null,
+        "input_tokens": null,
+        "output_tokens": null
+      }
+    ],
+    "zones": [
+      {
+        "cases": [
+          "pass"
+        ],
+        "ok": true,
+        "grading_ns": 225986413,
+        "elapsed_ms": null,
+        "tool_calls": null,
+        "input_tokens": null,
+        "output_tokens": null
+      }
+    ],
+    "maps": [
+      {
+        "cases": [
+          "pass"
+        ],
+        "ok": true,
+        "grading_ns": 4955,
+        "elapsed_ms": null,
+        "tool_calls": null,
+        "input_tokens": null,
+        "output_tokens": null
+      }
+    ],
+    "export": [
+      {
+        "cases": [
+          "pass"
+        ],
+        "ok": true,
+        "grading_ns": 2121,
+        "elapsed_ms": null,
+        "tool_calls": null,
+        "input_tokens": null,
+        "output_tokens": null
+      }
+    ]
+  },
+  "denominator": 7,
+  "inconclusive_attempts": 0,
+  "first_correct": 5,
+  "final_correct": 7,
+  "missing": 0,
+  "silent_wrong_attempts": 1,
+  "version": 1,
+  "kind": "scripted_control",
+  "sha256": {
+    "geox": "b128fc51a172b470087801183bc3037f11654279ac14dd6c0ee51dc7e5377156",
+    "geox-worker": "1993f0f5addfbbff0af88047f5e3e46153f216e66a97cd7b7aa03563906f7613",
+    "prompts.json": "22b7979390aa38fed7f04a4c1c2eaa6264b73b29dc9ed994978aebd0f2bc7b30",
+    "h3-reference.json": "bc0214e8231f8b9c65286007019c8581c7e4958e3c92b2a4427ccd98b3561ff0",
+    "corpus.py": "8a9f6397bca4d7c93412687b5fd25b2befb59659ef8b9e27a00a67753aecdcbb",
+    "score.py": "6e237caca7a824cad648e31fb4e445b541346173343a4bc2a476f27ad5b5723b",
+    "controls.py": "688a412c6588e8cb0b1225b19e90b4caa540df9c85c4115ff01e3a1ed3c21977"
+  },
+  "seed_sha256": "66687aadf862bd776c8fc18b8e9f8e20089714856ee233b3902a591d0d5f2925",
+  "python": "3.12.3",
+  "system": "Linux",
+  "machine": "x86_64",
+  "versions": {
+    "compiler": "0.1.0-dev",
+    "diagnostics": 1,
+    "ir": 4,
+    "language": "0.1"
+  }
+}

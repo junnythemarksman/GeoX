@@ -13,7 +13,8 @@
 //! The worker copies the input into a table named `input` that has exactly the
 //! columns of [`Query::input_columns`] in that order, named `c1`, `c2` and so
 //! on. A point expands to two DOUBLE columns `cN_x` and `cN_y`. The SQL
-//! addresses them by position. The worker then disables file access
+//! addresses them by position. A polygon occupies one validated VARCHAR
+//! carrying its geometry kind and nested XY pairs. The worker then disables file access
 //! and locks the configuration before it runs any SQL of the query. It defines
 //! two functions for that SQL:
 //!
@@ -27,7 +28,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-pub const JOB_VERSION: u32 = 7;
+pub const JOB_VERSION: u32 = 8;
 
 /// Bound the anonymous file separately from DuckDB and worker memory.
 pub const MAX_SNAPSHOT_BYTES: u64 = 256 << 20;
@@ -116,6 +117,8 @@ pub struct Column {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ColumnType {
+    #[serde(rename = "Timestamp<UTC,ms>")]
+    Timestamp,
     Float64,
     Int64,
     Bool,
@@ -124,6 +127,14 @@ pub enum ColumnType {
     Point,
     #[serde(rename = "Point<EPSG:3857>")]
     WebMercator,
+    #[serde(rename = "Polygon<OGC:CRS84>")]
+    Polygon,
+    #[serde(rename = "MultiPolygon<OGC:CRS84>")]
+    MultiPolygon,
+    #[serde(rename = "Polygon<EPSG:3857>")]
+    WebMercatorPolygon,
+    #[serde(rename = "MultiPolygon<EPSG:3857>")]
+    WebMercatorMultiPolygon,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -131,12 +142,85 @@ pub struct OutputColumn {
     pub name: String,
     /// The column is VARCHAR that holds a JSON value, which the worker embeds.
     pub json: bool,
-    /// Physical representation of a portable scalar or point. The CLI
+    /// Physical representation of a portable scalar or geometry. The CLI
     /// chooses this from the typed plan, never by inspecting a result row.
     #[serde(default)]
     pub storage: Option<ColumnType>,
     #[serde(default)]
     pub nullable: bool,
+}
+
+/// The complete supported XY interpretation of a vector field.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct GeometryMetadata {
+    pub kind: &'static str,
+    pub crs: &'static str,
+    pub axes: [&'static str; 2],
+    pub unit: &'static str,
+    pub dimensions: u8,
+    pub edges: &'static str,
+}
+
+impl ColumnType {
+    pub(crate) fn from_type(ty: crate::semantics::Type) -> Option<Self> {
+        use crate::semantics::Type;
+        Some(match ty {
+            Type::Bool => ColumnType::Bool,
+            Type::Int64 => ColumnType::Int64,
+            Type::Float64 => ColumnType::Float64,
+            Type::String => ColumnType::String,
+            Type::Timestamp => ColumnType::Timestamp,
+            Type::Polygon => ColumnType::Polygon,
+            Type::MultiPolygon => ColumnType::MultiPolygon,
+            Type::WebMercatorPolygon => ColumnType::WebMercatorPolygon,
+            Type::WebMercatorMultiPolygon => ColumnType::WebMercatorMultiPolygon,
+            Type::Point => ColumnType::Point,
+            Type::WebMercator => ColumnType::WebMercator,
+            _ => return None,
+        })
+    }
+
+    pub fn geometry(self) -> Option<GeometryMetadata> {
+        let kind = match self {
+            Self::Point | Self::WebMercator => "Point",
+            Self::Polygon | Self::WebMercatorPolygon => "Polygon",
+            Self::MultiPolygon | Self::WebMercatorMultiPolygon => "MultiPolygon",
+            _ => return None,
+        };
+        let (crs, axes, unit) = if matches!(self, Self::Point | Self::Polygon | Self::MultiPolygon)
+        {
+            ("OGC:CRS84", ["longitude", "latitude"], "degree")
+        } else {
+            ("EPSG:3857", ["easting", "northing"], "metre")
+        };
+        Some(GeometryMetadata {
+            kind,
+            crs,
+            axes,
+            unit,
+            dimensions: 2,
+            edges: "planar",
+        })
+    }
+
+    pub fn is_polygon(self) -> bool {
+        self.geometry().is_some_and(|g| g.kind != "Point")
+    }
+}
+
+#[test]
+fn point_input_does_not_require_the_polygon_runtime() {
+    for ty in [ColumnType::Point, ColumnType::WebMercator] {
+        assert!(!ty.is_polygon());
+    }
+    for ty in [
+        ColumnType::Polygon,
+        ColumnType::MultiPolygon,
+        ColumnType::WebMercatorPolygon,
+        ColumnType::WebMercatorMultiPolygon,
+    ] {
+        assert!(ty.is_polygon());
+    }
 }
 
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
@@ -201,6 +285,7 @@ pub enum Capability {
     Geos,
     H3,
     Distance,
+    Area,
     Csv,
     Parquet,
 }
@@ -219,12 +304,15 @@ pub enum Failure {
     Schema,
     /// An input point has malformed WKB or coordinates outside its declared CRS.
     WkbPoint,
+    WkbPolygon,
     /// A geographic coordinate is outside its range.
     Coordinate,
     /// A valid geographic point is outside the projection domain.
     Projection,
     /// Boundary or area requested for an unsupported near-polar cell.
     H3Polar,
+    /// A positive area could not be represented for a validated polygon.
+    Area,
     InvalidZone,
     RowLimit,
     Memory,

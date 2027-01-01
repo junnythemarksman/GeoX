@@ -44,6 +44,9 @@ pub struct Session {
     destroy: unsafe extern "C" fn(Handle, Handle),
     read: unsafe extern "C" fn(Handle, *const u8, usize) -> Handle,
     valid: unsafe extern "C" fn(Handle, Handle) -> c_char,
+    sequence: unsafe extern "C" fn(Handle, *const f64, u32, i32, i32) -> Handle,
+    ccw: unsafe extern "C" fn(Handle, Handle, *mut c_char) -> i32,
+    free_sequence: unsafe extern "C" fn(Handle, Handle),
     point: unsafe extern "C" fn(Handle, f64, f64) -> Handle,
     contains: Test,
     covers: Test,
@@ -102,6 +105,18 @@ impl Session {
             c"GEOSisValid_r",
             unsafe extern "C" fn(Handle, Handle) -> c_char
         );
+        let sequence = symbol!(
+            c"GEOSCoordSeq_copyFromBuffer_r",
+            unsafe extern "C" fn(Handle, *const f64, u32, i32, i32) -> Handle
+        );
+        let ccw = symbol!(
+            c"GEOSCoordSeq_isCCW_r",
+            unsafe extern "C" fn(Handle, Handle, *mut c_char) -> i32
+        );
+        let free_sequence = symbol!(
+            c"GEOSCoordSeq_destroy_r",
+            unsafe extern "C" fn(Handle, Handle)
+        );
         let point = symbol!(
             c"GEOSGeom_createPointFromXY_r",
             unsafe extern "C" fn(Handle, f64, f64) -> Handle
@@ -120,6 +135,9 @@ impl Session {
             destroy,
             read,
             valid,
+            sequence,
+            ccw,
+            free_sequence,
             point,
             contains,
             covers,
@@ -140,6 +158,56 @@ impl Session {
         // exceptional results must reject, even if the dataset has no rows.
         if unsafe { (self.valid)(self.context, area) } != 1 {
             return Err(Fault::new(Failure::InvalidZone, "invalid topology"));
+        }
+        Ok(())
+    }
+
+    /// Check the complete polygon (including interactions between parts)
+    /// and normalize ring order for RFC 7946 without changing coordinates.
+    pub(super) fn orient(
+        &self,
+        wkb: &[u8],
+        parts: &mut [geox::spatial::Polygon],
+    ) -> Result<(), String> {
+        // SAFETY: the parser has consumed this full WKB slice. The geometry
+        // lives through the validity check and is released even on exception.
+        unsafe {
+            let geom = (self.read)(self.context, wkb.as_ptr(), wkb.len());
+            if geom.is_null() {
+                return Err("invalid WKB polygon".into());
+            }
+            let valid = (self.valid)(self.context, geom);
+            (self.destroy)(self.context, geom);
+            if valid != 1 {
+                return Err("invalid polygon topology".into());
+            }
+        }
+        for part in parts {
+            for (i, ring) in part.iter_mut().enumerate() {
+                let mut ccw = 0;
+                // SAFETY: each bounded ring is a contiguous array of XY pairs.
+                // GEOS copies those pairs into a fresh sequence owned here.
+                unsafe {
+                    let sequence = (self.sequence)(
+                        self.context,
+                        ring.as_ptr().cast(),
+                        ring.len() as u32,
+                        0,
+                        0,
+                    );
+                    if sequence.is_null() {
+                        return Err("cannot copy ring".into());
+                    }
+                    let ok = (self.ccw)(self.context, sequence, &mut ccw);
+                    (self.free_sequence)(self.context, sequence);
+                    if ok != 1 {
+                        return Err("cannot orient ring".into());
+                    }
+                }
+                if (ccw != 0) != (i == 0) {
+                    ring.reverse();
+                }
+            }
         }
         Ok(())
     }

@@ -278,6 +278,7 @@ fn each_reported_failure_has_its_code() {
         ("Schema", "GX-SCHEMA-002", 5),
         ("Coordinate", "GX-DATA-001", 5),
         ("Projection", "GX-DATA-002", 5),
+        ("Area", "GX-RUN-001", 5),
         ("H3Polar", "GX-DATA-003", 5),
         ("RowLimit", "GX-RUN-003", 6),
         ("Memory", "GX-RUN-004", 6),
@@ -294,7 +295,7 @@ fn each_reported_failure_has_its_code() {
 #[test]
 fn a_failed_capability_probe_is_unavailable_and_preserves_the_result() {
     let project = Project::new("run-capability");
-    for capability in ["DuckDb", "H3", "Distance", "Csv", "Parquet"] {
+    for capability in ["DuckDb", "H3", "Distance", "Area", "Csv", "Parquet"] {
         let reply = json!({"Failed": {
             "failure": {"Unavailable": capability}, "message": "private worker details"
         }});
@@ -781,7 +782,7 @@ fn run_writes_the_first_run_result() {
     assert_eq!(status, Some(0), "{report}");
     let run = report.as_object_mut().unwrap().remove("run").unwrap();
     let schema: Value =
-        serde_json::from_str(include_str!("../../spec/schemas/run-v3.json")).unwrap();
+        serde_json::from_str(include_str!("../../spec/schemas/run-v4.json")).unwrap();
     crate::plan::validate(&schema, &schema, &run).unwrap();
     assert_eq!(run["counts"], report["counts"]);
     assert_eq!(run["input"]["hash_basis"], "sealed_snapshot_after_copy");

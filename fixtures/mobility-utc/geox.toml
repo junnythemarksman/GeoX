@@ -1,0 +1,21 @@
+[project]
+name = "mobility-utc"
+language = "0.1"
+
+[datasets.events]
+path = "events.csv"
+format = "csv"
+
+[datasets.events.schema]
+event_id = "String"
+timestamp = "Timestamp<UTC,ms>"
+lon = "Float64"
+lat = "Float64"
+
+[policy]
+read_roots = ["."]
+write_roots = ["out"]
+network = false
+max_input_bytes = 10485760
+max_output_rows = 10000
+timeout_ms = 10000

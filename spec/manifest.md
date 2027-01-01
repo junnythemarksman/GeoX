@@ -22,11 +22,22 @@ The file is TOML in UTF-8 and holds at most 1,048,576 bytes. GeoX rejects every 
 
 Dataset and field names must be an `IDENT` of the [grammar](grammar.ebnf), because a program could not refer to any other name. Keywords such as `from` are therefore not allowed.
 
-A scalar field type is `Bool`, `Int64`, `Float64` or `String`. A `?` after the type makes the field nullable. A Parquet dataset can also declare non-null `Point<OGC:CRS84>` and `Point<EPSG:3857>` fields under the [GeoParquet point contract](vector.md).
+A scalar field type is `Bool`, `Int64`, `Float64`, `String` or `Timestamp<UTC,ms>`. A `?` after the type makes the field nullable. UTC timestamps use the [text interchange profile](rfc-utc-mobility.md). A Parquet dataset can also declare non-null `Point`, `Polygon` or `MultiPolygon` fields with a mandatory `<OGC:CRS84>` or `<EPSG:3857>` suffix under the [GeoParquet contract](vector.md).
 
 ## Paths
 
-If `geox.toml` is a symbolic link, GeoX checks that its final target is inside the project directory before opening it. A link into a subdirectory does not change the project directory.
+If `geox.toml` is a symbolic link, GeoX checks that its final target is inside the project directory before reading it. A link into a subdirectory does not change the project directory.
+
+On Linux, loading a manifest (including for static checks) requires a
+trusted `/proc/self/fd`. GeoX pins the project directory and manifest, then
+verifies that the resolved path beneath that directory reaches the same
+regular file without following further links. A target directly in the
+project directory needs only a single directory entry check. A target in
+a subdirectory also requires `openat2` and cannot cross a mount point.
+GeoX reads through the verified descriptor. A failed check or unavailable
+kernel facility gives `GX-MANIFEST-001`. Other platforms require a trusted,
+stable directory tree during loading. On all platforms, concurrent writes
+to the same file can yield a mix of revisions.
 
 Paths are relative to the project directory. An absolute path and a path with a `..` component are always rejected. GeoX follows symbolic links and rejects a path that leads out of the project directory. A dataset path must also lead into one of the read roots after its links are followed.
 

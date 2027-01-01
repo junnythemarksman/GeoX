@@ -33,6 +33,14 @@ static MANIFEST: LazyLock<Manifest> = LazyLock::new(|| {
         in = "Int64?"
         fn = "Float64?"
         gn = "Float64?"
+        [datasets.parcels]
+        path = "absent.parquet"
+        format = "parquet"
+        [datasets.parcels.schema]
+        shape = "Polygon<OGC:CRS84>"
+        map_shape = "Polygon<EPSG:3857>"
+        parts = "MultiPolygon<OGC:CRS84>"
+        map_parts = "MultiPolygon<EPSG:3857>"
         [policy]
         read_roots = ["."]
         write_roots = []
@@ -702,10 +710,16 @@ fn random_programs_keep_the_invariants() {
 fn every_documented_example_type_checks() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let fixture = load(&root.join("fixtures/first-run/geox.toml")).unwrap();
+    let mobility = load(&root.join("fixtures/mobility-utc/geox.toml")).unwrap();
     for builtin in BUILTINS {
         for example in builtin.examples {
             let program = parse(example, "t.geox").unwrap();
-            let result = check(&program, &fixture, "t.geox");
+            let manifest = match builtin.id {
+                BuiltinId::UtcWindow => &mobility,
+                BuiltinId::PlanarArea | BuiltinId::SphericalArea => &MANIFEST,
+                _ => &fixture,
+            };
+            let result = check(&program, manifest, "t.geox");
             assert!(result.is_ok(), "{}: {result:?}", builtin.name);
         }
     }
@@ -891,4 +905,76 @@ fn spatial_join_requires_projected_fields_and_bounded_literal_zones() {
     assert_eq!(errors_in(&collision)[0], ("GX-BIND-004", "p"));
     let unknown = original.replace("within(p", "within(missing");
     assert_eq!(errors_in(&unknown)[0], ("GX-BIND-001", "missing"));
+}
+
+#[test]
+fn polygon_area_requires_the_declared_crs_and_distinct_units() {
+    let query = "from parcels |> derive a = spherical_area(geometry: parts) |> derive b = planar_area(map_parts)";
+    assert!(run(query).is_ok());
+    for (expr, span) in [
+        ("planar_area(parts)", "parts"),
+        ("spherical_area(map_shape)", "map_shape"),
+        ("spherical_area(point(0, 0))", "point(0, 0)"),
+        (
+            "planar_area(web_mercator(point(1, 2)))",
+            "web_mercator(point(1, 2))",
+        ),
+        ("a == b", "a == b"),
+        (
+            "a == h3_area(h3(point(0, 0), 2))",
+            "a == h3_area(h3(point(0, 0), 2))",
+        ),
+        ("b == 0", "b == 0"),
+    ] {
+        assert_eq!(
+            errors_in(&format!("{query} |> derive c = {expr}")),
+            [("GX-TYPE-003", span)]
+        );
+    }
+}
+
+#[test]
+fn utc_window_uses_distinct_instants_and_checked_whole_hours() {
+    let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join("utc");
+    fs::create_dir_all(&path).unwrap();
+    let file = path.join("geox.toml");
+    fs::write(
+        &file,
+        include_str!("../../fixtures/mobility-utc/geox.toml").replace(
+            "event_id = \"String\"",
+            "hours = \"Int64\"\noption = \"Timestamp<UTC,ms>?\"",
+        ),
+    )
+    .unwrap();
+    let manifest = load(&file).unwrap();
+    let compile = |stages: &str| {
+        let source = format!("from events |> {stages}");
+        check(&parse(&source, "t").unwrap(), &manifest, "t")
+    };
+    for (expr, code) in [
+        ("utc_window(timestamp, 0)", "GX-TYPE-001"),
+        ("utc_window(timestamp, -1)", "GX-TYPE-001"),
+        ("utc_window(timestamp, 2562047788016)", "GX-TYPE-001"),
+        ("utc_window(option, 1)", "GX-TYPE-002"),
+        ("utc_window(timestamp, 1.0)", "GX-TYPE-003"),
+        ("utc_window(hours, 1)", "GX-TYPE-003"),
+        ("utc_window(\"1970-01-01T00:00:00Z\", 1)", "GX-TYPE-003"),
+        ("timestamp == 0", "GX-TYPE-003"),
+        ("timestamp + 1", "GX-TYPE-003"),
+        ("utc_window(timestamp, hours)", "GX-TYPE-004"),
+        (
+            "utc_window(timestamp, 9223372036854775807 + 1)",
+            "GX-TYPE-007",
+        ),
+    ] {
+        let errors = compile(&format!("derive value = {expr}")).unwrap_err();
+        assert_eq!(errors[0].code.as_str(), code, "{expr}");
+    }
+    let program = compile(
+        "filter is_present(option) |> filter option >= timestamp
+         |> derive w = utc_window(hours: 2562047788014 + 1, timestamp: option)
+         |> summarize n = count() by w |> sort w",
+    )
+    .unwrap();
+    assert_eq!(program.output[0].ty.to_string(), "Timestamp<UTC,ms>");
 }

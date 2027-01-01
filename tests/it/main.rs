@@ -5,6 +5,7 @@ mod diagnostics;
 mod docs;
 mod examples;
 mod format;
+mod incremental;
 mod lexer;
 mod manifest;
 mod parser;

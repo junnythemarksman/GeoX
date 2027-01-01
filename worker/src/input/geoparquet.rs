@@ -1,4 +1,4 @@
-//! The narrow GeoParquet 1.1 Point profile in spec/vector.md.
+//! The narrow GeoParquet 1.1 vector profile in spec/vector.md.
 
 use geox::job::{Column, ColumnType};
 use geox::registry::{WEB_MERCATOR_MAX_X, WEB_MERCATOR_MAX_Y};
@@ -7,15 +7,17 @@ use serde_json::{json, Map, Value};
 
 use super::{texts, Engine, Fault, Outcome};
 
-pub(super) fn is_point(column: &Column) -> bool {
-    matches!(column.ty, ColumnType::Point | ColumnType::WebMercator)
+pub(super) fn is_geometry(column: &Column) -> bool {
+    column.ty.geometry().is_some()
 }
 
 pub(super) fn limits(ty: ColumnType) -> (f64, f64) {
     match ty {
-        ColumnType::Point => (180.0, 90.0),
-        ColumnType::WebMercator => (WEB_MERCATOR_MAX_X, WEB_MERCATOR_MAX_Y),
-        _ => unreachable!("only point inputs have coordinate limits"),
+        ColumnType::Point | ColumnType::Polygon | ColumnType::MultiPolygon => (180.0, 90.0),
+        ColumnType::WebMercator
+        | ColumnType::WebMercatorPolygon
+        | ColumnType::WebMercatorMultiPolygon => (WEB_MERCATOR_MAX_X, WEB_MERCATOR_MAX_Y),
+        _ => unreachable!("only geometry inputs have coordinate limits"),
     }
 }
 
@@ -36,7 +38,7 @@ pub(super) fn verify(engine: &Engine, path: &str, columns: &[Column]) -> Outcome
         .map_err(|_| Fault::schema("invalid GeoParquet metadata JSON"))?;
     if !matches_manifest(&metadata, columns) {
         return Err(Fault::schema(
-            "unsupported or mismatched GeoParquet point metadata",
+            "unsupported or mismatched GeoParquet geometry metadata",
         ));
     }
     Ok(())
@@ -65,23 +67,23 @@ fn matches_manifest(metadata: &Value, columns: &[Column]) -> bool {
     let Some(primary) = metadata["primary_column"].as_str() else {
         return false;
     };
-    let points = columns.iter().filter(|c| is_point(c));
+    let points = columns.iter().filter(|c| is_geometry(c));
     metadata["version"] == "1.1.0"
         && fields.contains_key(primary)
         && fields.len() == points.clone().count()
         && points.clone().all(|c| {
             fields
                 .get(&c.name)
-                .is_some_and(|meta| matches_point(meta, c.ty))
+                .is_some_and(|meta| matches_geometry(meta, c.ty))
         })
 }
 
-fn matches_point(meta: &Value, ty: ColumnType) -> bool {
+fn matches_geometry(meta: &Value, ty: ColumnType) -> bool {
     let Some(object) = meta.as_object() else {
         return false;
     };
     if meta["encoding"] != "WKB"
-        || meta["geometry_types"] != json!(["Point"])
+        || meta["geometry_types"] != json!([ty.geometry().expect("geometry").kind])
         || object.get("edges").is_some_and(|v| v != "planar")
         || object.keys().any(|k| {
             !matches!(
@@ -111,11 +113,15 @@ fn matches_point(meta: &Value, ty: ColumnType) -> bool {
     // Only an omitted key has the CRS84 default. Verify the *whole*
     // definition, including datum, axes, units and projection parameters.
     let Some(crs) = object.get("crs") else {
-        return ty == ColumnType::Point;
+        return ty.geometry().is_some_and(|g| g.crs == "OGC:CRS84");
     };
     let reference = match ty {
-        ColumnType::Point => include_str!("crs/crs84.json"),
-        ColumnType::WebMercator => include_str!("crs/epsg3857.json"),
+        ColumnType::Point | ColumnType::Polygon | ColumnType::MultiPolygon => {
+            include_str!("crs/crs84.json")
+        }
+        ColumnType::WebMercator
+        | ColumnType::WebMercatorPolygon
+        | ColumnType::WebMercatorMultiPolygon => include_str!("crs/epsg3857.json"),
         _ => return false,
     };
     crs == &serde_json::from_str::<Value>(reference).expect("bundled PROJJSON")

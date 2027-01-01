@@ -2,7 +2,7 @@
 
 `geox plan <file>` runs the same static checks as `geox check` and prints the logical plan of the program. It needs the `geox.toml` in the current directory and never opens the data, so the data file can be absent. A program that fails a check gives the errors of `geox check` and no plan.
 
-With `--json` the report has a `plan` field. The [IR version 3 schema](schemas/ir-v3.json) defines its shape. Version 3 adds inverse projection, H3 operations and spatial joins. The version enters the semantic hash, so even unchanged programs have new hashes. The [version 2](schemas/ir-v2.json) and [version 1](schemas/ir-v1.json) schemas describe older plans. A plan approves nothing and gives no estimates.
+With `--json` the report has a `plan` field. The [IR version 4 schema](schemas/ir-v4.json) defines its shape. Version 4 adds explicit geometry metadata, polygon area and UTC window operations. The version enters the semantic hash, so even unchanged programs have new hashes. The [version 3](schemas/ir-v3.json), [version 2](schemas/ir-v2.json) and [version 1](schemas/ir-v1.json) schemas describe older plans. A plan approves nothing and gives no estimates.
 
 | Field | Content |
 |---|---|

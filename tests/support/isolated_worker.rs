@@ -127,6 +127,11 @@ fn main() {
     }
     let tighter = job.contains("\"preview_limit\":4");
     let probes = [
+        (
+            "GEOS access",
+            !Path::new(env!("GEOX_TEST_GEOS")).exists()
+                || File::open(env!("GEOX_TEST_GEOS")).is_ok() == job.contains("Polygon<"),
+        ),
         ("private copy", private_copy(snapshot, fd)),
         ("core limit", limited(RLIMIT_CORE, 0)),
         (

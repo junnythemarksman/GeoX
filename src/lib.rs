@@ -4,6 +4,7 @@
 
 pub mod diagnostics;
 pub mod digest;
+pub mod incremental;
 pub mod ir;
 pub mod job;
 pub mod manifest;

@@ -11,6 +11,8 @@ pub struct Fault {
 }
 
 /// Prefix for errors raised by the worker's coordinate functions.
+pub const WKB_POLYGON_MARK: &str = "geox-wkb-polygon: ";
+pub const AREA_MARK: &str = "geox-area: ";
 pub const WKB_POINT_MARK: &str = "geox-wkb-point: ";
 pub const COORDINATE_MARK: &str = "geox-coordinate: ";
 
@@ -55,8 +57,12 @@ impl Fault {
             Fault::new(Failure::Coordinate, message)
         } else if let Some(message) = raised.strip_prefix(WKB_POINT_MARK) {
             Fault::new(Failure::WkbPoint, message)
+        } else if let Some(message) = raised.strip_prefix(WKB_POLYGON_MARK) {
+            Fault::new(Failure::WkbPolygon, message)
         } else if raised == WEB_MERCATOR_MARK {
             Fault::new(Failure::Projection, WEB_MERCATOR_MARK)
+        } else if let Some(message) = raised.strip_prefix(AREA_MARK) {
+            Fault::new(Failure::Area, message)
         } else if raised == H3_POLAR_MARK {
             Fault::new(Failure::H3Polar, H3_POLAR_MARK)
         } else if let Some(message) = raised.strip_prefix(SCHEMA_MARK) {

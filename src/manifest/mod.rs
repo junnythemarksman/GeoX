@@ -82,8 +82,13 @@ pub enum ScalarType {
     Int64,
     Float64,
     String,
+    Timestamp,
     Point,
     WebMercator,
+    Polygon,
+    MultiPolygon,
+    WebMercatorPolygon,
+    WebMercatorMultiPolygon,
 }
 
 /// Loads and validates the manifest at `path`. Its directory is the project
@@ -92,6 +97,12 @@ pub enum ScalarType {
 /// Errors are ordered by start offset, with errors that have no span first.
 /// Every error exits with 2. Invalid TOML is reported alone.
 pub fn load(path: &Path) -> Result<Manifest, Vec<Diagnostic>> {
+    load_with_bytes(path).map(|(manifest, _)| manifest)
+}
+
+/// Keep the very bytes the loader validated. A second read for an
+/// incremental check could observe a different revision.
+pub(crate) fn load_with_bytes(path: &Path) -> Result<(Manifest, Vec<u8>), Vec<Diagnostic>> {
     let file = path.to_string_lossy();
     let (project, bytes) = read(path).map_err(|reason| {
         vec![Diagnostic::error(
@@ -107,7 +118,7 @@ pub fn load(path: &Path) -> Result<Manifest, Vec<Diagnostic>> {
     let manifest = loader.document(&bytes);
     let mut diagnostics = loader.diagnostics;
     match manifest {
-        Some(manifest) if diagnostics.is_empty() => Ok(manifest),
+        Some(manifest) if diagnostics.is_empty() => Ok((manifest, bytes)),
         _ => {
             diagnostics.sort_by_key(|d| d.span.as_ref().map(|location| location.span.start()));
             Err(diagnostics)
@@ -124,23 +135,82 @@ fn read(path: &Path) -> Result<(PathBuf, Vec<u8>), String> {
         Some(parent) if !parent.as_os_str().is_empty() => parent,
         _ => Path::new("."),
     };
+    // Keep both identities live across canonicalization. O_PATH obtains
+    // metadata handles without opening devices or waiting for a FIFO writer.
+    #[cfg(target_os = "linux")]
+    let (root, original) = {
+        use std::os::unix::fs::OpenOptionsExt;
+        let mut options = File::options();
+        options
+            .read(true)
+            .custom_flags(libc::O_PATH | libc::O_DIRECTORY);
+        let root = options.open(directory).map_err(describe)?;
+        let original = options
+            .custom_flags(libc::O_PATH)
+            .open(path)
+            .map_err(describe)?;
+        (root, original)
+    };
     let project = directory.canonicalize().map_err(describe)?;
     let resolved = path.canonicalize().map_err(describe)?;
-    if !resolved.starts_with(&project) {
-        return Err("it leads outside the project directory".into());
-    }
-    // Opening a pipe could block forever, so look before opening.
-    if !fs::metadata(&resolved).map_err(describe)?.is_file() {
-        return Err("it is not a regular file".into());
-    }
+    let relative = resolved
+        .strip_prefix(&project)
+        .map_err(|_| "it leads outside the project directory")?;
+    #[cfg(target_os = "linux")]
+    let file = open_manifest(&root, &project, &original, relative).map_err(describe)?;
+    #[cfg(not(target_os = "linux"))]
+    let file = {
+        // Portable static checks require a stable, trusted project tree.
+        let resolved = project.join(relative);
+        if !fs::metadata(&resolved).map_err(describe)?.is_file() {
+            return Err("it is not a regular file".into());
+        }
+        File::open(resolved).map_err(describe)?
+    };
     let mut bytes = Vec::new();
-    File::open(resolved)
-        .and_then(|file| file.take(MAX_MANIFEST_BYTES + 1).read_to_end(&mut bytes))
+    file.take(MAX_MANIFEST_BYTES + 1)
+        .read_to_end(&mut bytes)
         .map_err(describe)?;
     if bytes.len() as u64 > MAX_MANIFEST_BYTES {
         return Err(format!("it is larger than {MAX_MANIFEST_BYTES} bytes"));
     }
     Ok((project, bytes))
+}
+
+#[cfg(target_os = "linux")]
+fn open_manifest(
+    root: &File,
+    project: &Path,
+    original: &File,
+    relative: &Path,
+) -> io::Result<File> {
+    use std::os::unix::{fs::MetadataExt, io::AsRawFd};
+
+    let descriptor = |file: &File| PathBuf::from(format!("/proc/self/fd/{}", file.as_raw_fd()));
+    let identity = |metadata: &fs::Metadata| (metadata.dev(), metadata.ino());
+    if identity(&root.metadata()?) != identity(&fs::metadata(project)?) {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    let expected = original.metadata()?;
+    if !expected.is_file() {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    if let Some(name) = relative
+        .file_name()
+        .filter(|name| relative.as_os_str() == *name)
+    {
+        // A single basename needs no openat2. The parent is pinned and
+        // symlink_metadata cannot follow a replacement at the final name.
+        let current = fs::symlink_metadata(descriptor(root).join(name))?;
+        if !current.is_file() || identity(&current) != identity(&expected) {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+    } else {
+        // A nested link target needs the kernel to confine the whole walk.
+        crate::run::input_pin::open_beneath(root, relative, &expected)?;
+    }
+    // Only reopen the checked regular inode. Never look up its name again.
+    File::open(descriptor(original))
 }
 
 type Item<'t, 'i> = &'t Spanned<DeValue<'i>>;
@@ -394,9 +464,21 @@ impl Loader<'_> {
             ("Float64?", (Float64, true)),
             ("String", (String, false)),
             ("String?", (String, true)),
+            ("Timestamp<UTC,ms>", (ScalarType::Timestamp, false)),
+            ("Timestamp<UTC,ms>?", (ScalarType::Timestamp, true)),
         ];
         if format == Some(Format::Parquet) {
             choices.extend([
+                ("Polygon<OGC:CRS84>", (ScalarType::Polygon, false)),
+                ("MultiPolygon<OGC:CRS84>", (ScalarType::MultiPolygon, false)),
+                (
+                    "Polygon<EPSG:3857>",
+                    (ScalarType::WebMercatorPolygon, false),
+                ),
+                (
+                    "MultiPolygon<EPSG:3857>",
+                    (ScalarType::WebMercatorMultiPolygon, false),
+                ),
                 ("Point<OGC:CRS84>", (ScalarType::Point, false)),
                 ("Point<EPSG:3857>", (ScalarType::WebMercator, false)),
             ]);
@@ -603,4 +685,65 @@ impl Loader<'_> {
             Some(json!({"path": path, "problem": problem})),
         );
     }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+fn manifest_rejects_replacements_between_resolution_and_open() {
+    use std::os::unix::fs::{symlink, OpenOptionsExt};
+
+    let base = std::env::temp_dir()
+        .canonicalize()
+        .unwrap()
+        .join(format!("geox-manifest-pin-{}", std::process::id()));
+    fs::create_dir(&base).unwrap();
+    let project = base.join("project");
+    let config = project.join("config");
+    let target = config.join("current.toml");
+    fs::create_dir_all(&config).unwrap();
+    fs::write(&target, "first").unwrap();
+    let pin = |path: &Path| {
+        File::options()
+            .read(true)
+            .custom_flags(libc::O_PATH)
+            .open(path)
+            .unwrap()
+    };
+    let root = pin(&project);
+    let original = pin(&target);
+    let relative = target.strip_prefix(&project).unwrap();
+    let open = || open_manifest(&root, &project, &original, relative);
+    let mut first = open().unwrap();
+
+    // The direct path check must not follow even a link to the expected inode.
+    let direct = Path::new("direct.toml");
+    fs::rename(&target, project.join(direct)).unwrap();
+    assert!(open_manifest(&root, &project, &original, direct).is_ok());
+    fs::rename(project.join(direct), &target).unwrap();
+    symlink(relative, project.join(direct)).unwrap();
+    assert!(open_manifest(&root, &project, &original, direct).is_err());
+
+    // A replaced parent must fail even if a link still leads to the same inode.
+    let moved = base.join("moved");
+    fs::rename(&config, &moved).unwrap();
+    symlink(&moved, &config).unwrap();
+    assert!(open().is_err());
+    fs::remove_file(&config).unwrap();
+    fs::rename(&moved, &config).unwrap();
+
+    // A new regular file at the approved path has a different identity.
+    fs::rename(&target, &moved).unwrap();
+    fs::write(&target, "second").unwrap();
+    assert!(open().is_err());
+    let mut contents = String::new();
+    first.read_to_string(&mut contents).unwrap();
+    assert_eq!(contents, "first");
+    fs::rename(&moved, &target).unwrap();
+
+    // A pinned directory still resolves the original file after a rename.
+    // Reject the mismatch with the canonical project path.
+    fs::rename(&project, &moved).unwrap();
+    fs::create_dir(&project).unwrap();
+    assert!(open().is_err());
+    fs::remove_dir_all(base).unwrap();
 }

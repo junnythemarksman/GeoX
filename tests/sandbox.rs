@@ -40,6 +40,7 @@ fn fixture(name: &str) -> PathBuf {
         .args(["--edition=2021", "tests/support/isolated_worker.rs", "-o"])
         .arg(root.join("probe"))
         .env("GEOX_TEST_SIBLING", sibling)
+        .env("GEOX_TEST_GEOS", geox::spatial::GEOS_C)
         .env("GEOX_TEST_INPUT_HASH", geox::digest::bytes(INPUT))
         .env(
             "GEOX_TEST_CGROUP",
@@ -93,6 +94,33 @@ fn run_and_preview_restrict_the_configured_worker() {
         assert_eq!(rows, json!([{"probe": "ok"}]), "{args:?}");
         assert!(!root.join("private.txt.new").exists());
         assert_eq!(fs::read(root.join("pings.csv")).unwrap(), INPUT);
+    }
+}
+
+#[test]
+fn only_the_polygon_scan_grants_access_to_geos() {
+    // The test worker checks library access without reading Parquet or
+    // requiring GEOS to be installed. Only a scalar leaves the query.
+    let root = fixture("sandbox-geometry");
+    let manifest = fs::read_to_string(root.join("geox.toml"))
+        .unwrap()
+        .replace("\"csv\"", "\"parquet\"");
+    fs::write(root.join("main.geox"), "from pings |> select probe\n").unwrap();
+    for kind in ["Point", "Polygon", "MultiPolygon"] {
+        fs::write(
+            root.join("geox.toml"),
+            manifest.replace(
+                "[policy]",
+                &format!("shape = \"{kind}<OGC:CRS84>\"\n[policy]"),
+            ),
+        )
+        .unwrap();
+        let output = cli(&root, &["preview", "main.geox", "--limit", "1"])
+            .output()
+            .unwrap();
+        let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert!(output.status.success(), "{report}");
+        assert_eq!(report["preview"]["rows"], json!([{"probe": "ok"}]));
     }
 }
 
@@ -341,5 +369,32 @@ fn unavailable_isolation_never_falls_back_or_reads_the_input() {
             assert_eq!(fs::read_to_string(&prior).unwrap(), "prior");
             assert_eq!(fs::read_dir(root.join("out")).unwrap().count(), 1);
         }
+    }
+}
+
+#[test]
+fn only_nested_manifest_targets_require_openat2_for_static_checks() {
+    use std::os::unix::fs::symlink;
+
+    let root = fixture("sandbox-manifest-link");
+    let path = root.join("geox.toml");
+    let direct = root.join("current.toml");
+    fs::rename(&path, &direct).unwrap();
+    fs::copy(&direct, root.join("out/current.toml")).unwrap();
+    for (target, nested) in [("current.toml", false), ("out/current.toml", true)] {
+        symlink(target, &path).unwrap();
+        for action in ["check", "plan"] {
+            let mut command = cli(&root, &[action, "main.geox"]);
+            fail_syscall(&mut command, libc::SYS_openat2, libc::ENOSYS);
+            let output = command.output().unwrap();
+            let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+            if nested {
+                assert_eq!(output.status.code(), Some(2), "{report}");
+                assert_eq!(report["diagnostics"][0]["code"], "GX-MANIFEST-001");
+            } else {
+                assert!(output.status.success(), "{report}");
+            }
+        }
+        fs::remove_file(&path).unwrap();
     }
 }

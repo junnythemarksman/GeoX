@@ -1,4 +1,4 @@
-"""Check proposed synthetic UTC windows; this does not execute GeoX time code."""
+"""Independent UTC reference check for the synthetic events."""
 
 import csv
 from datetime import datetime, timezone
@@ -16,7 +16,7 @@ def parse(text):
         raise ValueError("unsupported timestamp syntax")
     value = datetime.fromisoformat(text[:-1] + "+00:00")
     if value.year < 1970:
-        raise ValueError("outside proposed year range")
+        raise ValueError("outside supported year range")
     return value
 
 
@@ -39,7 +39,7 @@ def main():
             except ValueError:
                 continue
             raise AssertionError(f"accepted invalid case: {row['reason']}")
-    print("Proposed UTC reference fixture checks passed; GeoX time is not implemented.")
+    print("UTC reference fixture checks passed.")
 
 
 if __name__ == "__main__":

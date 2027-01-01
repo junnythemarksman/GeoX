@@ -86,6 +86,8 @@ class Project:
         payload = output.read_bytes()
         assert payload.endswith(b"\n")
         run = report["run"]
+        if run["input"]["schema"][0]["type"] in (GEOGRAPHIC, PROJECTED):
+            assert "geos" not in run["versions"]
         assert run["output"]["format"] == suffix.lower()
         for key, data in [("input", self.input.read_bytes()), ("output", payload)]:
             assert run[key]["hash"] == digest(data)

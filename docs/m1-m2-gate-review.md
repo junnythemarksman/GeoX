@@ -86,9 +86,10 @@ This does not accept the M3 gate.
   point-in-time input or fixed output-directory ancestry is required. The
   sealed copy can still combine bytes observed during concurrent modification;
   pinned output directories retain their identity if moved.
-- Engine memory and worker reply limits are not whole-process limits. A run's
-  expanded serialized output is not bounded by the worker reply byte cap.
-  Publication links an unnamed file to a fresh name but directory crash
+- Engine memory and worker reply limits are not whole-process limits. The
+  later M3 implementation separately bounds encoded output files to 64 MiB;
+  see the [current run contract](../spec/run.md). Publication links an unnamed
+  file to a fresh name but directory crash
   durability is not guaranteed.
 - Randomized parser tests are finite; there is no standalone coverage-guided
   fuzz campaign or hosted CI evidence in this review. Platform coverage is

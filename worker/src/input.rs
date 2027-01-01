@@ -115,7 +115,7 @@ fn csv_select(
     columns: &[Column],
     parameters: &mut Vec<Parameter>,
 ) -> Outcome<String> {
-    if columns.iter().any(geoparquet::is_point) {
+    if columns.iter().any(geoparquet::is_geometry) {
         return Err(Fault::schema("CSV cannot declare point columns"));
     }
     let header = csv_header(file)?;
@@ -145,8 +145,14 @@ fn csv_select(
 /// like before the cast.
 fn csv_value(field: &str, column: &Column, parameters: &mut Vec<Parameter>) -> String {
     let (name, value) = match column.ty {
-        ColumnType::Point | ColumnType::WebMercator => unreachable!("checked before CSV parsing"),
+        ColumnType::Point
+        | ColumnType::WebMercator
+        | ColumnType::Polygon
+        | ColumnType::MultiPolygon
+        | ColumnType::WebMercatorPolygon
+        | ColumnType::WebMercatorMultiPolygon => unreachable!("checked before CSV parsing"),
         ColumnType::String => return field.to_owned(),
+        ColumnType::Timestamp => return utc_millis(&format!("nullif({field}, '')")),
         ColumnType::Bool => (
             "Bool",
             format!("CASE lower({field}) WHEN 'true' THEN true WHEN 'false' THEN false END"),
@@ -181,6 +187,22 @@ fn csv_value(field: &str, column: &Column, parameters: &mut Vec<Parameter>) -> S
     format!(
         "CASE WHEN {field} IS NULL OR {field} = '' THEN NULL \
          ELSE coalesce({value}, error(CAST(${index} AS VARCHAR) || left({field}, 100))) END"
+    )
+}
+
+/// Only the calendar day is delegated to DuckDB. Strip the required Z
+/// before conversion to a timezone-free TIMESTAMP, so neither a session
+/// timezone nor the host timezone participates in the conversion.
+fn utc_millis(field: &str) -> String {
+    const UTC: &str = concat!(
+        "(19[7-9][0-9]|[2-9][0-9]{3})-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])",
+        "T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]([.][0-9]{1,3})?Z"
+    );
+    format!(
+        "CASE WHEN {field} IS NULL THEN NULL ELSE coalesce(\
+         CASE WHEN regexp_full_match({field}, '{UTC}') \
+         THEN epoch_ms(TRY_CAST(left({field}, -1) AS TIMESTAMP)) END, \
+         error('{SCHEMA_MARK}invalid Timestamp<UTC,ms>')) END"
     )
 }
 
@@ -251,7 +273,7 @@ fn quoted_name(text: &str) -> Outcome<(String, &str)> {
 }
 
 fn parquet_select(engine: &Engine, path: &str, columns: &[Column]) -> Outcome<String> {
-    if columns.iter().any(geoparquet::is_point) {
+    if columns.iter().any(geoparquet::is_geometry) {
         // Validate raw WKB and the original CRS declaration ourselves.
         engine.execute("SET enable_geoparquet_conversion = false")?;
         geoparquet::verify(engine, path, columns)?;
@@ -275,9 +297,23 @@ fn parquet_select(engine: &Engine, path: &str, columns: &[Column]) -> Outcome<St
             return Err(Fault::engine("DuckDB described a column in an unknown way"));
         };
         let (wanted, target) = match column.ty {
-            ColumnType::Point | ColumnType::WebMercator => {
+            ColumnType::Point
+            | ColumnType::WebMercator
+            | ColumnType::Polygon
+            | ColumnType::MultiPolygon
+            | ColumnType::WebMercatorPolygon
+            | ColumnType::WebMercatorMultiPolygon => {
                 if !binary[position] || found != "BLOB" {
                     return Err(Fault::schema("WKB requires an unannotated BYTE_ARRAY"));
+                }
+                if column.ty.is_polygon() {
+                    let geometry = column.ty.geometry().expect("polygon");
+                    let multi = geometry.kind == "MultiPolygon";
+                    let geographic = geometry.crs == "OGC:CRS84";
+                    values.push(format!(
+                        "geox_wkb_polygon(field{position}, {multi}, {geographic}) AS c{number}"
+                    ));
+                    continue;
                 }
                 let (x, y) = geoparquet::limits(column.ty);
                 values.push(format!(
@@ -292,6 +328,7 @@ fn parquet_select(engine: &Engine, path: &str, columns: &[Column]) -> Outcome<St
             ColumnType::Int64 => ("Int64", "BIGINT"),
             ColumnType::Bool => ("Bool", "BOOLEAN"),
             ColumnType::String => ("String", "VARCHAR"),
+            ColumnType::Timestamp => ("Timestamp<UTC,ms>", "VARCHAR"),
         };
         if !fits(found, column.ty) {
             return Err(Fault::schema(format!(
@@ -299,7 +336,12 @@ fn parquet_select(engine: &Engine, path: &str, columns: &[Column]) -> Outcome<St
                 column.name
             )));
         }
-        values.push(format!("CAST(field{position} AS {target}) AS c{number}"));
+        if column.ty == ColumnType::Timestamp {
+            let ms = utc_millis(&format!("field{position}"));
+            values.push(format!("{ms} AS c{number}"));
+        } else {
+            values.push(format!("CAST(field{position} AS {target}) AS c{number}"));
+        }
     }
     // Rename every column by position, including undeclared ones. This keeps
     // names returned by the reader out of SQL, even if DuckDB changed them.
@@ -314,9 +356,14 @@ fn parquet_select(engine: &Engine, path: &str, columns: &[Column]) -> Outcome<St
 /// Whether every value of a DuckDB type has an equal value of the declared type.
 fn fits(found: &str, declared: ColumnType) -> bool {
     match declared {
-        ColumnType::Point | ColumnType::WebMercator => false, // checked separately
+        ColumnType::Point
+        | ColumnType::WebMercator
+        | ColumnType::Polygon
+        | ColumnType::MultiPolygon
+        | ColumnType::WebMercatorPolygon
+        | ColumnType::WebMercatorMultiPolygon => false, // checked separately
         ColumnType::Bool => found == "BOOLEAN",
-        ColumnType::String => found == "VARCHAR",
+        ColumnType::String | ColumnType::Timestamp => found == "VARCHAR",
         ColumnType::Int64 => found == "BIGINT" || is_small_integer(found),
         ColumnType::Float64 => matches!(found, "DOUBLE" | "FLOAT") || is_small_integer(found),
     }

@@ -94,20 +94,27 @@ impl Zone {
     /// Little-endian OGC MultiPolygon WKB. The compiler and worker both
     /// validate the vertex budget, so no component count can exceed u32.
     pub fn wkb(&self) -> Vec<u8> {
-        let mut bytes = vec![1, 6, 0, 0, 0];
-        bytes.extend((self.coordinates.len() as u32).to_le_bytes());
-        for polygon in &self.coordinates {
-            bytes.extend([1, 3, 0, 0, 0]);
-            bytes.extend((polygon.len() as u32).to_le_bytes());
-            for ring in polygon {
-                bytes.extend((ring.len() as u32).to_le_bytes());
-                for value in ring.iter().flatten() {
-                    bytes.extend(value.to_le_bytes());
-                }
+        encode_parts(&self.coordinates, true)
+    }
+}
+
+fn encode_parts(parts: &[Polygon], multi: bool) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    if multi {
+        bytes.extend([1, 6, 0, 0, 0]);
+        bytes.extend((parts.len() as u32).to_le_bytes());
+    }
+    for polygon in parts {
+        bytes.extend([1, 3, 0, 0, 0]);
+        bytes.extend((polygon.len() as u32).to_le_bytes());
+        for ring in polygon {
+            bytes.extend((ring.len() as u32).to_le_bytes());
+            for value in ring.iter().flatten() {
+                bytes.extend(value.to_le_bytes());
             }
         }
-        bytes
     }
+    bytes
 }
 
 pub fn validate(zones: &[Zone]) -> Result<(), &'static str> {
@@ -138,4 +145,64 @@ pub fn validate(zones: &[Zone]) -> Result<(), &'static str> {
         }
     }
     Ok(())
+}
+
+/// Worker transport for polygon values. The field's type determines the CRS.
+/// Only CRS84 values can be exported directly to GeoJSON.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(tag = "type", content = "coordinates", deny_unknown_fields)]
+pub enum PolygonGeometry {
+    Polygon(Polygon),
+    MultiPolygon(Vec<Polygon>),
+}
+
+impl PolygonGeometry {
+    pub fn into_parts(self) -> Vec<Polygon> {
+        match self {
+            Self::Polygon(part) => vec![part],
+            Self::MultiPolygon(parts) => parts,
+        }
+    }
+
+    pub fn parts(&self) -> &[Polygon] {
+        match self {
+            Self::Polygon(part) => std::slice::from_ref(part),
+            Self::MultiPolygon(parts) => parts,
+        }
+    }
+
+    /// Enforce a per-value vertex budget, even for multipart geometry.
+    pub fn check(&self, geographic: bool) -> Result<(), &'static str> {
+        let mut budget = MAX_VERTICES;
+        let (mut west, mut east) = (180_f64, -180_f64);
+        if self.parts().is_empty() || self.parts().iter().any(Vec::is_empty) {
+            return Err("empty polygon");
+        }
+        for ring in self.parts().iter().flatten() {
+            budget = budget.checked_sub(ring.len()).ok_or("too many vertices")?;
+            if ring.len() < 4 || ring.first() != ring.last() {
+                return Err("invalid ring");
+            }
+            for &[x, y] in ring {
+                if geographic {
+                    if !(x.abs() <= 180. && y.abs() < 90.) {
+                        return Err("outside supported geographic bounds");
+                    }
+                    west = west.min(x);
+                    east = east.max(x);
+                } else if !(x.abs() <= WEB_MERCATOR_MAX_X && y.abs() <= WEB_MERCATOR_MAX_Y) {
+                    return Err("outside map extent");
+                }
+            }
+        }
+        if east - west >= 180. {
+            return Err("ambiguous geographic extent");
+        }
+        Ok(())
+    }
+
+    /// The caller has checked the vertex budget.
+    pub fn wkb(&self) -> Vec<u8> {
+        encode_parts(self.parts(), matches!(self, Self::MultiPolygon(_)))
+    }
 }

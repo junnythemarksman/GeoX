@@ -9,11 +9,16 @@ A program with a syntax error is not checked any further. The same holds when th
 | Type | Values |
 |---|---|
 | `Bool`, `Int64`, `Float64`, `String` | the scalar types that a manifest can declare |
+| `Timestamp<UTC,ms>` | a UTC instant at millisecond precision, using the [UTC text profile](rfc-utc-mobility.md) |
 | `Point<OGC:CRS84>` | a point with longitude and latitude in degrees |
 | `Point<EPSG:3857>` | a Web Mercator point with easting and northing in projected metres |
+| `Polygon<OGC:CRS84>`, `MultiPolygon<OGC:CRS84>` | [2D rings](vector.md) in longitude and latitude degrees |
+| `Polygon<EPSG:3857>`, `MultiPolygon<EPSG:3857>` | [2D rings](vector.md) in projected metres |
 | `H3Cell<R>` | an H3 cell at the resolution `R` from 0 to 15 |
 | `H3Boundary<OGC:CRS84>` | a closed H3 ring of longitude, latitude pairs in degrees with spherical edges |
 | `Area<m²>` | an area in square metres |
+| `ProjectedArea<m²>` | area in Web Mercator square metres |
+| `SphericalArea<m²>` | surface area on the GeoX sphere in square metres |
 | `ProjectedDistance<m>` | a Euclidean length in Web Mercator metres |
 | `SphericalDistance<m>` | a great-circle arc length in metres |
 
@@ -44,18 +49,19 @@ A name refers to a field of the current stage. Names match exactly.
 | Expression | Operands | Result |
 |---|---|---|
 | `and`, `or`, `not` | Bool | Bool |
-| `==`, `!=`, `<`, `<=`, `>`, `>=` | two values of one type other than Point or H3Boundary | Bool |
+| `==`, `!=`, `<`, `<=`, `>`, `>=` | two values of one type other than Point, Polygon, MultiPolygon or H3Boundary | Bool |
 | `+`, `-`, `*` | two Int64 or two Float64 values | the type of the operands |
 | `/` | two Float64 values | Float64 |
 | unary `-` | Int64 or Float64 | the type of the operand |
 
-The result can be null when any operand can be null. A `filter` takes a Bool that may be null and keeps only the rows where it is true. Fields after `by` and `sort` can have any type except Point or H3Boundary.
+The result can be null when any operand can be null. A `filter` takes a Bool that may be null and keeps only the rows where it is true. Fields after `by` and `sort` can have any type except Point, Polygon, MultiPolygon or H3Boundary.
 
 ## Functions
 
 | Call | Arguments | Result |
 |---|---|---|
 | `is_present(value)` | any value | Bool |
+| [`utc_window(timestamp, hours)`](rfc-utc-mobility.md#fixed-utc-windows) | a non-null UTC timestamp and positive constant whole hours | `Timestamp<UTC,ms>` |
 | `point(lon, lat)` | non-null Int64 or Float64 values, with `lon` from -180 to 180 and `lat` from -90 to 90 | `Point<OGC:CRS84>` |
 | `web_mercator(position)` | a non-null `Point<OGC:CRS84>` within the square map extent | `Point<EPSG:3857>` |
 | `inverse_web_mercator(position)` | a non-null `Point<EPSG:3857>` within the square map extent | `Point<OGC:CRS84>` |
@@ -63,6 +69,8 @@ The result can be null when any operand can be null. A `filter` takes a Bool tha
 | `h3_parent(cell, resolution)` | a non-null `H3Cell<R>` and an integer constant from 0 to R | H3Cell of that resolution |
 | `h3_boundary(cell)` | a non-null `H3Cell<R>` | `H3Boundary<OGC:CRS84>` |
 | `h3_area(cell)` | a non-null `H3Cell<R>` | `Area<m²>` |
+| [`planar_area(geometry)`](spatial-alpha.md#polygon-area) | non-null Polygon or MultiPolygon in EPSG:3857 | `ProjectedArea<m²>` |
+| [`spherical_area(geometry)`](spatial-alpha.md#polygon-area) | non-null Polygon or MultiPolygon in OGC:CRS84 | `SphericalArea<m²>` |
 | [`planar_distance(start, end)`](spatial-alpha.md#point-distances) | two non-null `Point<EPSG:3857>` values | `ProjectedDistance<m>` |
 | [`great_circle_distance(start, end)`](spatial-alpha.md#point-distances) | two non-null `Point<OGC:CRS84>` values | `SphericalDistance<m>` |
 | `count()` | none | Int64 |

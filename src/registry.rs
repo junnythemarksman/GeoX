@@ -13,6 +13,7 @@ pub const WEB_MERCATOR_MAX_Y: f64 = 20_037_508.342_789_248;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BuiltinId {
     IsPresent,
+    UtcWindow,
     Point,
     H3,
     H3Parent,
@@ -21,6 +22,8 @@ pub enum BuiltinId {
     Count,
     WebMercator,
     InverseWebMercator,
+    PlanarArea,
+    SphericalArea,
     PlanarDistance,
     GreatCircleDistance,
 }
@@ -39,6 +42,7 @@ pub struct Param {
 pub enum ParamType {
     /// A value of any type.
     Any,
+    Timestamp,
     /// An Int64 or Float64 in `[-max, max]`. The range is checked before an
     /// Int64 is converted, so the conversion is always exact.
     Degrees {
@@ -46,6 +50,8 @@ pub enum ParamType {
     },
     Point,
     ProjectedPoint,
+    ProjectedPolygon,
+    SphericalPolygon,
     H3Cell,
     /// An integer in `[min, max]` that is known at compile time.
     ConstantInteger {
@@ -57,6 +63,7 @@ pub enum ParamType {
 /// What a call returns. No builtin returns null.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ReturnType {
+    Timestamp,
     Bool,
     Int64,
     Point,
@@ -64,6 +71,8 @@ pub enum ReturnType {
     H3Cell,
     H3Boundary,
     Area,
+    ProjectedArea,
+    SphericalArea,
     ProjectedDistance,
     SphericalDistance,
     WebMercator,
@@ -157,6 +166,49 @@ pub const BUILTINS: &[Builtin] = &[
         effects: &[],
         examples: &["from pings\n\
                      |> filter is_present(lon) and is_present(lat)\n"],
+    },
+    Builtin {
+        id: BuiltinId::UtcWindow,
+        name: "utc_window",
+        operator_id: "utc_window",
+        params: &[
+            Param {
+                name: "timestamp",
+                accepts: ParamType::Timestamp,
+                type_name: "Timestamp<UTC,ms>",
+                description: "An instant in UTC, with millisecond precision.",
+            },
+            Param {
+                name: "hours",
+                accepts: ParamType::ConstantInteger {
+                    min: 1,
+                    max: i64::MAX / 3_600_000,
+                },
+                type_name: "Int64",
+                description: "A positive integer constant in whole hours, fitting Int64 milliseconds.",
+            },
+        ],
+        returns: ReturnType::Timestamp,
+        result_type: "Timestamp<UTC,ms>",
+        aggregate: false,
+        summary: "Find the start of a fixed UTC window.",
+        null_behavior: "Both arguments must be non-null.",
+        semantics: &[
+            "Windows start at the Unix epoch and include their start but exclude their end.",
+            "The duration is independent of calendars and local time zones.",
+        ],
+        diagnostics: &[
+            BuiltinDiagnostic {
+                code: Code::TypeOutOfRange,
+                condition: "The duration is nonpositive or exceeds Int64 milliseconds.",
+            },
+            BuiltinDiagnostic {
+                code: Code::TypeNotConstant,
+                condition: "The number of hours is a nonconstant integer.",
+            },
+        ],
+        effects: &[],
+        examples: &[include_str!("../fixtures/mobility-utc/main.geox")],
     },
     Builtin {
         id: BuiltinId::Point,
@@ -406,6 +458,54 @@ pub const BUILTINS: &[Builtin] = &[
         examples: &["from pings\n\
                      |> derive cell = h3(point(lon: 40, lat: 45), resolution: 2)\n\
                      |> derive area = h3_area(cell)\n"],
+    },
+    Builtin {
+        id: BuiltinId::PlanarArea,
+        name: "planar_area",
+        operator_id: "planar_area",
+        params: &[Param {
+            name: "geometry",
+            accepts: ParamType::ProjectedPolygon,
+            type_name: "Polygon<EPSG:3857> or MultiPolygon<EPSG:3857>",
+            description: "A valid 2D Polygon or MultiPolygon with planar edges.",
+        }],
+        returns: ReturnType::ProjectedArea,
+        result_type: "ProjectedArea<m²>",
+        aggregate: false,
+        summary: "Measure area in the Web Mercator map plane.",
+        null_behavior: "The geometry must be non-null. The result is never null.",
+        semantics: &[
+            "Projected square metres vary in ground coverage with latitude.",
+            "Sum the parts in square metres, subtracting holes regardless of ring orientation.",
+        ],
+        diagnostics: &[],
+        effects: &[],
+        examples: &["from parcels\n\
+                     |> derive area = planar_area(map_shape)\n"],
+    },
+    Builtin {
+        id: BuiltinId::SphericalArea,
+        name: "spherical_area",
+        operator_id: "spherical_area",
+        params: &[Param {
+            name: "geometry",
+            accepts: ParamType::SphericalPolygon,
+            type_name: "Polygon<OGC:CRS84> or MultiPolygon<OGC:CRS84>",
+            description: "A valid 2D Polygon or MultiPolygon with planar edges.",
+        }],
+        returns: ReturnType::SphericalArea,
+        result_type: "SphericalArea<m²>",
+        aggregate: false,
+        summary: "Measure surface area on a sphere of radius 6,371,008.8 m.",
+        null_behavior: "The geometry must be non-null. The result is never null.",
+        semantics: &[
+            "Edges interpolate linearly in longitude and latitude. The model omits flattening.",
+            "Sum the parts in square metres, subtracting holes regardless of ring orientation.",
+        ],
+        diagnostics: &[],
+        effects: &[],
+        examples: &["from parcels\n\
+                     |> derive area = spherical_area(shape)\n"],
     },
     Builtin {
         id: BuiltinId::PlanarDistance,

@@ -1,4 +1,4 @@
-//! Flat, uncompressed Parquet v1 with one 2D WKB Point column.
+//! Flat, uncompressed Parquet v1 with one 2D WKB geometry column.
 //! The worker never gains a writable file. The parent computes the exact
 //! byte count before allocating the result and writes into a fixed slice.
 
@@ -13,11 +13,8 @@ use super::encoding::Size;
 use crate::job::{ColumnType, OutputColumn};
 use crate::registry::{WEB_MERCATOR_MAX_X, WEB_MERCATOR_MAX_Y};
 
-fn point(column: &OutputColumn) -> bool {
-    matches!(
-        column.storage,
-        Some(ColumnType::Point | ColumnType::WebMercator)
-    )
+fn geometry(column: &OutputColumn) -> bool {
+    column.storage.and_then(ColumnType::geometry).is_some()
 }
 
 pub(super) fn supported(columns: &[OutputColumn]) -> bool {
@@ -27,14 +24,18 @@ pub(super) fn supported(columns: &[OutputColumn]) -> bool {
         && columns.iter().map(|c| c.name.len()).sum::<usize>() <= 1 << 20
         && columns
             .iter()
-            .all(|c| c.storage.is_some() && c.json == point(c) && !(c.json && c.nullable))
-        && columns.iter().filter(|c| point(c)).count() == 1
+            .all(|c| c.storage.is_some() && c.json == geometry(c) && !(c.json && c.nullable))
+        && columns.iter().filter(|c| geometry(c)).count() == 1
 }
 
 fn geo(columns: &[OutputColumn]) -> Result<pq::KeyValue> {
-    let p = columns.iter().find(|c| point(c)).ok_or_else(invalid)?;
-    let mut field = json!({"encoding":"WKB", "geometry_types":["Point"], "edges":"planar"});
-    if p.storage == Some(ColumnType::WebMercator) {
+    let p = columns.iter().find(|c| geometry(c)).ok_or_else(invalid)?;
+    let meta = p
+        .storage
+        .and_then(ColumnType::geometry)
+        .ok_or_else(invalid)?;
+    let mut field = json!({"encoding":"WKB", "geometry_types":[meta.kind], "edges":"planar"});
+    if meta.crs == "EPSG:3857" {
         field["crs"] =
             serde_json::from_str(include_str!("../../worker/src/input/crs/epsg3857.json"))
                 .map_err(|_| invalid())?;
@@ -94,8 +95,9 @@ pub(super) fn encode(
             } else {
                 FieldRepetitionType::REQUIRED
             }),
-            converted_type: (ty == ColumnType::String).then_some(pq::ConvertedType::UTF8),
-            logical_type: (ty == ColumnType::String)
+            converted_type: matches!(ty, ColumnType::String | ColumnType::Timestamp)
+                .then_some(pq::ConvertedType::UTF8),
+            logical_type: matches!(ty, ColumnType::String | ColumnType::Timestamp)
                 .then(|| pq::LogicalType::STRING(Default::default())),
             type_length: None,
             num_children: None,
@@ -243,7 +245,7 @@ fn body(
             ColumnType::Float64 => {
                 out.write_all(&value.as_f64().ok_or_else(invalid)?.to_le_bytes())?
             }
-            ColumnType::String => {
+            ColumnType::String | ColumnType::Timestamp => {
                 let bytes = value.as_str().ok_or_else(invalid)?.as_bytes();
                 out.write_all(&(i32::try_from(bytes.len()).map_err(|_| invalid())?).to_le_bytes())?;
                 out.write_all(bytes)?;
@@ -256,6 +258,15 @@ fn body(
                     bits = 0;
                     filled = 0;
                 }
+            }
+            ColumnType::Polygon
+            | ColumnType::WebMercatorPolygon
+            | ColumnType::MultiPolygon
+            | ColumnType::WebMercatorMultiPolygon => {
+                let polygon = super::geojson::polygon(value, ty)?;
+                let bytes = polygon.wkb();
+                out.write_all(&(bytes.len() as i32).to_le_bytes())?;
+                out.write_all(&bytes)?;
             }
             ColumnType::Point | ColumnType::WebMercator => {
                 let [x, y] = if ty == ColumnType::Point {

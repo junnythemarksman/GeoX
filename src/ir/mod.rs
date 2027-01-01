@@ -1,5 +1,5 @@
 //! The logical IR: the typed operations of one program in execution order. It
-//! is described in spec/plan.md, and spec/schemas/ir-v3.json gives its JSON
+//! is described in spec/plan.md, and spec/schemas/ir-v4.json gives its JSON
 //! form, which is what the types here serialize to.
 //!
 //! The IR states what a program means and nothing about how a backend runs it.
@@ -20,7 +20,7 @@ pub use lower::{lower, MAX_OUTPUT_SIZE};
 
 /// Version of the JSON form and of the semantic hash. Any change to either one
 /// needs a new version.
-pub const IR_VERSION: u32 = 3;
+pub const IR_VERSION: u32 = 4;
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Ir {
@@ -129,6 +129,8 @@ pub struct OutputField {
     pub field: FieldRef,
     #[serde(rename = "type", serialize_with = "display")]
     pub ty: Type,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub geometry: Option<crate::job::GeometryMetadata>,
     pub nullable: bool,
 }
 

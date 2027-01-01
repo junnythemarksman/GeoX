@@ -4,7 +4,7 @@
 
 ## Build and test on Linux x86-64
 
-Build `geox` and `geox-worker` from the same revision and with the same library setting. Job protocol version 7 adds [typed GeoParquet point inputs](../spec/vector.md) and requires a pinned input descriptor, a sealable snapshot descriptor and typed query parameters. Earlier workers cannot run these jobs. The worker returns the full `output_rows` count with [run metadata](../spec/run.md). A [preview](../spec/preview.md) keeps only a prefix of the result while reading the full query stream, including the validation branches at the end. The output policy applies to the full count.
+Build `geox` and `geox-worker` from the same revision and with the same library setting. Job protocol version 8 supports typed UTC values and additional geometry types. It requires a pinned input descriptor, a sealable snapshot descriptor and typed query parameters. Earlier workers cannot run these jobs. The worker returns the full `output_rows` count with [run metadata](../spec/run.md). A [preview](../spec/preview.md) keeps only a prefix of the result while reading the full query stream, including the validation branches at the end. The output policy applies to the full count.
 
 Run the setup script once from the root of the repository. It downloads 28 MB, checks the pinned SHA-256 and installs the library to `~/.cache/geox-deps/v2.0.1`. Set `GEOX_DEPS` to an absolute path to use another folder.
 

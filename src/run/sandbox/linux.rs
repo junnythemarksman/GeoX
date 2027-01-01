@@ -17,7 +17,7 @@ pub(in crate::run) fn spawn(
     worker: &Path,
     input: &File,
     max_bytes: u64,
-    spatial_join: bool,
+    needs_geos: bool,
 ) -> io::Result<(Child, File)> {
     let fd = input.as_raw_fd();
     if fd < 3 || !worker.is_absolute() {
@@ -29,7 +29,7 @@ pub(in crate::run) fn spawn(
     if flags < 0 || flags & libc::O_PATH == 0 {
         return Err(io::ErrorKind::InvalidInput.into());
     }
-    let ruleset = file_policy(worker, input, spatial_join)?;
+    let ruleset = file_policy(worker, input, needs_geos)?;
     // memfd_create is unavailable inside the sandbox. Only this empty,
     // non-executable file can receive the bounded input copy.
     let flags = libc::MFD_CLOEXEC | libc::MFD_ALLOW_SEALING | libc::MFD_NOEXEC_SEAL;
@@ -163,7 +163,7 @@ struct PathBeneath {
     parent_fd: i32,
 }
 
-fn file_policy(worker: &Path, input: &File, spatial_join: bool) -> io::Result<OwnedFd> {
+fn file_policy(worker: &Path, input: &File, needs_geos: bool) -> io::Result<OwnedFd> {
     // SAFETY: a version query takes a null pointer and zero length.
     let abi = check(unsafe {
         libc::syscall(
@@ -224,7 +224,7 @@ fn file_policy(worker: &Path, input: &File, spatial_join: bool) -> io::Result<Ow
     } else if lib.join("libduckdb.so").try_exists()? {
         runtime(&lib.join("libduckdb.so"), READ_FILE)?;
     }
-    if spatial_join {
+    if needs_geos {
         for path in [crate::spatial::GEOS_CORE, crate::spatial::GEOS_C].map(Path::new) {
             // An absent library gives a pre-scan capability diagnostic.
             if path.try_exists()? {

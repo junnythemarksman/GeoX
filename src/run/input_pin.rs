@@ -4,23 +4,20 @@ use std::fs::{File, Metadata};
 use std::io;
 use std::path::Path;
 
+#[cfg(target_os = "linux")]
+#[repr(C)]
+struct OpenHow {
+    flags: u64,
+    mode: u64,
+    resolve: u64,
+}
+
 /// Reopen the resolved input relative to a pinned project directory. The
 /// expected metadata was obtained through the originally declared spelling.
 #[cfg(target_os = "linux")]
 pub(super) fn open(project: &Path, path: &Path, expected: &Metadata) -> io::Result<File> {
     use std::ffi::CString;
-    use std::os::unix::{ffi::OsStrExt, fs::MetadataExt, io::AsRawFd, io::FromRawFd};
-
-    #[repr(C)]
-    struct OpenHow {
-        flags: u64,
-        mode: u64,
-        resolve: u64,
-    }
-    const RESOLVE_NO_XDEV: u64 = 0x01;
-    const RESOLVE_NO_MAGICLINKS: u64 = 0x02;
-    const RESOLVE_NO_SYMLINKS: u64 = 0x04;
-    const RESOLVE_BENEATH: u64 = 0x08;
+    use std::os::unix::{ffi::OsStrExt, io::FromRawFd};
 
     let relative = path.strip_prefix(project).map_err(|_| {
         io::Error::new(
@@ -39,7 +36,7 @@ pub(super) fn open(project: &Path, path: &Path, expected: &Metadata) -> io::Resu
     let root_how = OpenHow {
         flags: (libc::O_PATH | libc::O_DIRECTORY | libc::O_CLOEXEC) as u64,
         mode: 0,
-        resolve: RESOLVE_NO_SYMLINKS | RESOLVE_NO_MAGICLINKS,
+        resolve: libc::RESOLVE_NO_SYMLINKS | libc::RESOLVE_NO_MAGICLINKS,
     };
     // SAFETY: the path and open_how remain live throughout the syscall.
     let root_fd = unsafe {
@@ -56,12 +53,25 @@ pub(super) fn open(project: &Path, path: &Path, expected: &Metadata) -> io::Resu
     }
     // SAFETY: openat2 returned a newly owned descriptor.
     let root = unsafe { File::from_raw_fd(root_fd as i32) };
+    open_beneath(&root, relative, expected)
+}
+
+/// Pin a regular file beneath an already open project directory. Only the
+/// canonical relative path is accepted, with no further links or mounts.
+#[cfg(target_os = "linux")]
+pub(crate) fn open_beneath(root: &File, relative: &Path, expected: &Metadata) -> io::Result<File> {
+    use std::ffi::CString;
+    use std::os::unix::{ffi::OsStrExt, fs::MetadataExt, io::AsRawFd, io::FromRawFd};
+
     let relative = CString::new(relative.as_os_str().as_bytes())
         .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "input path contains NUL"))?;
     let how = OpenHow {
         flags: (libc::O_PATH | libc::O_NOFOLLOW | libc::O_CLOEXEC) as u64,
         mode: 0,
-        resolve: RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS | RESOLVE_NO_MAGICLINKS | RESOLVE_NO_XDEV,
+        resolve: libc::RESOLVE_BENEATH
+            | libc::RESOLVE_NO_SYMLINKS
+            | libc::RESOLVE_NO_MAGICLINKS
+            | libc::RESOLVE_NO_XDEV,
     };
     // SAFETY: the directory fd, NUL-terminated path and open_how live for the
     // syscall. A nonnegative result is a new owned descriptor.

@@ -32,6 +32,10 @@ pub(crate) fn execute(engine: Engine, job: &Job) -> Outcome<Reply> {
     if let Some(join) = &job.query.join {
         engine.register_join(join)?;
     }
+    if job.query.input_columns.iter().any(|c| c.ty.is_polygon()) {
+        engine.register_polygon()?;
+        probe::polygon(&engine)?;
+    }
     let (input_bytes, input_hash) = input::load(
         &engine,
         &job.input,

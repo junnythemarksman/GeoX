@@ -1,7 +1,9 @@
 //! The SQL functions that the worker adds to DuckDB.
 
+mod area;
 mod distance;
 mod point;
+pub(crate) mod polygon;
 
 use std::ffi::CString;
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -27,6 +29,8 @@ const CELL: ffi::duckdb_type = ffi::DUCKDB_TYPE_DUCKDB_TYPE_UBIGINT;
 
 /// The types here are what makes the column accesses of the callbacks sound.
 pub const FUNCTIONS: &[Function] = &[
+    area::PLANAR,
+    area::SPHERICAL,
     distance::PLANAR,
     distance::GREAT_CIRCLE,
     point::AXIS,

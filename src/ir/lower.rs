@@ -211,6 +211,8 @@ impl Lowerer<'_> {
         OutputField {
             field: self.field(id),
             ty: ty.ty,
+            geometry: crate::job::ColumnType::from_type(ty.ty)
+                .and_then(crate::job::ColumnType::geometry),
             nullable: ty.nullable && !self.refined.contains(&id),
         }
     }

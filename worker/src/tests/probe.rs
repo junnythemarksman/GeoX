@@ -61,3 +61,28 @@ fn only_the_selected_reader_and_its_schema_functions_are_required() {
     let fault = run::execute(engine, &first_run("duplicate-header.csv")).unwrap_err();
     assert_eq!(fault.failure, Failure::Unavailable(Capability::Csv));
 }
+
+#[test]
+fn broken_area_callbacks_fail_before_the_reader() {
+    for function in ["geox_planar_area", "geox_spherical_area"] {
+        let engine = Engine::open(MEMORY).unwrap();
+        engine
+            .execute(&format!("CREATE TEMP MACRO {function}(a) AS 0.0"))
+            .unwrap();
+        let fault = run::execute(engine, &first_run("duplicate-header.csv")).unwrap_err();
+        assert_eq!(fault.failure, Failure::Unavailable(Capability::Area));
+    }
+}
+
+#[test]
+fn a_broken_polygon_stage_fails_before_the_reader() {
+    let mut job = first_run("duplicate-header.csv");
+    job.input.format = InputFormat::Parquet;
+    job.query.input_columns[0].ty = geox::job::ColumnType::Polygon;
+    let engine = Engine::open(MEMORY).unwrap();
+    engine
+        .execute("CREATE TEMP MACRO geox_wkb_polygon(a, b, c) AS ''")
+        .unwrap();
+    let fault = run::execute(engine, &job).unwrap_err();
+    assert_eq!(fault.failure, Failure::Unavailable(Capability::Geos));
+}

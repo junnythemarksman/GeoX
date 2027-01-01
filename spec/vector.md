@@ -1,8 +1,8 @@
-# Point interchange
+# Vector interchange
 
 The spatial alpha reads and writes a subset of [GeoParquet 1.1.0](https://geoparquet.org/releases/v1.1.0/)
 and writes [RFC 7946 GeoJSON](https://www.rfc-editor.org/rfc/rfc7946.html)
-Point features. GeoJSON input, nullable geometries,
+Point, Polygon and MultiPolygon features. GeoJSON input, nullable geometries,
 other geometry kinds, Z, M, epochs and spherical edges are unsupported.
 
 ## Read a point column
@@ -26,7 +26,7 @@ from observations
 ```
 
 Static checking and planning use the declaration alone. At execution the
-worker checks the sealed snapshot. Declaring any point requires exactly one
+worker checks the sealed snapshot. Declaring any geometry requires exactly one
 UTF-8 `geo` metadata entry of at most 1 MiB. JSON keys must be unique.
 The minimal matching metadata for this example is
 
@@ -43,10 +43,10 @@ The minimal matching metadata for this example is
   `library` and `version` fields. Other root keys are unsupported. Ordinary
   scalar-only scans continue to ignore undeclared columns.
 * Each geometry column must be a top-level, unannotated Parquet BYTE_ARRAY,
-  required or optional. Every value must be a non-null 21-byte WKB Point
+  required or optional. Every value must be non-null WKB of the declared kind (21 bytes for Point)
   in little or big endian order. The worker checks all rows even if a filter,
   projection, aggregation or preview would hide an invalid value.
-* Column metadata requires `encoding` and `geometry_types` exactly as above.
+* Column metadata requires `encoding` and `geometry_types` with a single exact geometry kind as above.
   The only additional keys accepted are `crs`, `edges` (default and sole
   value `planar`) and `bbox`. A bounding box must be four in-domain numbers
   in increasing or equal x and y order. GeoX does a full scan and neither
@@ -66,11 +66,42 @@ The minimal matching metadata for this example is
   the [square map extent](spatial-alpha.md). There is no axis inference or
   implicit transformation.
 
-Schema and metadata mismatches, including null points, give `GX-SCHEMA-002`.
-Malformed WKB and invalid coordinates give `GX-DATA-001`. For input geometry
+Schema and metadata mismatches, including null geometries, give `GX-SCHEMA-002`.
+Malformed WKB and invalid coordinates give `GX-DATA-001`. For input point
 errors, `expected` records the WKB byte length and each declared point
 column's XY bounds and units. Errors in a separate `point()` call retain
 the geographic longitude and latitude ranges. A failed run publishes nothing.
+
+## Polygon and MultiPolygon columns
+
+For example, declare `geom = "MultiPolygon<EPSG:3857>"` in a Parquet
+schema and supply `"geometry_types":["MultiPolygon"]` with the full
+EPSG:3857 definition. Both polygon kinds support both CRSs above.
+The IR and run schemas describe each vector field with a `geometry`
+object giving `kind`, `crs`, ordered `axes`, `unit`, `dimensions` (2) and
+`edges` (planar). This metadata participates in the semantic hash.
+Point transforms accept only Point. Geometry values cannot be sort or
+group keys or operands of comparisons.
+
+* The reader accepts exact 2D ISO WKB tags 3 and 6, with each embedded
+  Polygon carrying its own byte order. Empty parts, trailing bytes,
+  SRID flags and unsupported dimensions fail. Each value has at most
+  4,096 XY pairs across all rings, counting closure. Rings must close
+  exactly and have at least four pairs.
+* CRS84 polygons must exclude both poles and span strictly less than
+  180 degrees of longitude across all parts. There is no wrap or cut.
+  EPSG:3857 uses the same square map extent as Point.
+* The worker probes the [join runtime](spatial-join.md) before scanning
+  polygon datasets, including empty datasets. GEOS checks the entire
+  geometry for planar validity, including hole placement and interactions
+  between parts. The worker reverses rings when needed to give a
+  counterclockwise shell and clockwise holes. It performs no repair.
+  Bad WKB, domain, budget or topology gives `GX-DATA-001`.
+* JSON records and preview use an object with `type` and `coordinates`.
+  A Polygon contains an array of rings, shell first. A MultiPolygon
+  contains an array of Polygon coordinate arrays. A ring contains XY
+  pairs. Read the field CRS from the schema. A projected geometry in
+  ordinary JSON uses metres and cannot be exported to GeoJSON.
 
 ## Export GeoJSON
 
@@ -79,14 +110,14 @@ geox run main.geox --output out/observations.geojson --json
 ```
 
 A `.geojson` extension (ASCII case insensitive) selects a FeatureCollection.
-The result must have exactly one geometry column of type `Point<OGC:CRS84>`.
+The result must have exactly one CRS84 geometry column.
 For a projected point, explicitly derive `inverse_web_mercator(position)`
 and select the geographic result without the projected column. Missing,
 multiple, projected or boundary geometries give `GX-RUN-006` even when
 there are no rows. No polygon, polar cap or antimeridian path is inferred
 from individual points.
 
-Every output row yields one Feature with coordinates `[longitude, latitude]`.
+Every output row yields one Feature with positions in `[longitude, latitude]` order.
 The remaining columns become properties under their original names, including
 nulls. Feature order follows result order, which can be unspecified. The
 [run report](run.md) records `geojson`, the logical output schema, feature
@@ -101,15 +132,16 @@ geox run main.geox --output out/observations.parquet --json
 
 The `.parquet` and `.geoparquet` extensions (ASCII case insensitive)
 select the same GeoParquet 1.1.0 writer. Select exactly one non-null
-geographic or projected point column. It becomes the primary geometry,
-with its original name, planar edges and little-endian WKB Point values
+geographic or projected geometry column. It becomes the primary geometry,
+with its original name, planar edges and little-endian WKB values
 in x/y order. CRS84 uses the omitted-key default. EPSG:3857 uses the
 same complete PROJJSON definition as the reader.
 
 The writer preserves row order as returned, column order and nullability.
-Scalar attributes may be Bool, Int64, Float64 or String. H3 cells become
+Scalar attributes may be Bool, Int64, Float64, String or `Timestamp<UTC,ms>`.
+Timestamps use [canonical UTC text](rfc-utc-mobility.md) encoded as UTF-8. H3 cells become
 UTF-8 hexadecimal strings, with the original logical type in the run
-report. An H3 boundary, a measurement or another point in the same
+report. An H3 boundary, a measurement or another geometry in the same
 result gives `GX-RUN-006`. The worker rejects nonfinite result numbers
 before encoding, including Float64 attributes.
 
@@ -138,3 +170,10 @@ coordinates, both WKB byte orders, hashes, output shape, metadata mismatch,
 spoofed CRS definitions, late invalid records and failed publication.
 PyArrow and the sandboxed DuckDB reader both read back exports containing
 nulls, extreme numbers, Unicode and empty results.
+
+
+With PyArrow and GDAL Python bindings (`osgeo`), also run
+`python3 -B fixtures/spatial-alpha/check_polygons.py target/debug/geox`.
+GDAL constructs independent WKB and reads both exported geometry formats.
+The fixture checks symmetric difference, area, ring orientation, metadata,
+late failures and publication.

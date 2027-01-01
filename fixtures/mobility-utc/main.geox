@@ -1,0 +1,5 @@
+from events
+|> derive window = utc_window(timestamp, hours: 1)
+|> derive cell = h3(point(lon: lon, lat: lat), resolution: 2)
+|> summarize events = count() by window, cell
+|> sort window, cell

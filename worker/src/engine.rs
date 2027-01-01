@@ -123,6 +123,11 @@ impl Engine {
         })
     }
 
+    pub fn register_polygon(&self) -> Outcome<()> {
+        let session = spatial::Session::probe(geox::spatial::Predicate::Within)?;
+        self.register(&crate::functions::polygon::POLYGON, Some(session))
+    }
+
     pub fn register_join(&self, query: &geox::job::JoinQuery) -> Outcome<()> {
         self.register(&spatial::MATCHES, Some(spatial::Session::new(query)?))
     }
@@ -138,6 +143,8 @@ impl Engine {
             "geox_planar_distance" | "geox_great_circle_distance"
         ) {
             Capability::Distance
+        } else if matches!(function.name, "geox_planar_area" | "geox_spherical_area") {
+            Capability::Area
         } else {
             Capability::H3
         };

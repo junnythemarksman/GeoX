@@ -5,6 +5,8 @@ use libduckdb_sys as ffi;
 
 use super::{guard, Column, Function, Output, DOUBLE};
 
+pub(super) const RADIUS_M: f64 = 6_371_008.8;
+
 pub(super) const PLANAR: Function = Function {
     name: "geox_planar_distance",
     parameters: &[DOUBLE; 4],
@@ -35,7 +37,6 @@ fn unit_vector(lon: f64, lat: f64) -> [f64; 3] {
 /// sine and cosine of the half angle. atan2 retains precision near both
 /// coincident and antipodal points, where acos of a dot product loses it.
 fn great_circle(lon: f64, lat: f64, other_lon: f64, other_lat: f64) -> f64 {
-    const RADIUS_M: f64 = 6_371_008.8;
     let [x, y, z] = unit_vector(lon, lat);
     let [u, v, w] = unit_vector(other_lon, other_lat);
     let chord = (x - u).hypot(y - v).hypot(z - w);

@@ -39,7 +39,7 @@ use crate::sql::Refusal;
 mod encoding;
 mod geojson;
 mod geoparquet;
-mod input_pin;
+pub(crate) mod input_pin;
 mod join;
 pub use join::JoinInputs;
 mod sandbox;
@@ -248,15 +248,17 @@ impl Run<'_> {
         };
         let parquet = extension("parquet") || extension("geoparquet");
         let point = if extension("geojson") {
-            Some(geojson::point_column(&query.output).ok_or_else(|| {
-                self.unwritable("GeoJSON requires exactly one geometry, a Point<OGC:CRS84>")
+            Some(geojson::geometry_column(&query.output).ok_or_else(|| {
+                self.unwritable(
+                    "GeoJSON requires exactly one OGC:CRS84 Point, Polygon or MultiPolygon",
+                )
             })?)
         } else {
             None
         };
         if parquet && !geoparquet::supported(&query.output) {
             return Err(self.unwritable(
-                "GeoParquet requires one point and only scalar attributes or H3 cells",
+                "GeoParquet requires one supported geometry and only scalar attributes or H3 cells",
             ));
         }
         let result = evaluation.evaluate(query, &policy, None, cancel)?;
@@ -667,7 +669,8 @@ impl Evaluation<'_> {
         let (code, message, expected) = match failure {
             Failure::Unavailable(capability) => {
                 let reason = match capability {
-                    Capability::Geos => "Spatial joins require the supported GEOS runtime.",
+                    Capability::Geos => "Spatial joins and polygon inputs require the supported GEOS runtime.",
+                    Capability::Area => "The worker could not verify the polygon area functions.",
                     Capability::Distance => "The worker could not verify the distance functions.",
                     Capability::DuckDb => "The worker requires a different version of DuckDB.",
                     Capability::H3 => {
@@ -706,6 +709,11 @@ impl Evaluation<'_> {
                     Some(json!({"columns": columns})),
                 )
             }
+            Failure::WkbPolygon => (
+                Code::DataCoordinateOutOfRange,
+                format!("The dataset `{name}` requires valid, nonempty 2D WKB polygons within the declared CRS bounds. Geographic polygons must exclude the poles and span less than 180° longitude."),
+                Some(json!({"encoding": "WKB", "max_vertices": crate::spatial::MAX_VERTICES})),
+            ),
             Failure::WkbPoint => {
                 use crate::job::ColumnType;
                 use crate::registry::{WEB_MERCATOR_MAX_X, WEB_MERCATOR_MAX_Y};
@@ -730,6 +738,11 @@ impl Evaluation<'_> {
                 Code::DataCoordinateOutOfRange,
                 format!("The dataset `{name}` has a coordinate outside its allowed range."),
                 Some(json!({"lon": {"min": -180, "max": 180}, "lat": {"min": -90, "max": 90}})),
+            ),
+            Failure::Area => (
+                Code::RunFailed,
+                "A ring or polygon area was nonpositive, nonfinite, or too sensitive to numerical precision.".into(),
+                None,
             ),
             Failure::H3Polar => (
                 Code::DataH3Polar,
@@ -833,15 +846,18 @@ fn call_worker(
             "Execution exceeded the effective timeout_ms limit.",
         ));
     }
-    let (mut child, snapshot) =
-        sandbox::spawn(worker, input, job.max_input_bytes, job.query.join.is_some()).map_err(
-            |error| {
-                unavailable(format!(
-                    "The sandboxed worker cannot be started: {}.",
-                    error.kind()
-                ))
-            },
-        )?;
+    let (mut child, snapshot) = sandbox::spawn(
+        worker,
+        input,
+        job.max_input_bytes,
+        job.query.join.is_some() || job.query.input_columns.iter().any(|c| c.ty.is_polygon()),
+    )
+    .map_err(|error| {
+        unavailable(format!(
+            "The sandboxed worker cannot be started: {}.",
+            error.kind()
+        ))
+    })?;
     job.input.snapshot_fd = Some(snapshot.as_raw_fd());
     // From the moment spawn succeeds, every early return must reap the child.
     let result = converse(&mut child, job, budget, cancel);
