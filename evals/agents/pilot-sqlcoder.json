@@ -1,0 +1,154 @@
+{
+  "tasks": {
+    "regions": [
+      {
+        "cases": [
+          "rejected"
+        ],
+        "ok": false,
+        "grading_ns": 3530023,
+        "elapsed_ms": 1760,
+        "tool_calls": 0,
+        "input_tokens": 2365,
+        "output_tokens": 102
+      }
+    ],
+    "strict": [
+      {
+        "cases": [
+          "rejected",
+          "rejected",
+          "rejected",
+          "rejected",
+          "rejected"
+        ],
+        "ok": false,
+        "grading_ns": 9823472,
+        "elapsed_ms": 1297,
+        "tool_calls": 0,
+        "input_tokens": 2378,
+        "output_tokens": 76
+      }
+    ],
+    "lengths": [
+      {
+        "cases": [
+          "rejected"
+        ],
+        "ok": false,
+        "grading_ns": 2689588,
+        "elapsed_ms": 1318,
+        "tool_calls": 0,
+        "input_tokens": 2343,
+        "output_tokens": 76
+      }
+    ],
+    "blocks": [
+      {
+        "cases": [
+          "rejected"
+        ],
+        "ok": false,
+        "grading_ns": 2836636,
+        "elapsed_ms": 73056,
+        "tool_calls": 0,
+        "input_tokens": 2343,
+        "output_tokens": 210
+      }
+    ],
+    "zones": [
+      {
+        "cases": [
+          "rejected"
+        ],
+        "ok": false,
+        "grading_ns": 3628837,
+        "elapsed_ms": 4314,
+        "tool_calls": 0,
+        "input_tokens": 2393,
+        "output_tokens": 256
+      }
+    ],
+    "maps": [
+      {
+        "cases": [
+          "wrong_decision"
+        ],
+        "ok": false,
+        "grading_ns": 5496,
+        "elapsed_ms": 1275,
+        "tool_calls": 0,
+        "input_tokens": 2336,
+        "output_tokens": 73
+      }
+    ],
+    "export": [
+      {
+        "cases": [
+          "wrong_decision"
+        ],
+        "ok": false,
+        "grading_ns": 2683,
+        "elapsed_ms": 3855,
+        "tool_calls": 0,
+        "input_tokens": 2323,
+        "output_tokens": 192
+      }
+    ]
+  },
+  "denominator": 7,
+  "missing": 0,
+  "attempts": 7,
+  "repairs": 0,
+  "inconclusive_attempts": 0,
+  "first_correct": 0,
+  "final_correct": 0,
+  "silent_wrong_attempts": 0,
+  "executable": {
+    "denominator": 5,
+    "missing": 0,
+    "attempts": 5,
+    "repairs": 0,
+    "inconclusive_attempts": 0,
+    "first_correct": 0,
+    "final_correct": 0,
+    "silent_wrong_attempts": 0
+  },
+  "decisions": {
+    "denominator": 2,
+    "missing": 0,
+    "attempts": 2,
+    "repairs": 0,
+    "inconclusive_attempts": 0,
+    "first_correct": 0,
+    "final_correct": 0,
+    "silent_wrong_attempts": 0
+  },
+  "collection_sha256": "57ae1e1c14f0cbcefcdc48b486128af792d4b8ee1beb54ada173e12a80a109b6",
+  "capture_sha256": "b38b6b88d7f9d4e9c2082805c20b1ea0ad1f2bf4710e6d2a8eaea4a61203f04c",
+  "version": 2,
+  "kind": "captured_replies",
+  "prompt_version": 1,
+  "corpus_version": 2,
+  "cases_sha256": "0333712e743bb506cad561452a7cd846558b40da2c2ec96b4fe0dda87b5c40e0",
+  "checked_prepared_trial": true,
+  "sha256": {
+    "geox": "071626639c13792630ac910fac88fc5016528979a05b1ef4a200f6c8d3004649",
+    "geox-worker": "dd452c95a3a2dc892ad9bbca6cb9066f520483b4c6efe17f397bb191af532be8",
+    "prompts.json": "22b7979390aa38fed7f04a4c1c2eaa6264b73b29dc9ed994978aebd0f2bc7b30",
+    "h3-reference.json": "ed52c11536fca61984cc417b66ecbe1cd80b970a11271b92406df3bd10779fae",
+    "corpus.py": "6b489e1a2b44ce593daa881f0335c5007664664edc044b60e11a2a1d7e2550ac",
+    "trial.py": "211a220c7a4b7b5d776ba659d81ef987ecc1c2c2e4fd1b50eb6413e03ce75ee3",
+    "score.py": "dfce72168b7b86684bd1257c1209ac5b30418f6bb96826a4924b87cffefe39b8"
+  },
+  "seed_sha256": "8872503d51ecd0c79ca0929b6e7463b3a5ab5ce1ae47dd34a36b74450d9c3f18",
+  "python": "3.12.3",
+  "system": "Linux",
+  "machine": "x86_64",
+  "versions": {
+    "compiler": "0.1.0-dev",
+    "diagnostics": 1,
+    "ir": 5,
+    "language": "0.1"
+  }
+}

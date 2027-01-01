@@ -5,7 +5,62 @@
 questions. The two exploratory model replies below used the earlier corpus
 and an IR v4 build. Their `version: 2` identifies the report format.
 Those reports predate the separate `corpus_version` field.
-A full held-out author trial and comparisons across models remain open.
+The [local pilot](#local-one-shot-pilot) covers all seven tasks; sampled
+executable fixture instances were withheld from the prompts. Decision labels
+are public. This same-host pilot did not meet the independently isolated
+trial procedure below. Independent host isolation, repetitions and comparisons
+across models remain open.
+
+## Local one-shot pilot
+
+On 2027-01-01 the installed `sqlcoder:7b` GGUF model (Q4_0, Ollama 0.15.2)
+scored **0/7**. The [grading report](pilot-sqlcoder.json) records each
+attempt, including grading time and token counts. Its `collection_sha256`
+identifies the [collection record](pilot-sqlcoder-collection.json) with the
+model digest, options and prompt hashes. Both identify the same frozen reply
+bytes by `capture_sha256`.
+
+The [original v1 collector](collect_ollama_v1.py) is archived for review and
+replay. Its SHA-256 matches the file used for the pilot. The published grade
+comes from replaying the same frozen replies after tightening metadata checks.
+Only grading times and the scorer digest changed. The scorer accepts v1 only
+for the exact published collection record, including its collector and capture
+digests. New collections use [v2](collect_ollama.py).
+
+- All five executable replies began with JSON-like text. Preview rejected
+  each one, including all five cases for `strict`. A separate static check
+  on each answer exited 2 with `GX-PARSE-001`. No program reached data
+  processing, so zero silent wrong answers gives no evidence of semantic
+  correctness. Both decision replies also began with JSON-like text and
+  failed the exact token check. No tasks were missing or inconclusive.
+- Each raw completion received the same public skill (byte-checked against
+  the IR v5 CLI) and one public JSON packet, in alphabetical task order.
+  No previous replies, tool calls, diagnostics or repairs were supplied.
+  The model sampling seed was 42 and temperature was zero. The service
+  reported 2,323–2,393 prompt tokens per request within the 4,096-token
+  context. Input truncation was not independently checked. Only `zones`
+  reached the 256-token generation cap. Its partial answer was graded as
+  received.
+- The seven requests totaled 16,481 reported input tokens, 985 output
+  tokens and 86,875 ms of wall time including any startup. The first request
+  (`blocks`) took 73,056 ms. Other tests shared this host, and prompt caching
+  may affect later requests. This single run cannot estimate typical latency,
+  model accuracy or the effect of the skill.
+
+The evaluator prepared and rehearsed fresh cases before collection. The
+collector ran from a separate temporary directory containing only its script,
+the public packets and the skill. The model received no evaluator seed, generated
+inputs, expected answers, controls, evaluator paths or capabilities. The
+collector used a loopback service on the **same trusted host**. No separate
+machine, service filesystem sandbox or outbound network block was enforced.
+The model had no tools. Isolation depends on the trusted collector and local
+service. The task families, decision labels and generator are public. Only the
+sampled executable fixture instances were withheld from the prompts. The seed
+and replies were collected outside the checkout; a private local replay copy
+is retained in the git-ignored `.geox-private/trials/sqlcoder-20270101/`
+directory on the evaluator machine. It is not part of a clone or public
+report. Public hashes alone cannot replay the grade, and the old seed must
+not be reused for future trials.
 
 ## One-task pilots
 
@@ -140,6 +195,48 @@ The generator and controls are public. Only fresh sampled instances are
 held out, and only with the separation above. The two decision labels, H3
 reference pool and task families are public and susceptible to memorization.
 Reserve genuinely unseen tasks separately before making generalization claims.
+
+## Collect local completions
+
+For an optional single-attempt run, prepare and rehearse a trial as above.
+Copy only [the collector](collect_ollama.py), the public `packets/` directory
+and the matching [SKILL.md](../../skills/geox/SKILL.md) to a trusted inference
+host. Use an offline host with an installed local GGUF model and a trusted
+Ollama service on loopback port 11434. From the directory with those copies,
+run the following command with the exact installed model tag.
+
+```sh
+python3 -I -B collect_ollama.py packets SKILL.md capture --model sqlcoder:7b
+```
+
+The collector uses the same fixed options as the local pilot, without
+conversation context or tools. It sends the public reference and one packet
+per request, uses a 180-second socket timeout and never follows redirects or
+pulls a model. Tag checks alone cannot enforce offline service behavior. A
+failed request leaves a missing reply and records an error in the private
+log. The timeout applies to socket operations. A service that keeps sending
+data can take longer. V2 rejects duplicate JSON fields, truncated HTTP bodies
+with a declared length, responses over 1 MiB, answer text over 24,000 UTF-8
+bytes and reported token counts beyond the respective configured limits.
+Collection exits nonzero after the remaining tasks if any request failed.
+Retain failures and never substitute a retry for a missing reply.
+
+Freeze the new `capture/` directory and privately transfer its two files back
+to the evaluator. Set `capture` to that directory. The evaluator leaves the
+prepared trial's blank replies untouched.
+
+```sh
+sha256sum "$capture/collection.json" "$capture/replies.json"
+python3 -B evals/agents/score.py target/debug/geox \
+  --trial "$trial" --collection "$capture" > "$trial/report.json"
+```
+
+Compare the two hashes to `collection_sha256` and `capture_sha256` in the
+report. The scorer checks the collector revision, skill, packets, prompt
+hashes, generation options, attempt counts and exact reply bytes before
+grading. These consistency checks cannot authenticate the operator, model
+identity, measurements or separation. Keep the original private files and
+case commitment for replay. Review any metadata before sharing it.
 
 ## What a score means
 

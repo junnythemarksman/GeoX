@@ -15,7 +15,9 @@ The M3 technical gate is accepted for its documented, trusted-local Linux x86-64
 M4 preview preparation is in progress; its release gate remains open. The
 [M4 readiness record](docs/m4-progress.md) tracks local evidence and remaining
 checks. A [private Linux installation workflow](docs/install-linux.md) is
-available for a prepared host; a fresh-machine release test is still needed.
+available; fresh Ubuntu 24.04 x86-64 installation evidence is accepted for
+the [tested revision](docs/m4-clean-host.md#installation-reassessment).
+The eventual release candidate still needs its own evidence review.
 
 GeoX is a working name that has not been cleared. The language, types and commands can change. The project is licensed under [Apache-2.0](LICENSE); third-party dependency, data and distribution rights remain under review.
 

@@ -21,6 +21,8 @@ LOADER = Path("/lib64/ld-linux-x86-64.so.2")
 GEOS_C = Path("/lib/x86_64-linux-gnu/libgeos_c.so.1.18.1")
 GEOS_CORE = Path("/lib/x86_64-linux-gnu/libgeos.so.3.12.1")
 GEOS_VERSION = "3.12.1-CAPI-1.18.1"
+# From the Natural Earth rings in examples/boundaries-real/prepare.py.
+STATE_COORDINATES = "sha256:2557ec62014a394349f588b8bd5d5c2a4677b9c78fddf76432c5617a57881819"
 # Each case uses main.geox, geox.toml and exactly one synthetic input.
 # Expected rows and input counts, or the required rejection diagnostic.
 CASES = {
@@ -44,6 +46,7 @@ class Example(NamedTuple):
     groups: int
     ordered: bool = True
     zones: str | None = None
+    geometry: str | None = None
 
     @property
     def geos(self):
@@ -57,8 +60,11 @@ REAL_CASES = {
 }
 
 SPATIAL_CASES = {
-    "transit-real/main.geox": Example("stops", "glasgow.csv", "expected.json", 45, 31, 14, ordered=False),
+    "transit-real/main.geox": Example("stops", "glasgow.csv", "expected.json", 45, 31, 14,
+                                     ordered=False, geometry="station"),
     "boundaries-real/main.geox": Example("states", "states.parquet", "expected.json", 6, 0, 6, ordered=False),
+    "boundaries-real/map.geox": Example("states", "states.parquet", "expected.json", 6, 0, 6,
+                                        ordered=False, geometry="shape"),
     "join-real/main.geox": Example("places", "places.csv", "expected.json", 82, 0, 3, zones="states.csv"),
     "join-real/pairs.geox": Example("places", "places.csv", "expected-pairs.json", 82, 0, 79, zones="states.csv"),
 }
@@ -169,7 +175,10 @@ def parse_json(data):
             raise ValueError("duplicate JSON field")
         return fields
 
-    return json.loads(data, object_pairs_hook=unique)
+    def invalid_number(value):
+        raise ValueError(f"invalid JSON number {value}")
+
+    return json.loads(data, object_pairs_hook=unique, parse_constant=invalid_number)
 
 
 def encode(value):
@@ -267,6 +276,38 @@ def check_bindings(template, source, case):
             raise ValueError("unexpected CSV schema")
 
 
+def verify_plan(check, plan, query, template, case):
+    ir = plan["ir"]
+    nodes = ir["nodes"]
+    if (encode(ir["ir_version"]) != "5" or not isinstance(nodes, list) or not nodes
+            or ir["root"] != nodes[-1]["id"] or check["file"] != query or plan["file"] != query
+            or plan["requested_policy"]["network"] is not False
+            or plan["requested_policy"]["granted"] is not False
+            or not re.fullmatch("sha256:[0-9a-f]{64}", plan["semantic_hash"])):
+        raise ValueError("unexpected plan version, identity or policy")
+
+    def declared(dataset):
+        schema = template["datasets"][dataset]["schema"]
+        return [dict(name=name, type=ty, nullable=False) for name, ty in schema.items()]
+
+    # These matrices admit only non-null fields. Compare lists to preserve
+    # declaration order, even for columns the query does not use.
+    scan = nodes[0]
+    fields = [{key: field[key] for key in ("name", "type", "nullable")} for field in scan["output"]]
+    if (check["dataset"] != case.dataset or scan["op"] != "scan" or scan["dataset"] != case.dataset
+            or scan["format"] != Path(case.data).suffix[1:]
+            or encode(fields) != encode(declared(case.dataset))):
+        raise ValueError("scan schema differs from the manifest")
+    joins = [node["zones_3857"] for node in nodes if node["op"] == "spatial_join"]
+    expected = [dict(dataset="states", format="csv", schema=declared("states"))] if case.zones else []
+    if encode(joins) != encode(expected):
+        raise ValueError("join schema differs from the manifest")
+    output = [dict(name=field["name"], type=field["type"]) for field in nodes[-1]["output"]]
+    if encode(check["output"]) != encode(output):
+        raise ValueError("checked output schema differs from the plan")
+    return nodes
+
+
 def verify_join(report, case, left, right):
     def snapshot_info(dataset, data, rows):
         return dict(dataset=dataset, format="csv", hash_basis="sealed_snapshot_after_copy",
@@ -277,6 +318,27 @@ def verify_join(report, case, left, right):
                     combined_bytes=len(left) + len(right))
     if encode(report["join_inputs"]) != encode(expected):
         raise ValueError("join input snapshots differ")
+
+
+def map_reference(rows, preview):
+    # Validate all coordinates independently before pairing them with the
+    # reference areas. State keys allow the preview and file to differ in order.
+    coords = {row["state"]: row["shape"]["coordinates"] for row in preview}
+    if digest(encode(coords).encode()) != STATE_COORDINATES:
+        raise ValueError("state coordinates differ from the reference")
+    return [dict(shape=dict(type="MultiPolygon", coordinates=coords[row["state"]]), **row)
+            for row in rows]
+
+
+def geojson_features(rows, column):
+    features = []
+    for row in rows:
+        properties = dict(row)
+        geometry = properties.pop(column)
+        if column == "station":
+            geometry = dict(type="Point", coordinates=[geometry["lon"], geometry["lat"]])
+        features.append(dict(type="Feature", geometry=geometry, properties=properties))
+    return features
 
 
 def exercise_example(cli, files, name, case):
@@ -299,45 +361,60 @@ def exercise_example(cli, files, name, case):
         query = Path(source).name
         check = invoke(cli, project, "check", query)["check"]
         plan = invoke(cli, project, "plan", query)["plan"]
-        if check["dataset"] != case.dataset or plan["requested_policy"]["network"] is not False:
-            raise ValueError("unexpected checked dataset or network request")
+        nodes = verify_plan(check, plan, query, template, case)
         report = invoke(cli, project, "preview", query, "--limit", str(case.groups))
+        if case.geometry == "shape":
+            rows = map_reference(rows, report["preview"]["rows"])
         verify_preview(report["preview"], rows, counts, case.groups, template, case.ordered)
         if zones:
             verify_join(report["preview"], case, files[data], files[zones[0]])
         if any(out.iterdir()):
             raise ValueError("preview wrote a file")
-        args = ("run", query, "--output", "out/result.json")
-        report = invoke(cli, project, *args)
-        run = report["run"]
-        output = out / "result.json"
-        published = output.read_bytes()
-        if (records(parse_json(published), case.ordered) != records(rows, case.ordered)
-                or encode(report["counts"]) != encode(counts)
-                or encode(run["counts"]) != encode(counts)):
-            raise ValueError("published rows or counts differ")
-        if run["policy"]["network"] is not False or run["policy"]["granted"] is not True:
-            raise ValueError("expected an offline grant")
-        if (run["plan"]["semantic_hash"] != plan["semantic_hash"]
-                or run["source_hash"] != digest(files[source]) or run["input"]["dataset"] != case.dataset
-                or run["input"]["format"] != Path(data).suffix[1:]
-                or run["input"]["hash_basis"] != "sealed_snapshot_after_copy"
-                or encode(run["input"]["bytes"]) != encode(len(files[data]))
-                or run["output"]["format"] != "json"
-                or encode(run["output"]["bytes"]) != encode(len(published))
-                or run["input"]["hash"] != digest(files[data])
-                or run["output"]["hash"] != digest(published)):
-            raise ValueError("plan, source, input or output identity differs")
-        if case.geos and run["versions"]["geos"] != GEOS_VERSION:
-            raise ValueError("unexpected GEOS version")
-        if zones:
-            verify_join(run, case, files[data], files[zones[0]])
-        before = output.stat()
-        invoke(cli, project, *args, rejection="GX-RUN-006")
-        after = output.stat()
-        if (before.st_ino != after.st_ino or before.st_ctime_ns != after.st_ctime_ns
-                or output.read_bytes() != published):
-            raise ValueError("failed publication changed the existing result")
+        for fmt in (("json", "geojson") if case.geometry else ("json",)):
+            args = ("run", query, "--output", f"out/result.{fmt}")
+            report = invoke(cli, project, *args)
+            run = report["run"]
+            output = project / args[-1]
+            published = output.read_bytes()
+            actual = parse_json(published)
+            wanted = rows
+            if fmt == "geojson":
+                if actual["type"] != "FeatureCollection":
+                    raise ValueError("expected a GeoJSON FeatureCollection")
+                actual = actual["features"]
+                wanted = geojson_features(rows, case.geometry)
+            if (records(actual, case.ordered) != records(wanted, case.ordered)
+                    or encode(report["counts"]) != encode(counts)
+                    or encode(run["counts"]) != encode(counts)):
+                raise ValueError("published rows or counts differ")
+            if run["policy"]["network"] is not False or run["policy"]["granted"] is not True:
+                raise ValueError("expected an offline grant")
+            if (encode(run["input"]["schema"]) != encode(nodes[0]["output"])
+                    or encode(run["output"]["schema"]) != encode(nodes[-1]["output"])):
+                raise ValueError("published schema differs from the plan")
+            if (encode(run["version"]) != "4" or encode(run["versions"]["ir"]) != "5"
+                    or run["plan"]["operations"] != [node["op"] for node in nodes]
+                    or run["plan"]["effects"] != plan["effects"]
+                    or run["plan"]["semantic_hash"] != plan["semantic_hash"]
+                    or run["source_hash"] != digest(files[source]) or run["input"]["dataset"] != case.dataset
+                    or run["input"]["format"] != Path(data).suffix[1:]
+                    or run["input"]["hash_basis"] != "sealed_snapshot_after_copy"
+                    or encode(run["input"]["bytes"]) != encode(len(files[data]))
+                    or run["output"]["format"] != fmt
+                    or encode(run["output"]["bytes"]) != encode(len(published))
+                    or run["input"]["hash"] != digest(files[data])
+                    or run["output"]["hash"] != digest(published)):
+                raise ValueError("plan, source, input or output identity differs")
+            if case.geos and run["versions"]["geos"] != GEOS_VERSION:
+                raise ValueError("unexpected GEOS version")
+            if zones:
+                verify_join(run, case, files[data], files[zones[0]])
+            before = output.stat()
+            invoke(cli, project, *args, rejection="GX-RUN-006")
+            after = output.stat()
+            if (before.st_ino != after.st_ino or before.st_ctime_ns != after.st_ctime_ns
+                    or output.read_bytes() != published):
+                raise ValueError("failed publication changed the existing result")
 
 
 class Session:

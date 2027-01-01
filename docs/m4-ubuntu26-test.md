@@ -1,5 +1,8 @@
 # Ubuntu 26.04 Hyper-V test results
 
+This historical exploratory record is outside the active M4 installation
+profile. It does not add a gate requirement or an advertised supported OS.
+
 On 2027-01-01, tests ran on an Ubuntu 26.04.1 x86-64 Hyper-V guest with
 kernel 7.0.0-56-generic. The tested source revision was
 `2cffa4cedc8fe6c2cf2c99121f809c027c353152`. These results do not establish
@@ -7,6 +10,9 @@ the outcome of a fresh Ubuntu 24.04 guest test.
 
 The guest used Rust 1.95.0, DuckDB 2.0.1, Python 3.14.4, PyArrow 23.0.0,
 PROJ 9.7.1 and GDAL 3.12.2. The native Ubuntu GEOS package was 3.14.1.
+The project owner confirmed on 2027-01-01 that the Hyper-V guest was newly
+installed. Image provenance and host configuration were not independently
+verified.
 GeoX's required GEOS 3.12.1 libraries were extracted from signed Ubuntu
 24.04 packages and copied to their required system paths alongside the native
 libraries. Those two copied files are not managed by the package manager.

@@ -1,0 +1,53 @@
+{
+  "version": 1,
+  "model": "sqlcoder:7b",
+  "digest": "77ac143483877b043ed3da36ce3e00a8f707645a2f1b769e9827313e5f8f0015",
+  "service_version": "0.15.2",
+  "options": {
+    "seed": 42,
+    "temperature": 0,
+    "num_ctx": 4096,
+    "num_predict": 256
+  },
+  "timeout_seconds": 180,
+  "skill_sha256": "edb3fb168f817678b2f72d12977f071a3c837289ca35ab7599497929d49a2061",
+  "collector_sha256": "6bc6b7dc5979382d1374485ec6eea483e1c61bc206432790eca46493f8830c39",
+  "tasks": {
+    "blocks": {
+      "packet_sha256": "ab9193641c0e571df50a973bf4062a84fa3bf2e7305ed90481b31c5b741f64c7",
+      "prompt_sha256": "737ae3a5a8aed9ad2b8c8ebd3576b4082c762336b838424ac6bba04d28df609f",
+      "limit_reached": false
+    },
+    "export": {
+      "packet_sha256": "8ff52b7e10f2eaca98e00c6138ab076bc430cf2356c3a9d4841ddbb7bfe1f55c",
+      "prompt_sha256": "f475fa6ae98c48fdea05ffb68d0e9d12e018db3ac84d160ca1aa7242bebe818d",
+      "limit_reached": false
+    },
+    "lengths": {
+      "packet_sha256": "5dd0478c04dccdb2d9d065d90275d5780377909b5ec907d8695db2c3f7dceef1",
+      "prompt_sha256": "ce03a0f963ce89aaa8b17f3ddc5d124e0b0a1cd0f791e892287b295831a38dcf",
+      "limit_reached": false
+    },
+    "maps": {
+      "packet_sha256": "a329e304a0c1d1fd92679e590e3c273a3fb03b6ce04925b9bfb99371ae38a248",
+      "prompt_sha256": "5aabe8f936f1046427a431f075b53d9d160dd410ba968101e983e24850e1ae29",
+      "limit_reached": false
+    },
+    "regions": {
+      "packet_sha256": "665b58f1bb6d78c60628e23ec8132aed1d519ef3aa6651248a33e6319f5993c9",
+      "prompt_sha256": "d4348c734de663f61e33f7668923aff811472b5ceb3a978a8711ce87df4df2af",
+      "limit_reached": false
+    },
+    "strict": {
+      "packet_sha256": "cfe2bfefefa8df0bc95902e657effdad7606a734fd3985fd51a84aa697126c2b",
+      "prompt_sha256": "6c265634bbf9c312795f4e3d0138c214e10b910a5c5dc312cdf949277f879b98",
+      "limit_reached": false
+    },
+    "zones": {
+      "packet_sha256": "47bc7b7db2e4ec50e37a56beec44afbe5b2243d68d8b44d586cc045cde313f8c",
+      "prompt_sha256": "bc1d3050e5796a239321a3661b020a7cddb4f6c46124f93d21a89c16b19294cc",
+      "limit_reached": true
+    }
+  },
+  "capture_sha256": "b38b6b88d7f9d4e9c2082805c20b1ea0ad1f2bf4710e6d2a8eaea4a61203f04c"
+}

@@ -7,11 +7,30 @@ defines the M4 gate.
 
 ## Work in progress
 
+- On 2027-01-01 both Linux CI jobs passed on a later working tree based on
+  `b520763`. The test job included 352 Rust tests, 16 affected-test cases,
+  CSV edge oracles and the example fixtures. The install job included 14
+  resource cases, Parquet oracles, and the PROJ/GEOS spatial checks. The
+  standard evaluator suite ran 32 tests with five optional skips; all 32
+  passed separately with the optional libraries installed. This was a
+  prepared WSL2 host, not a newly installed guest or immutable candidate;
+  installation and review documents were edited during integration, so these
+  jobs do not identify a single full-tree snapshot.
+  The Rust source aggregate remained
+  `0f097cc16c5056b2b4a9bf69d6910799885ec56b7aee3627e0bd6f2aaadcf5b2`;
+  it does not cover test code or other inputs.
+- **Fresh-machine installation: scoped acceptance.** The project owner
+  confirmed that the Ubuntu 24.04.5 x86-64 Hyper-V guest was newly installed.
+  The [installation and quickstart evidence](m4-clean-host.md#installation-reassessment)
+  is accepted for commit `6018099b2f13263227740b4e5b76c29cc9592962` and
+  its documented trusted-local profile. The eventual release candidate and
+  any other advertised OS/CPU still need corresponding evidence. The active
+  M4 installation profile is Ubuntu 24.04 x86-64.
 - On 2027-01-01 both Linux jobs passed on Ubuntu 24.04.5 Hyper-V and
   GitHub Actions at `6018099`. The [guest verification record](m4-clean-host.md#ubuntu-2404-hyper-v-verification)
   covers the installed quickstart, independent H3 comparison, optional
   evaluator tests and the temporary AppArmor permission needed for the
-  isolated retry. Guest freshness remains unconfirmed.
+  isolated retry. Guest freshness was subsequently confirmed by the owner.
 - On 2027-01-01 both Linux CI jobs passed locally on the later working tree
   based on `0c1b48f`. The test job included 351 Rust tests, 14 affected-test
   tests, the open-data fixtures and CSV edge oracles. The install job checked
@@ -25,9 +44,9 @@ defines the M4 gate.
 - The [hosted Linux workflow run 53124176028](https://github.com/junnythemarksman/GeoX/actions/runs/53124176028)
   passed both `test` and `install` jobs for immutable commit
   `0c1b48f4fa4d3d5a266d52ae28210b6a1671b44d`. These fresh GitHub-hosted
-  runner images are useful packaging and CI evidence, but do not replace the
-  planned [user-managed Hyper-V test](m4-hyperv-test.md). Changes after that
-  commit need their own verification.
+  runner images are useful packaging and CI evidence. They precede the
+  [user-managed Hyper-V test](m4-clean-host.md#ubuntu-2404-hyper-v-verification).
+  Changes after that commit need their own verification.
 - On 2027-01-01 both Linux CI jobs passed locally on the working tree later
   committed as `0c1b48f`. The test job included 349 Rust tests, all
   five open-data examples, CSV edge oracles and ten affected-test parity
@@ -44,18 +63,23 @@ defines the M4 gate.
   reports a workload-specific improvement, not general throughput.
 - [Affected tests](../spec/incremental.md#ordered-open-data-tests) now cover
   eight first-run previews, three ordered USGS and weather programs and,
-  with `--spatial`, four transit, boundary and join cases. The static parity
-  tests cover all eight open-data programs. Preparation, upstream data
-  checks, GeoJSON export, spatial edge suites and release-wide incremental
-  parity remain outside the affected-test selection matrix.
+  with `--spatial`, five transit, boundary and join cases, including GeoJSON
+  export. The static parity tests cover all 47 checked-in GeoX programs.
+  Preparation, upstream data checks, GeoParquet export, spatial edge suites
+  and release-wide incremental parity remain outside the selection matrix.
 - The [compressed-input and preview limit checks](m4-adversarial-review.md#compressed-input-and-preview-limits)
   exercise real workers with small Parquet inputs that expand to larger
-  outputs. They do not establish whole-job resource bounds.
+  outputs, including the exact 64 MiB publication boundary. Sampled RSS
+  and PSS do not establish whole-job resource bounds.
 - A [runtime comparison](../benchmarks/compare_geospatial.md) and a
   [programming-mistake experiment](../evals/agents/programming.md) document
   their baselines and limits. The evaluation corpus now covers valid
   negative coordinates and boundary points, and scripted rehearsals use
-  prepared trials. Actual held-out author trials remain open.
+  prepared trials. A [local seven-task model pilot](../evals/agents/README.md#local-one-shot-pilot)
+  recorded 0/7 with sampled executable cases withheld from prompts; decision
+  labels were public. It shared the evaluator's host without enforced
+  filesystem or network isolation. Independently isolated trials and broader
+  comparisons remain open.
 - [Incremental static checks](../spec/incremental.md) provide a bounded,
   process-local Rust API with parity fixtures. The affected-test runner
   compares the selected cases with clean runs. The CLI remains uncached;
@@ -68,8 +92,8 @@ defines the M4 gate.
   scripted controls and [raw local grading measurements](../evals/agents/smoke.json).
   Five first answers and all seven final answers passed in scripted controls.
   Two exploratory one-task model pilots separately produced a syntax rejection
-  and a successful clarification. A complete held-out trial and comparative
-  evaluations remain open.
+  and a successful clarification. The local full-corpus pilot is described
+  above; independently isolated and comparative evaluations remain open.
 - A [security and privacy review](m4-security-review.md) records the local
   trust boundaries. Further [denial, privacy and resource checks](m4-adversarial-review.md)
   removed error text from worker failure replies and fixed failure to handle
@@ -112,7 +136,9 @@ absence of secrets or cover unfetched refs and release artifacts.
 Preview approval requires evidence for each item below.
 
 - A fresh-machine installation and fixture quickstart for every advertised
-  OS/CPU, with matching versioned documentation and CI.
+  OS/CPU, with matching versioned documentation and CI. Ubuntu 24.04.5
+  x86-64 is accepted for the tested revision as described above; release
+  candidate and additional advertised-profile evidence remain conditional.
 - Incremental checks and affected tests that agree with clean runs, including
   invalidation and failure cases.
 - A versioned evaluation corpus, held-out expected results and raw
@@ -127,9 +153,10 @@ Preview approval requires evidence for each item below.
 
 The existing CLI provides a bundled agent skill and offline documentation,
 but their installation and version correspondence need release evidence.
-The recorded local checks used a working tree. A release candidate must be
-identified by an immutable revision and reviewed separately. Fresh-host
-results cannot be inferred from a fresh directory or home on an existing host.
+Some recorded local checks used a working tree; the Hyper-V result names an
+immutable tested commit. A release candidate must be identified by an
+immutable revision and reviewed separately. Fresh-host results cannot be
+inferred from a fresh directory or home on an existing host.
 
 See [M1/M2](m1-m2-gate-review.md), [M3](m3-gate-review.md) and
 [worker isolation](worker-lockdown.md) for earlier decisions and limitations.

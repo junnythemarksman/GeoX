@@ -154,3 +154,50 @@ unmapped snapshot pages. The harness still records Linux `wait4` CPU and
 single-process high-water marks separately. These observations cover one
 workload. Whole-job memory and CPU enforcement, independent review and
 release decisions remain open.
+
+## Encoded file limit and proportional memory
+
+On 2027-01-01 a working tree based on
+`b5207630d5d3b21beb12b3134b4455aceea126d5` passed five sampling tests and
+fourteen resource cases on WSL2 Linux x86-64. Use the matching debug pair
+from the reproduction steps above with PyArrow 23.0.0 and util-linux.
+Allow space for a 64 MiB output under the temporary directory. The harness
+allows 30 seconds per CLI invocation, including publication. The manifest's
+15-second timeout applies only to the worker exchange.
+
+```sh
+python3 scripts/test_resource_sampling.py
+python3 scripts/test-resource-limits.py "${CARGO_TARGET_DIR:-target}/debug/geox"
+```
+
+The two additional runs exercised the CLI's [encoded file limit](../spec/run.md)
+with a real worker. The 3,602 positional rows contain short strings with
+UTF-8, a newline and a quotation mark. The CLI repeats a long field name
+when writing each record. The runner checked every output byte, the final
+newline, length, SHA-256 and permissions at the exact limit. Adding one
+ASCII byte to a single string left the destination empty. The runner
+checks that the diagnostic identifies the 64 MiB limit because unrelated
+publication errors share the same code. Across all cases
+the runner checked that the synthetic marker stayed out of failure reports
+and successful metadata, allowing it in preview rows and output records.
+
+| Encoded bytes | Input bytes | Result | Largest sampled RSS sum (KiB) | Largest sampled PSS sum (KiB) | User + system CPU (s) |
+|---:|---:|---|---:|---:|---:|
+| 67,108,864 | 62,545 | Published | 72,188 | 70,333 | 5.698 |
+| 67,108,865 | 62,561 | Exit 5, `GX-RUN-006` | 64,556 | 38,479 | 2.044 |
+
+The runner skips both measurements if the process list contains duplicate
+or invalid IDs or the page counts are missing or malformed. It also sums
+proportional set size (PSS) from `smaps_rollup`
+for the same list of processes as each complete RSS sample. PSS apportions
+shared pages across mappings. Missing or malformed rollups skip only the
+PSS observation. `pss_samples` counts complete observations and
+`pss_with_child` counts those including the worker. The largest recorded
+sum, `sampled_pss_sum_kib`, is null without a complete observation.
+The two runs had 37 and 39 PSS samples with a worker, respectively.
+Other processes mapping the same pages can affect these values.
+RSS and PSS maxima can occur at different times, including after the
+worker exits. Sequential polling can miss peaks and adds measurement
+overhead. Unmapped file cache and other kernel costs remain outside these
+sums. These single observations establish neither whole-job memory or CPU
+quotas nor release readiness.

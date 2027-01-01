@@ -2,22 +2,29 @@
 
 **Publication remains blocked.** The initial history check on 2027-01-01
 covered 34 commits through `c45a760c1c6c2d561ec5fe164dfe8bc95587349a`.
-The follow-up below covers 39 commits through `0c1b48f` and the working
-tree's dependencies and data. The tree contains uncommitted changes.
+Later checks cover 39 commits through `0c1b48f`, 42 local commits through
+`b520763` and a [private installation](#private-installation-review)
+from the working tree. The tree contains uncommitted changes.
 There is no immutable preview candidate or clearance decision.
 
 The owner selected Apache-2.0 for GeoX. The root [LICENSE](../LICENSE)
 and package metadata record that decision. Review third-party materials
 separately for each proposed distribution.
 
+After reviewing preliminary [naming options and lookup results](m4-naming-options.md),
+the owner chose to keep GeoX for the public preview. The existing uses and
+namespace questions below still require review and a clearance decision
+before release; the owner's preference does not establish naming rights.
+
 ## Decisions still needed
 
 | Owner | Evidence and action before publication |
 | --- | --- |
 | Project owner and counsel | The owner selected Apache-2.0; both [CLI](../Cargo.toml) and [worker](../worker/Cargo.toml) record it and still disable publishing. One distinct author email and zero `Signed-off-by` trailers in the earlier local history establish no chain of title. Confirm authorship, employer and contributor permissions, imports and generated material across code, specs, docs, skills and examples. Review notices and contribution terms. |
-| Naming owner | The [roadmap](../GeoX_ROADMAP.md) flags an independent identity at `geox.dev`; the limited search below found additional overlapping uses. Check relevant jurisdictions, domains, GitHub organization and repository, target registries including crates.io, both executable names and the `.geox` association. Record dated results and control of the chosen namespaces. Resolve conflicts and document any migration before tagging. |
+| Naming owner | The [roadmap](../GeoX_ROADMAP.md) flags an independent identity at `geox.dev`; the limited search below found additional overlapping uses. Check relevant jurisdictions, domains, GitHub organization and repository, target registries including crates.io, both executable names and the `.geox` association. Record dated results and control of the chosen namespaces. Resolve conflicts before tagging and document any needed migration. |
 | Data owner | Trace [first-run](../fixtures/first-run/README.md) CSV and Parquet files, [UTC](../fixtures/mobility-utc/README.md) events, [spatial vectors](../fixtures/spatial-alpha/README.md) including H3 C reference output, benchmark results and evaluation samples to generators or permitted sources. Confirm redistribution and attribution per asset. Keep private trials, seeds, raw captures and identifying machine details out of public artifacts. |
 | Data and release owners | The [vector contract](../spec/vector.md) traces the two [embedded CRS definitions](../worker/src/input/crs/) to PROJ 9.4.0. Review the underlying EPSG and OGC data terms, attribution and permitted reuse in source, executables and emitted GeoParquet metadata. |
+| Release owner and counsel | Choose the distribution scope. Review the component and data findings below, assemble the applicable licenses and notices, and check the final artifact and SBOM. The private installation currently lacks a third-party notice bundle. |
 
 ## Later name and public-head checks
 
@@ -39,6 +46,13 @@ All local refs pointed to that commit in a non-shallow checkout. Gitleaks
 findings. This evidence covers those observed heads and history only, not
 unfetched hidden refs, unreachable objects, subsequent commits or release
 artifacts. It does not replace manual review or prove the absence of secrets.
+
+A subsequent local scan on 2027-01-01 used the same Gitleaks 8.21.2
+command and scanned 42 commits with no findings. The checkout was non-shallow
+and all local refs pointed to `b5207630d5d3b21beb12b3134b4455aceea126d5`.
+This later observation covers local history through that commit only; it
+does not verify the remote's current refs or uncommitted changes. Repeat the
+scan and artifact review at the candidate revision.
 
 ## Example data and figures
 
@@ -123,15 +137,157 @@ conjunctive terms and assemble the SBOM and notices for each artifact.
 The three spike lockfiles, Python tooling and independent reference tools
 need separate inventories if included in public materials.
 
-The [installer](../scripts/install-linux.py) copies DuckDB 2.0.1.
-[Setup](../scripts/setup-duckdb.sh) pins the archive and shared library
-digests. Obtain the native build provenance, embedded component list and
-redistribution terms separately from the Rust binding. The [embedding
-review](adr/0002-duckdb-embedding.md) also discusses the separate Spatial
-extension, which the installer omits. Polygon and join jobs use system
-GEOS 3.12.1. This host's `/usr/share/doc/libgeos-c1t64/copyright` lists
-`LGPL-2.1+` and file-specific terms. Review the actual runtime arrangement
-and revisit obligations before bundling any system library.
+## Private installation review
+
+On 2027-01-01 a fresh [offline install](install-linux.md) with
+`--with-geos` passed the first-run and join checks on a prepared Ubuntu
+x86-64 host. The [saved SHA256SUMS](evidence/install-linux-x86_64-2027-01-01.sha256)
+verified all 54 entries. The manifest itself was the 55th file. The 50
+copied reference files matched the checkout. The remaining entries were
+`versions.json`, two executables and DuckDB. The fixed prefix affects
+binary hashes. Repeat with the final source, prefix and build environment.
+The installation includes the first-run fixtures and GeoX license. Other
+examples, benchmarks, evaluations and spike sources need separate review
+for source publication.
+
+The [third-party notice draft](evidence/third-party-notice-draft.md)
+preserves the H3 conditions and disclaimer, candidate Apache Thrift and
+Parquet Format notices, the variable-length integer encoder's MIT notice
+and separate DuckDB binding and native licenses. Its offline check passed
+for six texts and four locked archives. It stays outside the installer.
+The draft is incomplete and requires review before any redistribution.
+
+### Rust and native code
+
+The following filter returned 30 distinct external packages on ordinary
+dependency edges across the two binaries. Review all 55 Linux packages for
+generated or embedded material. Neither graph shows what the linker kept.
+
+```sh
+cargo tree --workspace --locked --offline --target x86_64-unknown-linux-gnu \
+  --edges normal,no-proc-macro --prefix none --format '{p}' |
+  awk '/^[^ ]+ v[0-9]/ && !/^geox(-worker)? / {print $1,$2}' | sort -u
+```
+
+* `nm -C` found h3o symbols in the worker and polars-parquet-format
+  symbols in the CLI. The two H3 license texts agree with upstream at
+  the packaged commits. Both lack the referenced copyright line.
+  Confirm the attribution with upstream. The Thrift and Parquet notices
+  came from the generator recipe's pinned sources. Confirm the lineage
+  of the adapted runtime separately under [Apache §4](https://www.apache.org/licenses/LICENSE-2.0#redistribution).
+  Preserve the file-level math credits identified by
+  [libm](https://docs.rs/crate/libm/0.2.16/source/LICENSE.txt).
+* Both binaries contained the following Rust library source paths.
+  All five crate archives matched the checksums in the [Rust 1.95.0
+  library lockfile](https://github.com/rust-lang/rust/blob/59807616e1fa2540724bfbac14d7976d7e4a3860/library/Cargo.lock)
+  (SHA-256 `24ee3436f747470180e01a14bb9dea54eba96be15f65ab0407922a7132de84b4`).
+  GeoX's lockfile has none of these exact versions. This toolchain's
+  `share/doc/rust/COPYRIGHT-library.html` lacks entries for addr2line
+  and miniz_oxide. Include these in the runtime review alongside the
+  standard library itself. Embedded paths give a lower bound on coverage.
+
+| Rust library dependency | License files in the matching archive |
+| --- | --- |
+| [addr2line 0.25.1](https://docs.rs/crate/addr2line/0.25.1/source/) | LICENSE-APACHE and LICENSE-MIT |
+| [gimli 0.32.3](https://docs.rs/crate/gimli/0.32.3/source/) | LICENSE-APACHE and LICENSE-MIT |
+| [hashbrown 0.16.1](https://docs.rs/crate/hashbrown/0.16.1/source/) | LICENSE-APACHE and LICENSE-MIT |
+| [miniz_oxide 0.8.9](https://docs.rs/crate/miniz_oxide/0.8.9/source/) | LICENSE, LICENSE-APACHE.md, LICENSE-MIT.md and LICENSE-ZLIB.md |
+| [rustc-demangle 0.1.27](https://docs.rs/crate/rustc-demangle/0.1.27/source/) | LICENSE-APACHE and LICENSE-MIT |
+
+```sh
+for file in "$prefix/bin/geox" "$prefix/bin/geox-worker"; do
+  strings "$file" | grep -Eo '/rust/deps/[^/ ]+/src/' | sort -u
+done
+```
+
+Running `readelf -d` on each ELF file showed direct dependencies on
+`libgcc_s.so.1`, `libc.so.6` and `ld-linux-x86-64.so.2` in all three.
+The worker also lists `libm.so.6` and `libduckdb.so`. DuckDB additionally
+lists `libm.so.6`, `libdl.so.2`, `libpthread.so.0` and `libstdc++.so.6`.
+Only DuckDB is copied into `lib/`.
+
+The [release metadata](https://api.github.com/repos/duckdb/duckdb/releases/tags/v2.0.1)
+for `duckdb-shared-libs-linux-amd64.tar.gz` matched the [setup script's](../scripts/setup-duckdb.sh)
+archive digest. The installed library matched its separate pin. Using
+that library's C API on a fresh in-memory database, `PRAGMA version`
+reported v2.0.1 at `8d78114e90`. The following query showed five
+statically linked extensions, all v2.0.1, including `autocomplete`,
+`core_functions`, `icu`, `json` and `parquet`. Spatial was absent.
+
+```sql
+SELECT extension_name, loaded, installed, install_mode, extension_version
+FROM duckdb_extensions() WHERE installed OR loaded ORDER BY 1;
+```
+
+The matching [source archive](https://codeload.github.com/duckdb/duckdb/tar.gz/8d78114e90a53823803660bf821f6073ac87da8c)
+had SHA-256 `09b5c7757b41427da38f001d80fb51726deffe9367cff92ac92210d8bbeb7dbe`.
+All 38 files whose basenames started with LICENSE, NOTICE, COPYRIGHT or
+COPYING matched the [Git tree](https://api.github.com/repos/duckdb/duckdb/git/trees/8d78114e90a53823803660bf821f6073ac87da8c?recursive=1)
+blob IDs, including 27 under `third_party/`. This comparison cannot
+authenticate the build or establish exactly which files contributed.
+Keep the [native MIT notice](https://github.com/duckdb/duckdb/blob/v2.0.1/LICENSE)
+(2018–2026) separate from the Rust binding's (2021–2026).
+Reconcile the [Parquet build inputs](https://github.com/duckdb/duckdb/blob/v2.0.1/extension/parquet/CMakeLists.txt)
+including Snappy, LZ4, Brotli and Thrift, the [t-digest notices](https://github.com/duckdb/duckdb/blob/v2.0.1/third_party/tdigest/NOTICES),
+and [generated Unicode, CLDR and time zone data](https://github.com/duckdb/duckdb/blob/v2.0.1/extension/icu/README.md)
+with upstream build records and applicable file-level terms.
+The [collation source](https://github.com/duckdb/duckdb/blob/v2.0.1/extension/icu/collation/generated/collation_data.cpp)
+names CLDR 48 and UCD 17.0.0. The [time zone source](https://github.com/duckdb/duckdb/blob/v2.0.1/extension/icu/datetime/generated/tz_data.cpp)
+names the Unicode redistribution of IANA 2026f.
+DuckDB's [generated Parquet code](https://github.com/duckdb/duckdb/blob/v2.0.1/third_party/parquet/parquet_types.cpp)
+names Thrift Compiler 0.22.0. Its [C++ runtime](https://github.com/duckdb/duckdb/blob/v2.0.1/third_party/thrift/thrift/protocol/TProtocol.cpp)
+also refers to an absent NOTICE. The [Apache Thrift 0.22.0 notice](https://github.com/apache/thrift/blob/v0.22.0/NOTICE)
+matches the draft's Thrift text byte for byte. Verify the vendored
+runtime revision independently of the compiler and Rust crate.
+
+The [worker](../worker/src/functions/spatial.rs) loads system GEOS with
+`dlopen` and requires [exact paths and a version string](../src/spatial.rs).
+Both Ubuntu GEOS packages (`libgeos-c1t64`, `libgeos3.12.1t64`) were
+`3.12.1-3build1`. The former's packaged copyright lists LGPL-2.1+
+and file-specific terms. Assess [LGPL 2.1 §§5–6](https://spdx.org/licenses/LGPL-2.1-or-later.html)
+including notice, license copy, user modification and whether these pins
+allow a compatible replacement. Reassess source obligations if bundling GEOS.
+
+### Reference systems and fixture data
+
+Ubuntu `proj-bin` and `proj-data` 9.4.0-1build2 reproduced both files
+byte for byte. The local `/usr/share/proj/proj.db` metadata identifies
+EPSG v11.004 dated 2024-02-24. Its OGC CRS84 row references EPSG datum
+6326. The exact CRS84 JSON bytes occurred in the worker and the EPSG:3857
+bytes occurred in both binaries. The [writer](../src/run/geoparquet.rs)
+serializes EPSG:3857 into projected exports and omits the CRS84 default.
+
+```sh
+PROJ_NETWORK=OFF projinfo OGC:CRS84 -o PROJJSON -q | cmp - worker/src/input/crs/crs84.json
+PROJ_NETWORK=OFF projinfo EPSG:3857 -o PROJJSON -q | cmp - worker/src/input/crs/epsg3857.json
+```
+
+The [EPSG terms](https://epsg.org/terms-of-use.html) cover subsets,
+require recognition of IOGP ownership and distinguish commercial added
+value from selling the dataset. The [installed credit](../spec/vector.md#export-geoparquet)
+links the terms. Review recipient notification, permitted changes,
+OGC rights and how to accompany standalone exports with attribution.
+
+All three installed Parquet fixtures reproduced from their matching
+synthetic CSVs with PyArrow 23.0.0. This verifies encoding. The data owner
+still needs to confirm the original rows and [H3 reference values](../fixtures/first-run/README.md#independent-reference).
+
+```python
+import csv
+from pathlib import Path
+import pyarrow as pa
+import pyarrow.parquet as pq
+
+for name in ("pings", "invalid-coordinate", "multi-cell"):
+    base = Path("fixtures/first-run") / name
+    with base.with_suffix(".csv").open(newline="") as f:
+        rows = list(csv.DictReader(f))
+    columns = ["lon", "lat"] if name == "pings" else ["lat", "lon"]
+    data = {k: [float(r[k]) if r[k] else None for r in rows] for k in columns}
+    output = pa.BufferOutputStream()
+    pq.write_table(pa.table(data), output, compression="NONE", store_schema=name != "pings")
+    assert output.getvalue().to_pybytes() == base.with_suffix(".parquet").read_bytes()
+```
 
 ## Initial local history check
 

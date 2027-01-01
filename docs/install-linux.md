@@ -82,4 +82,7 @@ The local checksums help detect accidental changes. They do not authenticate
 the build, verify dependencies at each launch or establish bit-for-bit
 reproducibility. The sandbox trusts the installed binaries and libraries.
 A fresh directory and temporary home on a prepared host cover only local
-installation. Independent clean-machine testing remains open.
+installation. The project owner confirmed a newly installed Ubuntu 24.04.5
+x86-64 Hyper-V guest; its installation and fixture quickstart passed at commit
+`6018099b2f13263227740b4e5b76c29cc9592962`. Review the eventual release
+candidate and any changes to these instructions against that evidence.

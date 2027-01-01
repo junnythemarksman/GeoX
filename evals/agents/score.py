@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import platform
+import re
 import subprocess
 import tempfile
 import time
@@ -196,6 +197,61 @@ def unique(pairs):
     return result
 
 
+def check_collection(directory, capture, raw):
+    """Tie a local one-shot capture to the public prompts without making any API calls."""
+    validate(capture)
+    with (directory / "collection.json").open("rb") as stream:
+        data = stream.read(1024 * 1024 + 1)
+    if len(data) > 1024 * 1024:
+        raise ValueError("collection record too large")
+    info = json.loads(data, object_pairs_hook=unique)
+    fields = {"version", "tasks", "model", "digest", "service_version", "options",
+              "timeout_seconds", "collector_sha256", "skill_sha256", "capture_sha256"}
+    if type(info) is not dict or info.keys() != fields or type(info["version"]) is not int:
+        raise ValueError("invalid collection record")
+    collection_hash = hashlib.sha256(data).hexdigest()
+    # The sole v1 exception binds the published pilot, original collector and frozen replies.
+    if (info["version"] == 1 and
+            collection_hash == "57ae1e1c14f0cbcefcdc48b486128af792d4b8ee1beb54ada173e12a80a109b6"):
+        import collect_ollama_v1 as collector
+    elif info["version"] == 2:
+        import collect_ollama as collector
+    else:
+        raise ValueError("unsupported collection version")
+    skill = (corpus.HERE.parents[1] / "skills/geox/SKILL.md").read_bytes()
+    if (type(info["tasks"]) is not dict or info["tasks"].keys() != corpus.TASKS.keys()
+            or any(type(info[k]) is not str or not info[k] for k in ("model", "service_version", "digest"))
+            or "cloud" in info["model"].lower() or not re.fullmatch("[0-9a-f]{64}", info["digest"])
+            or info["collector_sha256"] != digest(Path(collector.__file__))
+            or info["skill_sha256"] != collector.sha(skill)
+            or info["capture_sha256"] != collector.sha(raw)
+            or info["options"] != collector.OPTIONS
+            or any(type(v) is not int for v in info["options"].values())
+            or type(info["timeout_seconds"]) is not int or info["timeout_seconds"] != collector.TIMEOUT):
+        raise ValueError("collection differs from evaluator or capture")
+    for key, answers in capture.items():
+        record = info["tasks"][key]
+        packet = trial.packet(key)
+        request = collector.request(info["model"], skill.decode(), packet.decode())
+        fields = {"packet_sha256", "prompt_sha256"}
+        fields.update({"limit_reached"} if answers else {"error", "elapsed_ms"})
+        if (type(record) is not dict or record.keys() != fields
+                or record["packet_sha256"] != collector.sha(packet)
+                or record["prompt_sha256"] != collector.sha(request["prompt"].encode())):
+            raise ValueError("unexpected one-shot prompt or attempt")
+        if answers:
+            if (len(answers) != 1 or answers[0]["tool_calls"] != 0 or answers[0]["elapsed_ms"] is None
+                    or type(record["limit_reached"]) is not bool):
+                raise ValueError("invalid one-shot completion")
+            if info["version"] == 2:
+                item = answers[0]
+                collector.validate_completion(item["answer"], item["input_tokens"], item["output_tokens"])
+        elif (type(record["error"]) is not str or not record["error"]
+              or type(record["elapsed_ms"]) is not int or record["elapsed_ms"] < 0):
+            raise ValueError("invalid one-shot failure")
+    return collection_hash
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("cli", type=Path)
@@ -205,15 +261,19 @@ def main():
                       help="check a prepared trial with scripted controls, ignoring replies")
     mode.add_argument("--capture", type=Path)
     mode.add_argument("--trial", type=Path, help="directory prepared by trial.py")
+    parser.add_argument("--collection", type=Path,
+                        help="with --trial, use the separate output directory from collect_ollama.py")
     parser.add_argument("--seed", type=Path)
     args = parser.parse_args()
+    if args.collection and not args.trial:
+        parser.error("--collection requires --trial")
     if bool(args.seed) != bool(args.capture):
         parser.error("use --seed only with --capture and always supply both")
     prepared = args.trial or args.rehearse
     if prepared:
         args.seed = prepared / "seed"
     if args.trial:
-        args.capture = args.trial / "replies.json"
+        args.capture = (args.collection or args.trial) / "replies.json"
     cli = args.cli.resolve()
     worker = cli.with_name("geox-worker")
     if not cli.is_file() or not worker.is_file():
@@ -240,7 +300,11 @@ def main():
     cases = trial.commitment(seed)
     if prepared:
         trial.verify(prepared, cases)
+    if args.collection:
+        collection_hash = check_collection(args.collection, capture, raw)
     report = score(cli, capture, seed)
+    if args.collection:
+        report["collection_sha256"] = collection_hash
     if args.capture:
         report["capture_sha256"] = hashlib.sha256(raw).hexdigest()
     report.update(

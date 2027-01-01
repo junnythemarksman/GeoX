@@ -137,6 +137,14 @@ with its original name, planar edges and little-endian WKB values
 in x/y order. CRS84 uses the omitted-key default. EPSG:3857 uses the
 same complete PROJJSON definition as the reader.
 
+Both reference definitions contain data from the EPSG Geodetic Parameter
+Dataset, owned by the International Association of Oil & Gas Producers
+(IOGP). See the [EPSG Dataset Terms of Use](https://epsg.org/terms-of-use.html).
+When sharing projected files, keep this acknowledgement and the terms
+with the CRS metadata. GeoX does not add an attribution field to the file.
+This credit concerns the reference system, separate from the provenance
+of your geometries and attributes.
+
 The writer preserves row order as returned, column order and nullability.
 Scalar attributes may be Bool, Int64, Float64, String or `Timestamp<UTC,ms>`.
 Timestamps use [canonical UTC text](rfc-utc-mobility.md) encoded as UTF-8. H3 cells become

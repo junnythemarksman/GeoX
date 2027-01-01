@@ -6,7 +6,7 @@
           "silent_wrong"
         ],
         "ok": false,
-        "grading_ns": 109855228,
+        "grading_ns": 153470212,
         "elapsed_ms": null,
         "tool_calls": null,
         "input_tokens": null,
@@ -17,7 +17,7 @@
           "pass"
         ],
         "ok": true,
-        "grading_ns": 115410143,
+        "grading_ns": 150606826,
         "elapsed_ms": null,
         "tool_calls": null,
         "input_tokens": null,
@@ -34,7 +34,7 @@
           "pass"
         ],
         "ok": true,
-        "grading_ns": 530462229,
+        "grading_ns": 652527913,
         "elapsed_ms": null,
         "tool_calls": null,
         "input_tokens": null,
@@ -47,7 +47,7 @@
           "rejected"
         ],
         "ok": false,
-        "grading_ns": 4189714,
+        "grading_ns": 3764461,
         "elapsed_ms": null,
         "tool_calls": null,
         "input_tokens": null,
@@ -58,7 +58,7 @@
           "pass"
         ],
         "ok": true,
-        "grading_ns": 107898532,
+        "grading_ns": 109642506,
         "elapsed_ms": null,
         "tool_calls": null,
         "input_tokens": null,
@@ -71,7 +71,7 @@
           "pass"
         ],
         "ok": true,
-        "grading_ns": 108386428,
+        "grading_ns": 116286212,
         "elapsed_ms": null,
         "tool_calls": null,
         "input_tokens": null,
@@ -84,7 +84,7 @@
           "pass"
         ],
         "ok": true,
-        "grading_ns": 255851822,
+        "grading_ns": 245313439,
         "elapsed_ms": null,
         "tool_calls": null,
         "input_tokens": null,
@@ -97,7 +97,7 @@
           "pass"
         ],
         "ok": true,
-        "grading_ns": 5312,
+        "grading_ns": 5108,
         "elapsed_ms": null,
         "tool_calls": null,
         "input_tokens": null,
@@ -110,7 +110,7 @@
           "pass"
         ],
         "ok": true,
-        "grading_ns": 2339,
+        "grading_ns": 2354,
         "elapsed_ms": null,
         "tool_calls": null,
         "input_tokens": null,
@@ -159,7 +159,7 @@
     "h3-reference.json": "ed52c11536fca61984cc417b66ecbe1cd80b970a11271b92406df3bd10779fae",
     "corpus.py": "6b489e1a2b44ce593daa881f0335c5007664664edc044b60e11a2a1d7e2550ac",
     "trial.py": "211a220c7a4b7b5d776ba659d81ef987ecc1c2c2e4fd1b50eb6413e03ce75ee3",
-    "score.py": "650d8b8b04c9658044bdb00ad017e2bc1a0fc8d6927152d27023f091451633ca",
+    "score.py": "dfce72168b7b86684bd1257c1209ac5b30418f6bb96826a4924b87cffefe39b8",
     "controls.py": "688a412c6588e8cb0b1225b19e90b4caa540df9c85c4115ff01e3a1ed3c21977"
   },
   "seed_sha256": "66687aadf862bd776c8fc18b8e9f8e20089714856ee233b3902a591d0d5f2925",

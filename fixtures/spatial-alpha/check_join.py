@@ -77,7 +77,17 @@ def check(binary, root):
         result = subprocess.run(args, cwd=root, capture_output=True, text=True, timeout=20)
         if result.returncode != status:
             raise AssertionError((command, result.returncode, result.stdout, result.stderr))
+        assert not result.stderr, command
         response = json.loads(result.stdout)
+        if command in ("preview", "run"):
+            # Plans can include roots and inline labels. Execution metadata
+            # includes dataset names and fingerprints, but excludes records.
+            metadata = response.copy()
+            if "preview" in metadata:
+                metadata["preview"] = {k: v for k, v in metadata["preview"].items() if k != "rows"}
+            encoded = json.dumps(metadata)
+            for marker in ("private-point", "private-zone", "points.parquet", "districts.csv"):
+                assert marker not in encoded, (command, marker)
         if code:
             assert code in {d["code"] for d in response["diagnostics"]}, response
             assert not {"preview", "counts", "run"} & response.keys()
@@ -161,12 +171,15 @@ label = "String"
     manifest.write_text(file_manifest.replace('["points.parquet", "districts.csv"]', '["points.parquet"]'))
     invoke("check", 2, "GX-MANIFEST-009")
     manifest.write_text(file_manifest)
+    # Mark both inputs so a leak from either worker is detectable even
+    # when only a single joined row is displayed.
+    points = [p | {"id": "private-point-" + p["id"]} for p in points]
     point_file(data, points)
     right = root / "districts.csv"
     with right.open("w", newline="") as f:
         writer = csv.writer(f)
         writer.writerow(["label", "coordinates"])
-        writer.writerows((name, json.dumps(area)) for name, area in zones)
+        writer.writerows(("private-zone-" + name, json.dumps(area)) for name, area in zones)
     total = data.stat().st_size + right.stat().st_size
     manifest.write_text(file_manifest.replace("1048576", str(total - 1)))
     for command in ["preview", "run"]:
@@ -182,8 +195,10 @@ label = "String"
         info = report["join_inputs"][key]
         assert info["rows"] == rows and info["bytes"] == path.stat().st_size
         assert info["hash"] == "sha256:" + hashlib.sha256(path.read_bytes()).hexdigest()
-    assert sorted((r["name"], r["zone"]) for r in json.loads(target.read_text())) == sorted(
-        (p["id"], label) for p in points for label in p["covers"])
+    expected = sorted((p["id"], "private-zone-" + label) for p in points for label in p["covers"])
+    assert sorted((r["name"], r["zone"]) for r in json.loads(target.read_text())) == expected
+    row, = preview["rows"]
+    assert (row["name"], row["zone"]) in expected
     previous = target.read_bytes()
     invoke("run", 5)
     assert target.read_bytes() == previous
@@ -196,8 +211,8 @@ label = "String"
         ('label,coordinates\n' + 'private-zone,"[[[0,0],[1,0],[1,1],[0,0]]]"\n' * 65, "GX-RUN-001"),
     ]:
         right.write_text(value)
-        error = invoke("run", 5, code)
-        assert "private-zone" not in json.dumps(error)
+        for command in ("preview", "run"):
+            invoke(command, 5, code)
     print("Exact spatial joins, pair counts, topology rejection and limits passed.")
 
 

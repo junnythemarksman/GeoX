@@ -99,23 +99,63 @@ fn whole_fixture_rechecks_match_cli_including_negative_cases_and_spans() {
 }
 
 #[test]
-fn open_data_schema_edits_match_clean_plans_and_diagnostics() {
-    let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples");
+fn grammar_examples_match_clean_checks_after_edits_and_repairs() {
+    let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("spec/examples");
+    let dir = project_without_data("incremental-grammar");
+    let mut session = Session::new(dir.join("geox.toml"));
+    for category in ["valid", "invalid"] {
+        for entry in fs::read_dir(examples.join(category)).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().is_none_or(|ext| ext != "geox") {
+                continue;
+            }
+            let file = path.file_name().unwrap().to_str().unwrap();
+            let source = fs::read(&path).unwrap();
+            // Replace a known good buffer, reuse the result (including parse
+            // diagnostics), then restore the original program in the editor.
+            assert!(parity(&mut session, &dir, file, MAIN).result.is_ok());
+            let edit = parity(&mut session, &dir, file, &source);
+            assert_eq!(edit.syntax, SourceChanged, "{file}");
+            let cached = parity(&mut session, &dir, file, &source);
+            let types = if category == "invalid" { Skipped } else { Hit };
+            assert_eq!((cached.syntax, cached.types), (Hit, types), "{file}");
+            let repair = parity(&mut session, &dir, file, MAIN);
+            assert_eq!(
+                (repair.syntax, repair.types),
+                (SourceChanged, SourceChanged)
+            );
+            assert!(repair.result.is_ok());
+        }
+    }
+}
+
+#[test]
+fn open_data_and_utc_schema_edits_match_clean_plans_and_diagnostics() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let projects = [
+        ("fixtures/mobility-utc", &["main.geox"][..], "timestamp"),
         (
-            "usgs-earthquakes",
-            &["cells.geox", "daily.geox"][..],
+            "examples/usgs-earthquakes",
+            &["cells.geox", "daily.geox"],
             "latitude",
         ),
-        ("weather-real", &["main.geox"], "time"),
-        ("transit-real", &["main.geox"], "Latitude"),
-        ("boundaries-real", &["main.geox", "map.geox"], "shape"),
+        ("examples/weather-real", &["main.geox"], "time"),
+        ("examples/transit-real", &["main.geox"], "Latitude"),
+        (
+            "examples/boundaries-real",
+            &["main.geox", "map.geox"],
+            "shape",
+        ),
         // Only the right-hand dataset changes in this project.
-        ("join-real", &["main.geox", "pairs.geox"], "coordinates"),
+        (
+            "examples/join-real",
+            &["main.geox", "pairs.geox"],
+            "coordinates",
+        ),
     ];
     for (name, files, field) in projects {
-        let example = examples.join(name);
-        let dir = fresh_directory(&format!("incremental-{name}"));
+        let example = root.join(name);
+        let dir = fresh_directory(&format!("incremental-{}", name.replace('/', "-")));
         let path = dir.join("geox.toml");
         let original = fs::read_to_string(example.join("geox.toml")).unwrap();
         let edited = original.replace(&format!("{field} ="), &format!("{}x =", &field[1..]));
@@ -197,8 +237,20 @@ fn schema_policy_comments_and_manifest_errors_are_observed() {
     let first = run(MAIN).result.unwrap();
     assert!(Arc::ptr_eq(&first, &run(MAIN).result.unwrap()));
     let policy = MANIFEST.replace("10000", "20000");
+    // Swapping two fields of the same type preserves the query's visible
+    // output but changes the scan order and the binding of its field IDs.
+    let reordered = policy.replace(
+        "lon = \"Float64?\"\nlat = \"Float64?\"",
+        "lat = \"Float64?\"\nlon = \"Float64?\"",
+    );
     let schema = policy.replace("lon =", "lng =");
-    for text in [&policy, &format!("{policy}# comment"), &schema] {
+    for text in [
+        &policy,
+        &reordered,
+        &policy,
+        &format!("{policy}# comment"),
+        &schema,
+    ] {
         let mtime = fs::metadata(&path).unwrap().modified().unwrap();
         fs::write(&path, text).unwrap();
         fs::File::options()
@@ -210,6 +262,11 @@ fn schema_policy_comments_and_manifest_errors_are_observed() {
         let report = run(MAIN);
         assert_eq!((report.syntax, report.types), (Hit, ManifestChanged));
         assert_eq!(report.result.is_err(), text == &schema);
+        if text == &reordered {
+            let program = report.result.unwrap();
+            assert_eq!(program.field(program.scan[0]).name, "lat");
+            assert_ne!(program, first);
+        }
         assert_eq!(run(MAIN).types, Hit);
     }
     // An invalid or absent manifest must mask the old binding error.

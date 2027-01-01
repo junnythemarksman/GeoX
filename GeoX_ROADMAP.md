@@ -796,6 +796,12 @@ The preview gate remains open.
 
 **Gate:** fresh-machine installation plus fixture quickstart; no critical known correctness/security issue in supported scope; docs and CI match release; no unverified performance marketing claim.
 
+**Installation evidence (2027-01-01):** accepted for the owner-confirmed
+fresh Ubuntu 24.04.5 x86-64 Hyper-V guest and tested commit `6018099`, with
+the limitations in the [installation reassessment](docs/m4-clean-host.md#installation-reassessment).
+This does not close the M4 gate or establish support for a later release
+candidate or other OS/CPU profiles.
+
 ### M5 — Distributed beta (optional, demand-gated)
 
 - [ ] Collect one real failing local workload with rights to use or model it.

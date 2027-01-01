@@ -29,10 +29,22 @@ isolated core runtime both passed on retry. The input manifest digest was
 After removal, the loaded profile names and modes matched their original
 digest. The system-wide user namespace restriction stayed enabled throughout.
 
-The guest had no existing checkout, Cargo home or rustup home at the
-standard paths. Guest freshness, image provenance, VM generation and host
-version were unconfirmed. The isolation result depends on the temporary
-permission. Full logs remain on the guest.
+The project owner confirmed on 2027-01-01 that this was a newly installed
+Ubuntu Hyper-V guest. The guest had no existing checkout, Cargo home or
+rustup home at the standard paths. Image provenance, VM generation and host
+version were not independently verified. The isolation result depends on the
+temporary permission. Full logs remain on the guest.
+
+### Installation reassessment
+
+The fresh user-managed installation and fixture quickstart evidence is
+accepted for Ubuntu 24.04.5 x86-64 at commit
+`6018099b2f13263227740b4e5b76c29cc9592962`, within the documented
+trusted-local profile. The two CI jobs and persistent installation passed;
+the extra isolated check needed the temporary AppArmor profile described
+above. This does not establish installation support for other OS versions,
+architectures or a later release candidate. It is not approval of the M4
+preview as a whole.
 
 ## Fresh hosted VMs
 
@@ -93,10 +105,11 @@ dependencies and does not test downloads or a new OS installation.
 
 ## Release candidate
 
-Repeat hosted CI at the candidate commit. For independent stock Ubuntu evidence,
-start a fresh Ubuntu 24.04 x86-64 VM with no restored build or dependency
-caches. Follow [the installation guide](install-linux.md) from preparation
-through the installed quickstart, including the GEOS profile. Record the image,
-kernel, architecture, commit, tool versions, checksum result and fixture output.
-Keep any extra setup steps or failures with the record so the instructions
-can be corrected and tried again on a fresh VM.
+Repeat hosted CI at the candidate commit and compare its installation-relevant
+changes and documentation with the tested revision. If the candidate changes
+the installer, dependencies, runtime requirements or other relevant inputs,
+repeat the applicable fresh-machine installation and quickstart for each
+advertised profile. Record the image, kernel, architecture, commit, tool
+versions, checksum result and fixture output. Keep extra setup steps or
+failures with the record. The owner-confirmed fresh guest above is evidence
+for the tested revision, not proof that later builds work on a fresh host.

@@ -5,6 +5,7 @@ import hashlib
 import json
 import math
 from pathlib import Path
+import stat
 import struct
 import subprocess
 import tempfile
@@ -67,14 +68,20 @@ class Project:
         self.checks += 1
         proc = subprocess.run(
             [self.geox, command, "main.geox", *args, "--json"],
-            cwd=self.root, capture_output=True, timeout=20,
+            cwd=self.root, capture_output=True, timeout=20, umask=0,
         )
+        assert not proc.stderr, (self.checks, command)
         report = json.loads(proc.stdout)
         status = 2 if error == "GX-MANIFEST-006" else 5 if error else 0
         if proc.returncode != status or (error and report["diagnostics"][0]["code"] != error):
             raise AssertionError((self.checks, command, args, error, report))
         if error:
-            assert "run" not in report and "preview" not in report
+            assert not {"run", "preview", "counts"} & report.keys()
+        elif command == "run":
+            # A restrictive inherited umask could mask accidental public
+            # creation modes. Exercise the real writer for every format.
+            path = self.root / args[args.index("--output") + 1]
+            assert stat.S_IMODE(path.stat().st_mode) == 0o600, path.suffix
         return report
 
     def publish(self, error=None, suffix="geojson"):

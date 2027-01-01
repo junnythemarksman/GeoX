@@ -21,6 +21,7 @@ DAILY = "usgs-earthquakes/daily.geox"
 WEATHER = "weather-real/main.geox"
 TRANSIT = "transit-real/main.geox"
 AREA = "boundaries-real/main.geox"
+MAP = "boundaries-real/map.geox"
 JOIN = "join-real/main.geox"
 PAIRS = "join-real/pairs.geox"
 CLI = None
@@ -164,7 +165,8 @@ class Affected(Comparison):
         real = subprocess.run([CLI, "preview", "main.geox", "--limit", "2", "--json"],
                               cwd=self.fixtures, env={}, capture_output=True, check=True, timeout=30)
         for key, value in (("schema_version", True), ("version", 1), ("sampling", "input"),
-                           ("requested_limit", 1), ("effective_limit", 1), ("returned", True)):
+                           ("requested_limit", 1), ("effective_limit", 1), ("returned", True),
+                           ("extra", float("nan"))):
             with self.subTest(key=key):
                 report = json.loads(real.stdout)
                 section = report if key == "schema_version" else report["preview"]
@@ -269,7 +271,7 @@ class SpatialExamples(Comparison):
     options = {"spatial": True}
 
     def test_both_join_inputs_same_size_and_mtime(self):
-        self.assertEqual(SPATIAL, {TRANSIT, AREA, JOIN, PAIRS})
+        self.assertEqual(SPATIAL, {TRANSIT, AREA, MAP, JOIN, PAIRS})
         self.compare(SPATIAL, "no_previous_pass")
         self.compare(set())
         joins = {JOIN, PAIRS}
@@ -297,18 +299,65 @@ class SpatialExamples(Comparison):
                 path = self.fixtures / name
                 rows = json.loads(path.read_bytes())
                 path.write_text(json.dumps(rows[::-1]))
+                selected = {AREA, MAP} if query == AREA else {query}
                 if query == PAIRS:
-                    self.compare({query}, name, {query})
+                    self.compare(selected, name, selected)
                 else:
-                    self.compare({query}, name)
+                    self.compare(selected, name)
                     path.write_text(json.dumps([rows[1], *rows[1:]]))
-                    self.compare({query}, name, {query})
+                    self.compare(selected, name, selected)
                 path.write_text(json.dumps(rows))
-                self.compare({query}, "no_previous_pass")
+                self.compare(selected, "no_previous_pass")
+
+    def test_map_source_only_failure_retry_and_repair(self):
+        self.compare(SPATIAL, "no_previous_pass")
+        source = self.fixtures / MAP
+        original = source.read_bytes()
+        source.write_bytes(original.replace(b"area_m2", b"area_k2"))
+        self.compare({MAP}, MAP, {MAP})
+        self.compare({MAP}, "no_previous_pass", {MAP})
+        source.write_bytes(original)
+        self.compare({MAP}, "no_previous_pass")
+        self.compare(set())
+
+    def test_geojson_coordinate_order_and_independent_map_reference(self):
+        files = affected.snapshot(self.fixtures, affected.SPATIAL_CASES)
+        original = affected.invoke
+
+        def swap_axes(cli, project, action, *args, **kwargs):
+            report = original(cli, project, action, *args, **kwargs)
+            if action == "preview" and mutation == "preview":
+                report["preview"]["rows"][0]["shape"]["coordinates"][0][0][0].reverse()
+            if action == "run" and report["ok"] and args[-1].endswith(".geojson"):
+                if mutation == "schema":
+                    fields = report["run"]["output"]["schema"]
+                    next(f["geometry"] for f in fields if "geometry" in f)["axes"].reverse()
+                    return report
+                # Keep the file and manifest consistent to isolate the row check.
+                path = project / args[-1]
+                collection = json.loads(path.read_bytes())
+                geometry = collection["features"][0]["geometry"]
+                coords = geometry["coordinates"]
+                if geometry["type"] == "MultiPolygon":
+                    coords = coords[0][0][0]
+                coords.reverse()
+                data = json.dumps(collection).encode()
+                path.write_bytes(data)
+                report["run"]["output"].update(bytes=len(data), hash=affected.digest(data))
+            return report
+
+        for query, mutation, error in ((MAP, "preview", "state coordinates differ"),
+                                       (MAP, "file", "published rows"),
+                                       (TRANSIT, "file", "published rows"),
+                                       (TRANSIT, "schema", "published schema")):
+            with self.subTest(query=query, mutation=mutation):
+                with patch.object(affected, "invoke", side_effect=swap_axes):
+                    with self.assertRaisesRegex(ValueError, error):
+                        affected.exercise_example(CLI, files, query, affected.SPATIAL_CASES[query])
 
     def test_geos_dependencies_and_corrupt_parquet(self):
         self.compare(SPATIAL, "no_previous_pass")
-        required = {AREA, JOIN, PAIRS}
+        required = {AREA, MAP, JOIN, PAIRS}
         # Change the identified path without changing the installed runtime.
         alias = self.root / "geos"
         alias.symlink_to(affected.GEOS_C)
@@ -330,9 +379,9 @@ class SpatialExamples(Comparison):
         path = self.fixtures / name
         original = path.read_bytes()
         path.write_bytes(original[:-4] + b"XXXX")
-        self.compare({AREA}, name, {AREA})
+        self.compare({AREA, MAP}, name, {AREA, MAP})
         path.write_bytes(original)
-        self.compare({AREA}, "no_previous_pass")
+        self.compare({AREA, MAP}, "no_previous_pass")
 
     def test_join_binding_and_report_integrity(self):
         self.compare(SPATIAL, "no_previous_pass")
@@ -343,9 +392,17 @@ class SpatialExamples(Comparison):
         files = affected.snapshot(affected.EXAMPLES, affected.SPATIAL_CASES)
         original = affected.invoke
         for command, field, value, expected in (
+            ("check", "output", [], "checked output schema"),
+            ("plan", "ir.ir_version", 5.0, "plan version"),
+            ("plan", "requested_policy.granted", True, "policy"),
+            ("plan", "ir.nodes.0.output.0.nullable", 0, "scan schema"),
+            ("plan", "ir.nodes.2.zones_3857.schema.0.name", "coordinates", "join schema"),
             ("preview", "join_inputs.right.hash", "wrong input", "snapshots differ"),
             ("run", "join_inputs.left.hash", "wrong input", "snapshots differ"),
             ("run", "plan.semantic_hash", "wrong plan", "identity differs"),
+            ("run", "plan.operations", ["scan"], "identity differs"),
+            ("run", "version", 3, "identity differs"),
+            ("run", "input.schema", [], "published schema"),
             ("run", "input.bytes", 1, "identity differs"),
             ("run", "input.hash_basis", "original_file", "identity differs"),
             ("run", "output.bytes", 1, "identity differs"),
@@ -357,7 +414,7 @@ class SpatialExamples(Comparison):
                     target = report[action]
                     *sections, key = field.split(".")
                     for part in sections:
-                        target = target[part]
+                        target = target[int(part) if isinstance(target, list) else part]
                     target[key] = value
                 return report
 

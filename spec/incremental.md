@@ -60,9 +60,14 @@ reuse plans, worker results or grants.
 
 Run `cargo test --locked -p geox --test it incremental` for comparisons
 against clean library checks and the first-run CLI fixtures. The tests
-also check all eight programs in the five open-data examples without
-copying any datasets. Each project goes through a same-size schema edit
-and repair, including a change to the right-hand join schema. On a cache
+replace a valid buffer with each [grammar example](examples/README.md),
+check it twice and restore the original source. These checks use the
+first-run schema, so valid syntax can still give binding or type errors.
+
+The [UTC fixture](../fixtures/mobility-utc/README.md) and all eight
+programs in the five open-data examples run through static checks without
+copying any datasets. Each of these projects goes through a same-size schema
+edit and repair, including a change to the right-hand join schema. On a cache
 hit the tests lower the typed program afresh and compare the full IR and
 semantic hash or ordered diagnostics with a clean CLI plan. Release
 verification still requires the complete suites.
@@ -160,7 +165,7 @@ the source. A failed case retries even without further edits.
 
 ## Spatial open-data tests
 
-Use `--spatial` for four additional cases. Install the
+Use `--spatial` for five additional cases. Install the
 [GEOS runtime](spatial-join.md#runtime-and-verification) for the polygon
 and join cases. Choose one matrix per session. The same watch controls,
 build checks, fixture limits and retry rules apply.
@@ -173,17 +178,29 @@ python3 scripts/affected.py target/debug/geox --spatial --watch
 |---|---|---|---|---|
 | `transit-real/main.geox` | `glasgow.csv` | `expected.json` | 45 / 31 / 14 | Unspecified |
 | `boundaries-real/main.geox` | `states.parquet` | `expected.json` | 6 / 0 / 6 | Unspecified |
+| `boundaries-real/map.geox` | `states.parquet` | `expected.json` and coordinate digest | 6 / 0 / 6 | Unspecified |
 | `join-real/main.geox` | `places.csv`, `states.csv` | `expected.json` | 82 / 0 / 3 | Sorted |
 | `join-real/pairs.geox` | `places.csv`, `states.csv` | `expected-pairs.json` | 82 / 0 / 79 | Sorted |
 
-The transit case uses the CSV profile above. The boundaries case requires
-the bundled String and CRS84 MultiPolygon schema. The joins require both
-declared CSV bindings. Edits to either input or the shared `geox.toml`
-rerun both queries. Changes to a source or reference affect only that
-query. Both preview and publication must report the two sealed input
-hashes, sizes, datasets, formats, row counts (82 places and three zones)
-and combined size. The join must produce 79 pairs, with three unmatched
-places and no multiple matches.
+The transit case uses the CSV profile above. Both boundaries cases require
+the bundled String and CRS84 MultiPolygon schema. Changes to the Parquet
+file, manifest or expected areas rerun both programs. A source edit reruns
+only that program.
+
+The transit and boundary map cases publish both JSON and GeoJSON. The
+runner checks each FeatureCollection against the expected properties and
+geometries. Station points use longitude then latitude from the transit
+reference. The map preview must match the [coordinate digest](../examples/boundaries-real/README.md#run-offline)
+computed from the original rings by state. This digest is pinned in the
+runner. The published files must preserve every vertex and its order,
+even though state order is unspecified.
+
+The joins require both declared CSV bindings. Edits to either input or
+the shared `geox.toml` rerun both queries. Changes to a source or reference
+affect only that query. Both preview and publication must report the two
+sealed input hashes, sizes, datasets, formats, row counts (82 places and
+three zones) and combined size. The join must produce 79 pairs, with three
+unmatched places and no multiple matches.
 
 The worker loads GEOS dynamically. Each round also checks the pinned
 GEOS C and core library paths and the loader's dependency list for the
@@ -200,9 +217,13 @@ containing only the captured source, manifest, input files and an empty
 preview, published JSON records, counts, offline grant and plan, source,
 input and output hashes. It also checks the run manifest's input hash
 basis and the byte lengths of the input snapshot and published file.
-A second publication must fail with `GX-RUN-006` and leave the original
-file intact. The runner never reads or writes the examples' own output
-directories.
+The runner compares the ordered scan and zone fields with the manifest
+and the checked output names and types with the plan. Each publication
+must report the plan's operations, effects and full input and output
+schemas, including field order, nullability and geometry axes.
+For each format, a second publication at the same path must fail with
+`GX-RUN-006` and leave the original file intact. The runner never reads
+or writes the examples' own output directories.
 
 The comparison preserves JSON numeric types and checks exact parsed
 values, including distances and areas on the tested Linux build. Last-bit
@@ -210,12 +231,14 @@ floating-point differences on other hosts can fail these checks. For
 unspecified order, the runner compares all records as a multiset, keeping
 duplicate counts. It checks the reported ordering in every case.
 
-These checks start with the bundled data files. They do not run preparation
-or reference scripts, verify upstream snapshots, exercise GeoJSON export
+Together the open-data matrices cover all eight bundled programs. These
+checks start with the bundled data files. They do not run preparation
+or reference scripts, verify upstream snapshots, exercise GeoParquet export
 or cover the spatial edge suites. The same `scripts/test_affected.py`
 command compares all three matrices with clean rounds, including edits
 to either side of a join that preserve file size and mtime. It simulates
-GEOS identification failure while the actual runtime remains installed.
+GEOS identification failure while the actual runtime remains installed
+and checks detection of swapped coordinates in previews and GeoJSON.
 Continue running the full
 [acceptance suite](../fixtures/first-run/README.md#running-the-cases),
 [open-data suites](../scripts/test-real-examples.py) and
