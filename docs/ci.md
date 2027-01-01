@@ -11,7 +11,7 @@ kernel version when investigating a runner image change.
 
 | Job | Required checks |
 | --- | --- |
-| `test` | Rust formatting, Clippy with warnings denied, locked workspace build and full tests including incremental parity, H3 vectors and the production sandbox. Installer refusals, protocol and sealed-copy tests, first-run acceptance, benchmark harness tests, spatial and isolation probe unit tests, [evaluation tests and scripted controls](../evals/agents/README.md). |
+| `test` | Rust formatting, Clippy with warnings denied, locked workspace build and full tests including incremental parity, H3 vectors and the production sandbox. Installer refusals, protocol and sealed-copy tests, first-run acceptance, [affected-preview parity](../spec/incremental.md#first-run-preview-tests), benchmark harness tests, spatial and isolation probe unit tests, [evaluation tests and scripted controls](../evals/agents/README.md). |
 | `install` | Fresh [release installation](install-linux.md) with GEOS, bundled skill and offline docs, CSV and Parquet quickstart, installed JSON schemas and sample reports. [UTC](../fixtures/mobility-utc/README.md) and [spatial](../fixtures/spatial-alpha/README.md) conformance against the installed pair, including PROJ, GEOS, vector formats, joins and polygon area. |
 
 ## Repeat on a prepared host

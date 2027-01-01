@@ -75,7 +75,7 @@ without requiring the source checkout.
 )
 ```
 
-The installed `share/geox` directory contains `versions.json`, the Rust
+The installed `share/geox` directory contains `LICENSE`, `versions.json`, the Rust
 toolchain pin and Cargo lockfile, skill, contracts, schemas and synthetic
 fixtures. Source references in those documents may point back to the checkout.
 The local checksums help detect accidental changes. They do not authenticate

@@ -1,4 +1,6 @@
-# Incremental static checks
+# Incremental checks and affected tests
+
+## Static checks
 
 Rust callers can keep one `geox::incremental::Session` per project and trust
 boundary. The caller supplies a diagnostic filename and an immutable buffer
@@ -59,3 +61,68 @@ reuse plans, worker results or grants.
 Run `cargo test --locked -p geox --test it incremental` for comparisons
 against clean library checks and the first-run CLI fixtures. Release
 verification still requires the complete suites.
+
+## First-run preview tests
+
+For a local editing loop on a prepared Linux x86-64 host, use Python 3.11+
+and the [matching build](../README.md#run-the-example) from a trusted checkout.
+
+```sh
+python3 scripts/affected.py target/debug/geox --watch
+```
+
+The [runner](../scripts/affected.py) executes the first round immediately.
+Edit a fixture between rounds, then press **Enter** to check again. Send
+EOF to exit with the last round's status (0 for success, 1 for failure).
+Without `--watch` it runs once. Add `--no-cache` to rerun every case every
+round. Each line of stdout is one JSON report. Inspect `ok` and each
+dataset's `ran`, `reasons` and `ok` under `cases`. A skipped case passed
+in the preceding round with identical dependencies. Failures always retry.
+If the runner cannot read a fixture or resolve the CLI, the round reports
+`ok: false` and a top-level `error`, clears earlier passes and leaves
+watch mode ready for another round.
+
+The eight cases use [first-run](../fixtures/first-run/README.md) synthetic
+data. Five check complete ordered preview rows, counts, sampling, display
+limits and denial of writes and network access.
+Three require a duplicate-header or invalid-coordinate diagnostic without
+results. Each selected case checks the input binding, then runs the CLI
+with an empty environment in a new temporary project containing the exact
+source and input snapshots and a manifest rebound to that input. Keep the
+template's `path = "pings.csv"` and `format = "csv"` lines. The script
+ignores `GEOX_WORKER` and uses the worker beside the resolved CLI.
+
+| Change | Cases rerun |
+|---|---|
+| One CSV or Parquet file | That dataset |
+| Expected JSON | All datasets using those expected rows |
+| `main.geox` or `geox.toml`, including schema and policy | All eight |
+| CLI, worker, resolved libraries or build pins | All eight |
+| Missing previous pass, including after failure | That case |
+
+Each round reads the fixture bytes afresh. A missing file, symbolic link,
+non-regular file or fixture over 1 MiB fails the round and clears selection
+state. For the CLI, worker, loader and its listed libraries (including
+DuckDB), runner, Cargo lockfile, Rust toolchain pin and DuckDB setup script,
+the runner compares paths, resolved targets, file modes and SHA-256 digests.
+If the CLI resolves but build identification fails, the runner tries every
+case and retains no passes (`unknown_build`). It does the same if the source
+contains `spatial_join` (even in a comment) or the TOML parser cannot
+confirm a single `pings` dataset with only `Float64` or `Float64?` fields
+(`outside_first_run`). This excludes polygon types even when spelled with
+TOML escapes. There is no disk cache. The process keeps at most one round
+of passing dependency snapshots and never serves cached records or reuses
+permissions.
+
+Keep the host, permissions, resource limits and tool installation stable
+during each round. Rebuild both binaries before testing compiler changes.
+Restart after changing the runner, Python environment or host configuration.
+Selection cannot detect a stale build, transient resource failures or every
+change in host behavior.
+
+Run `python3 scripts/test_affected.py target/debug/geox` to compare selected
+rounds with clean executions, including edits preserving size and mtime,
+broken expectations, retries, repairs and invalidation of shared inputs.
+Coverage is limited to this preview matrix. Continue running the full
+[acceptance suite](../fixtures/first-run/README.md#running-the-cases) and
+[CI jobs](../docs/ci.md) independently for release verification.

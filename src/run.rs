@@ -872,6 +872,20 @@ fn call_worker(
     serde_json::from_slice(&bytes).map_err(|_| broken("sent a reply that is not valid"))
 }
 
+/// Thread creation can fail under host resource limits. Propagate the error
+/// so call_worker still kills and waits for the child, closing both pipes.
+fn spawn_pipe_thread(role: &str, task: impl FnOnce() + Send + 'static) -> Result<(), Diagnostic> {
+    thread::Builder::new()
+        .spawn(task)
+        .map(drop)
+        .map_err(|error| {
+            Diagnostic::error(
+                Code::RunFailed,
+                format!("Cannot start the worker {role} thread: {}.", error.kind()),
+            )
+        })
+}
+
 /// Exchanges the job for the bytes of the reply and waits for a clean exit.
 fn converse(
     child: &mut Child,
@@ -888,18 +902,18 @@ fn converse(
     };
     // Each pipe has its own thread so neither side waits on the other.
     // On timeout the parent kills the worker, closing the peer endpoints.
-    thread::spawn(move || {
+    spawn_pipe_thread("job writer", move || {
         // A worker that stops reading shows its reason in its reply or status.
         let _ = stdin.write_all(&serialized);
-    });
+    })?;
     let max_reply = budget.reply_bytes;
     let (sender, receiver) = mpsc::channel();
-    thread::spawn(move || {
+    spawn_pipe_thread("reply reader", move || {
         let mut bytes = Vec::new();
         let read = stdout.take(max_reply + 1).read_to_end(&mut bytes);
         // The receiver is gone after a timeout.
         let _ = sender.send(read.map(|_| bytes));
-    });
+    })?;
 
     let timed_out = || Diagnostic {
         expected: Some(json!({"timeout_ms": timeout.as_millis() as u64})),

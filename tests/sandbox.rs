@@ -204,6 +204,41 @@ fn the_launcher_keeps_tighter_operator_limits() {
 }
 
 #[test]
+fn a_larger_manifest_limit_cannot_raise_the_run_or_preview_input_cap() {
+    let root = fixture("sandbox-input-caps");
+    let manifest = root.join("geox.toml");
+    let template = fs::read_to_string(&manifest).unwrap();
+    fs::write(&manifest, template.replace("10485760", "1073741824")).unwrap();
+    for (args, cap) in [
+        (["preview", "main.geox", "--limit", "1"], 64_u64 << 20),
+        (
+            ["run", "main.geox", "--output", "out/result.json"],
+            256 << 20,
+        ),
+    ] {
+        // A sparse file lets us check both limits without reading the data.
+        File::create(root.join("pings.csv"))
+            .unwrap()
+            .set_len(cap + 1)
+            .unwrap();
+        let watch = watch_input(&root);
+        let output = cli(&root, &args).output().unwrap();
+        let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+        let diagnostic = &report["diagnostics"][0];
+        assert_eq!(output.status.code(), Some(6), "{report}");
+        assert_eq!(diagnostic["code"], "GX-POLICY-002");
+        assert_eq!(diagnostic["expected"]["max_input_bytes"], cap);
+        assert_eq!(diagnostic["actual"]["bytes"], cap + 1);
+        assert!(!input_read(&watch, 0));
+        assert!(output.stderr.is_empty());
+        for field in ["preview", "run", "counts"] {
+            assert!(report.get(field).is_none());
+        }
+        assert_eq!(fs::read_dir(root.join("out")).unwrap().count(), 0);
+    }
+}
+
+#[test]
 fn snapshot_size_is_inclusive_and_timeout_suppresses_the_result() {
     let root = fixture("sandbox-boundaries");
     let manifest = root.join("geox.toml");

@@ -8,20 +8,26 @@ defines the M4 gate.
 ## Work in progress
 
 - [Incremental static checks](../spec/incremental.md) provide a bounded,
-  process-local Rust API with parity fixtures. The CLI remains uncached.
-  Affected runtime-test selection and release-wide parity remain open.
+  process-local Rust API with parity fixtures. An affected-test runner now
+  selects among eight first-run preview cases and is compared with clean
+  runs. The CLI remains uncached. Broader test selection and release-wide
+  parity remain open.
 - The [Linux installation workflow](install-linux.md) builds matching CLI and
   worker binaries into a new fixed prefix. Local smoke tests check the
   installed skill text and version pins, offline H3 docs, CSV and Parquet
   quickstart, missing-library handling and an optional GEOS join.
 - The [agent evaluation harness](../evals/agents/README.md) has seven tasks,
   scripted controls and [raw local grading measurements](../evals/agents/smoke.json).
-  Five first answers and all seven final answers passed. The controls include
-  a deliberate silent error and a rejected program. Held-out model trials
-  and comparative evaluations remain open.
+  Five first answers and all seven final answers passed in scripted controls.
+  Two exploratory one-task model pilots separately produced a syntax rejection
+  and a successful clarification. A complete held-out trial and comparative
+  evaluations remain open.
 - A [security and privacy review](m4-security-review.md) records the local
-  trust boundaries and targeted regression evidence. Independent review
-  and the responsible owners' release decisions remain open.
+  trust boundaries. Further [denial, privacy and resource checks](m4-adversarial-review.md)
+  removed error text from worker failure replies and fixed failure to handle
+  thread creation errors.
+  Whole-job resource testing and the responsible owners' release decisions
+  remain open.
 - The [rights and history review](m4-rights-review.md) documents the local
   dependency inventory, a history scan and outstanding owner decisions. It
   does not establish license clearance or availability of the project name.
@@ -30,8 +36,19 @@ defines the M4 gate.
   332 Rust tests, formatting, Clippy, first-run and protocol checks, and
   scripted evaluation controls. The install suite exercised the release
   installation, UTC, vector, join and polygon-area fixtures. The
-  [hosted workflow](../.github/workflows/ci.yml), dependency downloads and
-  clean-machine setup still need verification on the candidate revision.
+  [hosted workflow](../.github/workflows/ci.yml) also passed both jobs and
+  dependency bootstrap for commit `51163c47e80cd263b77a7df8066fd2fb6016e33d`
+  in [run 53112955626](https://github.com/junnythemarksman/GeoX/actions/runs/53112955626).
+  Each standard Ubuntu job used a fresh GitHub-hosted runner image. This is
+  fresh-VM evidence for that commit on a preconfigured image, not a stock
+  user-managed host. Later changes require their own hosted verification.
+
+On the current working tree, both Linux CI suites also passed locally after
+the additional changes: 336 Rust tests, seven affected-preview parity tests,
+13 evaluator tests, first-run acceptance and the installed UTC, vector,
+join and area checks. Its Rust source aggregate, computed as described below,
+was `cbfe664e7c5b331125ff051a24a310e648cb53266b2a6c35b6b34e3d28866464`.
+The current changes are not part of the earlier hosted run.
 
 The Rust source aggregate used for the integrated runs was
 `a3cd356299243af1854889952c79b818c3742937e14ef8b84c4d9ee5d51f0f97`:
@@ -53,8 +70,9 @@ Preview approval requires evidence for each item below.
   measurements from actual trials.
 - Threat-model, privacy and denied-capability reviews, including red-team
   inputs within the supported scope.
-- Ownership, name, namespace, license, dependency, data and public-history
-  checks. Apache-2.0 remains a proposal. The project has no granted license.
+- Ownership, name, namespace, dependency, data and public-history checks.
+  The owner selected Apache-2.0; [LICENSE](../LICENSE) and package metadata
+  record that decision. Third-party rights and notices remain to be reviewed.
 - No critical known correctness or security issue in the supported scope,
   and no unsupported performance claims.
 

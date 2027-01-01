@@ -6,7 +6,7 @@
           "silent_wrong"
         ],
         "ok": false,
-        "grading_ns": 103871883,
+        "grading_ns": 107872492,
         "elapsed_ms": null,
         "tool_calls": null,
         "input_tokens": null,
@@ -17,7 +17,7 @@
           "pass"
         ],
         "ok": true,
-        "grading_ns": 103998178,
+        "grading_ns": 103801412,
         "elapsed_ms": null,
         "tool_calls": null,
         "input_tokens": null,
@@ -29,10 +29,12 @@
         "cases": [
           "pass",
           "pass",
+          "pass",
+          "pass",
           "pass"
         ],
         "ok": true,
-        "grading_ns": 281699889,
+        "grading_ns": 456672334,
         "elapsed_ms": null,
         "tool_calls": null,
         "input_tokens": null,
@@ -45,7 +47,7 @@
           "rejected"
         ],
         "ok": false,
-        "grading_ns": 3258845,
+        "grading_ns": 3194791,
         "elapsed_ms": null,
         "tool_calls": null,
         "input_tokens": null,
@@ -56,7 +58,7 @@
           "pass"
         ],
         "ok": true,
-        "grading_ns": 91066719,
+        "grading_ns": 91392504,
         "elapsed_ms": null,
         "tool_calls": null,
         "input_tokens": null,
@@ -69,7 +71,7 @@
           "pass"
         ],
         "ok": true,
-        "grading_ns": 97273396,
+        "grading_ns": 94477191,
         "elapsed_ms": null,
         "tool_calls": null,
         "input_tokens": null,
@@ -82,7 +84,7 @@
           "pass"
         ],
         "ok": true,
-        "grading_ns": 225986413,
+        "grading_ns": 220852011,
         "elapsed_ms": null,
         "tool_calls": null,
         "input_tokens": null,
@@ -95,7 +97,7 @@
           "pass"
         ],
         "ok": true,
-        "grading_ns": 4955,
+        "grading_ns": 5472,
         "elapsed_ms": null,
         "tool_calls": null,
         "input_tokens": null,
@@ -108,7 +110,7 @@
           "pass"
         ],
         "ok": true,
-        "grading_ns": 2121,
+        "grading_ns": 2330,
         "elapsed_ms": null,
         "tool_calls": null,
         "input_tokens": null,
@@ -117,20 +119,46 @@
     ]
   },
   "denominator": 7,
+  "missing": 0,
+  "attempts": 9,
+  "repairs": 2,
   "inconclusive_attempts": 0,
   "first_correct": 5,
   "final_correct": 7,
-  "missing": 0,
   "silent_wrong_attempts": 1,
-  "version": 1,
+  "executable": {
+    "denominator": 5,
+    "missing": 0,
+    "attempts": 7,
+    "repairs": 2,
+    "inconclusive_attempts": 0,
+    "first_correct": 3,
+    "final_correct": 5,
+    "silent_wrong_attempts": 1
+  },
+  "decisions": {
+    "denominator": 2,
+    "missing": 0,
+    "attempts": 2,
+    "repairs": 0,
+    "inconclusive_attempts": 0,
+    "first_correct": 2,
+    "final_correct": 2,
+    "silent_wrong_attempts": 0
+  },
+  "version": 2,
   "kind": "scripted_control",
+  "prompt_version": 1,
+  "cases_sha256": "f26ae30511d4565698b83947e159e5791415215636477146556f3f8a3314deed",
+  "checked_prepared_trial": false,
   "sha256": {
-    "geox": "b128fc51a172b470087801183bc3037f11654279ac14dd6c0ee51dc7e5377156",
-    "geox-worker": "1993f0f5addfbbff0af88047f5e3e46153f216e66a97cd7b7aa03563906f7613",
+    "geox": "82d5dbb4aa58905ed8a42610d8593675cee85a8da58bdf33531709ac3e539b21",
+    "geox-worker": "b90010c17f8dc6f425f10a9650cc95c49a64d2906b4bb753e7b7638250f01ca5",
     "prompts.json": "22b7979390aa38fed7f04a4c1c2eaa6264b73b29dc9ed994978aebd0f2bc7b30",
     "h3-reference.json": "bc0214e8231f8b9c65286007019c8581c7e4958e3c92b2a4427ccd98b3561ff0",
-    "corpus.py": "8a9f6397bca4d7c93412687b5fd25b2befb59659ef8b9e27a00a67753aecdcbb",
-    "score.py": "6e237caca7a824cad648e31fb4e445b541346173343a4bc2a476f27ad5b5723b",
+    "corpus.py": "36697712654fcb1efa0b6f44be6603e678c95ef1b0adadbcf4174c2510ccd864",
+    "trial.py": "4a7484751fe563973a8e48cdfaeea1be6e5c9567eec89921d9d695428d073a06",
+    "score.py": "82cc6c53e40f75fb4d689a154b9b7b01698feaee45c6b31e6e81889b4b2225ac",
     "controls.py": "688a412c6588e8cb0b1225b19e90b4caa540df9c85c4115ff01e3a1ed3c21977"
   },
   "seed_sha256": "66687aadf862bd776c8fc18b8e9f8e20089714856ee233b3902a591d0d5f2925",

@@ -11,6 +11,7 @@ import time
 from pathlib import Path
 
 import corpus
+import trial
 
 METRICS = ("elapsed_ms", "tool_calls", "input_tokens", "output_tokens")
 # Only these errors can be attributed to an answer on our fixed fixtures.
@@ -52,35 +53,58 @@ def verdict(status, response, expected, ordered):
         return "cli_error"
 
 
+def valid_counts(counts):
+    def counts_ok(record, keys):
+        return all(type(record[k]) is int and record[k] >= 0 for k in keys)
+
+    if (not counts_ok(counts, ("input", "filtered", "invalid", "processed", "groups", "output"))
+            or counts["invalid"] or counts["input"] != counts["processed"] + counts["filtered"]):
+        return False
+    maximum = counts["processed"]
+    if "join" in counts:
+        join = counts["join"]
+        if (not counts_ok(join, ("left", "matched", "unmatched", "multi_match", "pairs"))
+                or join["left"] != maximum or join["matched"] + join["unmatched"] != maximum
+                or join["multi_match"] > join["matched"]
+                or join["pairs"] < join["matched"] + join["multi_match"]):
+            return False
+        maximum = join["pairs"]
+    return counts["output"] <= counts["groups"] <= maximum
+
+
 def check_report(status, response, expected, ordered):
     diagnostics = response["diagnostics"]
     if (type(response["schema_version"]) is not int or response["schema_version"] != 1
             or response["ok"] is not (status == 0) or type(diagnostics) is not list
-            or any(d["severity"] not in ("error", "warning") for d in diagnostics)):
+            or any(d["severity"] not in ("error", "warning") or type(d["code"]) is not str
+                   for d in diagnostics)):
         return "cli_error"
     errors = [d["code"] for d in diagnostics if d["severity"] == "error"]
     if status:
-        if "preview" in response or not errors:
+        if any(k in response for k in ("preview", "counts", "run")) or not errors:
             return "cli_error"
         if status == 6 and errors == ["GX-RUN-004"]:
             return "timeout"
         if not set(errors) <= REJECTIONS.get(status, set()):
             return "cli_error"
         if expected is None and len(diagnostics) == 1 and errors == ["GX-DATA-001"]:
-            return "pass"
+            return "pass" if diagnostics[0]["phase"] == "input" else "cli_error"
         return "rejected"
     preview = response["preview"]
     rows = preview["rows"]
     output = preview["counts"]["output"]
-    if (errors or preview["version"] != 2 or preview["input_sampled"] is not False
+    if (errors or type(preview["version"]) is not int or preview["version"] != 2
+            or preview["input_sampled"] is not False or preview["sampling"] != "output_prefix"
             or preview["policy"]["write"] is not False or preview["policy"]["network"] is not False
+            or any(type(preview[k]) is not int or preview[k] != 100
+                   for k in ("requested_limit", "effective_limit"))
+            or not valid_counts(preview["counts"])
             or type(preview["ordered"]) is not bool or type(rows) is not list
             or any(type(r) is not dict for r in rows)
             or type(preview["returned"]) is not int or preview["returned"] != len(rows)
-            or type(output) is not int or output < len(rows)
-            or preview["partial"] is not (output > len(rows))):
+            or len(rows) != output or output > 100 or preview["partial"] is not False):
         return "cli_error"
-    if expected is None or preview["partial"] or ordered and not preview["ordered"]:
+    if expected is None or ordered and not preview["ordered"]:
         return "silent_wrong"
 
     def canonical(rows):
@@ -121,32 +145,37 @@ def evaluate(cli, key, answer, seed):
     return outcomes
 
 
+def summary(tasks):
+    attempts = [a for entries in tasks.values() for a in entries]
+    inconclusive = sum(a["ok"] is None for a in attempts)
+    return dict(
+        denominator=len(tasks), missing=sum(not a for a in tasks.values()),
+        attempts=len(attempts), repairs=sum(len(a) - 1 for a in tasks.values() if a),
+        inconclusive_attempts=inconclusive,
+        first_correct=None if inconclusive else sum(bool(a and a[0]["ok"]) for a in tasks.values()),
+        final_correct=None if inconclusive else sum(bool(a and a[-1]["ok"]) for a in tasks.values()),
+        silent_wrong_attempts=sum("silent_wrong" in a["cases"] for a in attempts),
+    )
+
+
 def score(cli, capture, seed):
     validate(capture)
     tasks = {}
-    inconclusive = 0
     for key in corpus.TASKS:
         attempts = []
         for item in capture[key]:
             started = time.perf_counter_ns()
             results = evaluate(cli, key, item["answer"], seed)
             ungraded = any(r in ("cli_error", "timeout") for r in results)
-            inconclusive += ungraded
             attempts.append(dict(
                 cases=results, ok=None if ungraded else all(r == "pass" for r in results),
                 grading_ns=time.perf_counter_ns() - started,
                 **{k: item[k] for k in METRICS},
             ))
         tasks[key] = attempts
-    return dict(
-        tasks=tasks, denominator=len(tasks),
-        inconclusive_attempts=inconclusive,
-        first_correct=None if inconclusive else sum(bool(a and a[0]["ok"]) for a in tasks.values()),
-        final_correct=None if inconclusive else sum(bool(a and a[-1]["ok"]) for a in tasks.values()),
-        missing=sum(not a for a in tasks.values()),
-        silent_wrong_attempts=sum("silent_wrong" in a["cases"]
-                                  for entries in tasks.values() for a in entries),
-    )
+    return dict(tasks=tasks, **summary(tasks),
+                executable=summary({k: a for k, a in tasks.items() if k not in corpus.DECISIONS}),
+                decisions=summary({k: tasks[k] for k in corpus.DECISIONS}))
 
 
 def unique(pairs):
@@ -162,16 +191,20 @@ def main():
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--smoke", action="store_true")
     mode.add_argument("--capture", type=Path)
+    mode.add_argument("--trial", type=Path, help="directory prepared by trial.py")
     parser.add_argument("--seed", type=Path)
     args = parser.parse_args()
     if bool(args.seed) != bool(args.capture):
         parser.error("use --seed only with --capture and always supply both")
+    if args.trial:
+        args.seed = args.trial / "seed"
+        args.capture = args.trial / "replies.json"
     cli = args.cli.resolve()
     worker = cli.with_name("geox-worker")
     if not cli.is_file() or not worker.is_file():
         parser.error("expected a matching CLI and geox-worker in the same directory")
     files = [cli, worker, corpus.PROMPTS, corpus.VECTORS,
-             Path(corpus.__file__), Path(__file__)]
+             Path(corpus.__file__), Path(trial.__file__), Path(__file__)]
     if args.smoke:
         import controls
         files.append(Path(controls.__file__))
@@ -186,11 +219,16 @@ def main():
         if len(seed) != 32 or len(raw) > 1024 * 1024:
             parser.error("use a 32-byte seed and at most 1 MiB of capture data")
         capture = json.loads(raw, object_pairs_hook=unique)
+    cases = trial.commitment(seed)
+    if args.trial:
+        trial.verify(args.trial, cases)
     report = score(cli, capture, seed)
     if args.capture:
         report["capture_sha256"] = hashlib.sha256(raw).hexdigest()
     report.update(
-        version=1, kind="scripted_control" if args.smoke else "captured_replies",
+        version=2, kind="scripted_control" if args.smoke else "captured_replies",
+        prompt_version=corpus.PUBLIC["version"], cases_sha256=cases,
+        checked_prepared_trial=bool(args.trial),
         sha256={f.name: digest(f) for f in files}, seed_sha256=hashlib.sha256(seed).hexdigest(),
         python=platform.python_version(), system=platform.system(), machine=platform.machine(),
         versions=json.loads(subprocess.check_output([cli, "--version", "--json"]))["versions"],

@@ -5,11 +5,16 @@ Git history through `c45a760c1c6c2d561ec5fe164dfe8bc95587349a` and the
 working tree's dependency inventory. The tree contains uncommitted changes.
 There is no immutable preview candidate or clearance decision.
 
+The owner subsequently selected Apache-2.0 for GeoX. The root
+[LICENSE](../LICENSE) and package metadata now record that decision. The
+remaining ownership, third-party rights, naming and release reviews still apply;
+the inventory and history observations below describe the earlier review.
+
 ## Decisions still needed
 
 | Owner | Evidence and action before publication |
 | --- | --- |
-| Project owner and counsel | Both [CLI](../Cargo.toml) and [worker](../worker/Cargo.toml) manifests disable publishing and declare no license. There is no root license file. One distinct author email and zero `Signed-off-by` trailers in the local history establish no chain of title. Confirm authorship, employer and contributor permissions, imports and generated material across code, specs, docs, skills and examples. Record the approved scope and license, then add its text, notices, package metadata and contribution terms. Apache-2.0 remains a proposal. |
+| Project owner and counsel | The owner selected Apache-2.0; both [CLI](../Cargo.toml) and [worker](../worker/Cargo.toml) record it and still disable publishing. One distinct author email and zero `Signed-off-by` trailers in the earlier local history establish no chain of title. Confirm authorship, employer and contributor permissions, imports and generated material across code, specs, docs, skills and examples. Review notices and contribution terms. |
 | Naming owner | The [roadmap](../GeoX_ROADMAP.md) flags an independent identity at `geox.dev`. No external availability or trademark checks were performed here. Check relevant jurisdictions, domains, GitHub organization and repository, target registries including crates.io, both executable names and the `.geox` association. Record dated results and control of the chosen namespaces. Resolve conflicts and document any migration before tagging. |
 | Data owner | Trace [first-run](../fixtures/first-run/README.md) CSV and Parquet files, [UTC](../fixtures/mobility-utc/README.md) events, [spatial vectors](../fixtures/spatial-alpha/README.md) including H3 C reference output, benchmark results and evaluation samples to generators or permitted sources. Confirm redistribution and attribution per asset. Keep private trials, seeds, raw captures and identifying machine details out of public artifacts. |
 | Data and release owners | The [vector contract](../spec/vector.md) traces the two [embedded CRS definitions](../worker/src/input/crs/) to PROJ 9.4.0. Review the underlying EPSG and OGC data terms, attribution and permitted reuse in source, executables and emitted GeoParquet metadata. |

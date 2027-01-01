@@ -17,7 +17,7 @@ M4 preview preparation is in progress; its release gate remains open. The
 checks. A [private Linux installation workflow](docs/install-linux.md) is
 available for a prepared host; a fresh-machine release test is still needed.
 
-GeoX is a working name that has not been cleared. The language, types and commands can change. Apache-2.0 is the proposed license. No license has been granted, and there is no LICENSE file.
+GeoX is a working name that has not been cleared. The language, types and commands can change. The project is licensed under [Apache-2.0](LICENSE); third-party dependency, data and distribution rights remain under review.
 
 ## Example
 

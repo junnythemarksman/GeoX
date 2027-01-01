@@ -436,6 +436,83 @@ fn a_worker_is_ended_at_the_timeout() {
 }
 
 #[test]
+fn pipe_thread_creation_failure_returns_a_diagnostic_without_results() {
+    use std::os::unix::process::CommandExt;
+    use std::process::Stdio;
+
+    let project = Project::new("run-pipe-thread");
+    // Keep the writer occupied if it starts. This worker stops reading
+    // after 256 bytes and the job exceeds the pipe capacity.
+    let worker = worker(&project.directory, "blocked\n");
+    fs::write(
+        project.root.join("main.geox"),
+        format!("from pings |> derive note = \"{}\"", "x".repeat(1_000_000)),
+    )
+    .unwrap();
+    for (args, stack_mib, role) in [
+        (
+            ["run", "main.geox", "--output", "out/new.json"],
+            256,
+            "job writer",
+        ),
+        (["preview", "main.geox", "--limit", "1"], 80, "reply reader"),
+    ] {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_geox"));
+        command
+            .args(args)
+            .arg("--json")
+            .env("GEOX_WORKER", &worker)
+            .current_dir(&project.root)
+            // The worker inherits the CLI's private process group.
+            .process_group(0)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            // In this CLI only, allow zero or one new thread stacks.
+            .env("RUST_MIN_STACK", (stack_mib << 20).to_string());
+        // SAFETY: setrlimit only reads the initialized limit in this child.
+        unsafe {
+            command.pre_exec(|| {
+                let limit = libc::rlimit {
+                    rlim_cur: 128 << 20,
+                    rlim_max: 128 << 20,
+                };
+                if libc::setrlimit(libc::RLIMIT_AS, &limit) != 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
+        let started = Instant::now();
+        let cli = command.spawn().unwrap();
+        let group = cli.id() as libc::pid_t;
+        let output = cli.wait_with_output().unwrap();
+        // The worker sleeps for 15 seconds if left to exit on its own.
+        assert!(started.elapsed() < Duration::from_secs(5), "{role}");
+        // SAFETY: signal zero checks group existence without sending a signal.
+        assert_eq!(unsafe { libc::killpg(group, 0) }, -1, "{role}");
+        assert_eq!(
+            std::io::Error::last_os_error().raw_os_error(),
+            Some(libc::ESRCH)
+        );
+        assert_eq!(output.status.code(), Some(5), "{output:?}");
+        assert!(output.stderr.is_empty());
+        let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(report["diagnostics"][0]["code"], "GX-RUN-001");
+        assert!(
+            report["diagnostics"][0]["message"]
+                .as_str()
+                .unwrap()
+                .contains(role),
+            "{report}"
+        );
+        for key in ["counts", "preview", "run"] {
+            assert!(report.get(key).is_none());
+        }
+        project.assert_untouched();
+    }
+}
+
+#[test]
 fn an_endless_reply_is_cut_off() {
     let project = Project::new("run-endless");
     let error = project.fails("endless\n", "GX-RUN-004");

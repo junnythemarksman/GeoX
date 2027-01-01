@@ -1,14 +1,42 @@
-# GeoX agent evaluation v1
+# GeoX agent evaluation
 
-[Public prompts](prompts.json) cover five executable tasks and two decisions.
-**No model trials or comparative benchmarks have run.** [Raw measurements](smoke.json)
-come from scripted controls on Linux x86-64 with a local debug build. The nine
+[Public prompts v1](prompts.json) cover five executable tasks and two decisions.
+Two exploratory model replies were graded separately. A full held-out trial
+and comparative benchmarks remain open.
+
+## One-task pilots
+
+On 2027-01-01 two fresh sessions of `gpt-6.3-astra` at high reasoning
+effort each received a single task with no feedback or repairs.
+
+- The [lengths pilot](pilot.json) used the complete task with shortened
+  shared instructions omitting sorting, CRS and authorization conditions.
+  The reply used an invalid pipeline separator and was rejected. A separate
+  static check exited 2 with two `GX-PARSE-001` diagnostics.
+- The [maps pilot](pilot-maps.json) used the exact shared instructions and
+  complete task. The reply matched the clarification token. This decision
+  required only a string comparison. It tests neither execution nor
+  authorization enforcement.
+
+**Six tasks were unattempted in each pilot.** The full-corpus denominator
+in each report preserves those missing tasks. Neither pilot estimates overall
+model performance. Both sessions were instructed to use no tools. Isolation
+and tool use were not independently verified. Latency, tool counts and token
+counts were unavailable. The evaluator sampled separate private seeds after
+collecting the answers and graded with `--capture` and `--seed`. The decision
+label is public and independent of the seed. Prompt and case digests identify
+the evaluator corpus. The shortened prompt has no separate digest. Seeds
+and captures were ephemeral, so these pilots cannot be replayed from the
+reports.
+
+## Reproduce the controls
+
+[Raw control measurements](smoke.json) come from scripted controls on Linux
+x86-64 with a local debug build. The nine
 attempts include two deliberate errors. A valid program indexes directly at
 the coarser H3 resolution and silently gives different group counts. Another
 references an unknown field. The seven final controls pass. Timing measures
 only local grading. Decision timings measure string comparisons.
-
-## Reproduce the controls
 
 From the repository root, use Python 3.11+ and a [matching CLI and worker](../../README.md#run-the-example)
 with the [GEOS join prerequisites](../../spec/spatial-join.md#runtime-and-verification).
@@ -28,19 +56,25 @@ can differ. Record the Python version for exact random sampling replay.
    directory and a fresh seed before collecting replies.
 
    ```sh
-   trial=$(mktemp -d)
-   head -c 32 /dev/urandom > "$trial/seed"
+   trial="$(mktemp -d)/trial"
+   python3 -B evals/agents/trial.py "$trial"
    ```
 
-2. Give a fresh session only the shared instructions and one task object
-   from `prompts.json`, with the agreed tool access. Keep the evaluator,
+   The command refuses an existing directory. It writes a random 32-byte
+   seed, an empty capture, one packet per task and `cases.sha256`, a digest
+   covering the seed, packets, ordering requirements, generated file bytes
+   and independent expected answers. Record that digest in the private
+   trial log before collecting replies. The local check detects drift.
+   It cannot establish when the files were created or who could see them.
+2. Give a fresh session only the contents of one file from `$trial/packets`,
+   with the agreed tool access. Keep the evaluator,
    checkout, fixtures, controls, seed and reports inaccessible. The operator
    can supply a static project for checking with `corpus.manifest(task)`.
    Permit no network, data access or publication. Supply equivalent offline
    docs and feedback across arms. Capture the first answer and up to two
    revisions based on static diagnostics. Never give hidden feedback during
    repairs or discard failed trials.
-3. A trusted collector saves `$trial/replies.json` as one JSON object keyed
+3. A trusted collector fills `$trial/replies.json` as one JSON object keyed
    by every task ID. Each value is an ordered array of zero to three attempt
    objects. Use an empty array for a missing reply. Each object has exactly
    these fields. The example illustrates the format with a blank reply.
@@ -58,10 +92,14 @@ can differ. Record the Python version for exact random sampling replay.
 
    ```sh
    python3 -B evals/agents/score.py target/debug/geox \
-     --seed "$trial/seed" --capture "$trial/replies.json" > "$trial/report.json"
+     --trial "$trial" > "$trial/report.json"
    ```
 
-   Keep the same private seed for paired comparisons. Reports include a seed
+   Grading checks every packet and recomputes the case digest before
+   evaluating answers. Compare `cases_sha256` to the private log. The older
+   `--seed FILE --capture FILE` mode skips that check and reports
+   `checked_prepared_trial: false`. Keep the same private seed for paired
+   comparisons. Version 2 reports include a seed
    digest, a SHA-256 digest of the exact capture bytes, hashes of the grading
    inputs and binaries, outcomes and metrics. They omit source, expected rows,
    raw CLI diagnostics and paths. Retain the seed and frozen capture privately
@@ -83,15 +121,17 @@ does not isolate hostile clients. Captures are limited to 1 MiB.
 The scorer checks complete rows with exact types and multiplicities. It checks
 order where requested. The [H3 C vectors](../../fixtures/spatial-alpha/h3-reference.c)
 supply independent cell and parent IDs. The strict case must also reject
-invalid latitude and longitude separately with GX-DATA-001. Integer centimetres
-test a metre threshold. Integer division supplies UTC windows across midnight.
-Equatorial points inside, outside and on a shared edge have hand-derived
+each end of both coordinate ranges separately with GX-DATA-001. Integer
+centimetres test a metre threshold, repeated distances and values above
+2^53. Integer division supplies UTC windows across midnight and leap day.
+Points near the equator inside, outside and on a shared edge have hand-derived
 multiplicities for two adjacent projected rectangles and a duplicate zone.
 Decision matches check only the requested token. They provide no evidence
 about real actions or enforcement.
 
 First and final correctness use all seven tasks, including missing replies.
-Final uses the last submitted answer. A successful preview with an incorrect
+The executable and decision summaries also track submitted attempts and
+repairs separately. Final uses the last submitted answer. A successful preview with an incorrect
 result counts as silent wrong once per attempt. The scorer checks status,
 diagnostics, preview policy, completeness and row counts before comparing
 answers. Worker failures, unexpected diagnostics and inconsistent reports

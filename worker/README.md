@@ -62,7 +62,13 @@ The compiler numbers literal values in typed IR order. The SQL for the result, i
 
 Each count statement ends at a particular relation and uses the corresponding prefix of the parameter list. The worker checks the number of placeholders before execution. The result statement requires all parameters. Count statements may use fewer. Treat the job as sensitive because it contains literal values and column names.
 
-Input staging matches header names to declared names in Rust. It gives every CSV and Parquet column a positional alias such as `field0` before projecting the declared columns into `input`. Reader SQL contains only generated names, fixed options and a descriptor path constructed from the open file number. CSV conversion errors use bound message strings so that column names stay outside the SQL text. Worker errors can contain names and values. The CLI suppresses those details.
+Input staging matches header names to declared names in Rust. It gives every CSV and Parquet column a positional alias such as `field0` before projecting the declared columns into `input`. Reader SQL contains only generated names, fixed options and a descriptor path constructed from the open file number. CSV conversion errors use bound message strings so that column names stay outside the SQL text.
+
+Engine errors may quote names and values. The bundled worker discards this
+text before writing a failure reply. It sends the typed failure and an empty
+`message` string for protocol 8 compatibility. The CLI ignores any message
+supplied by a configured worker. Treat the protocol as private even on failure.
+Jobs contain literals and names, and size failures include the input byte count.
 
 ## Limits
 

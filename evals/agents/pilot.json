@@ -1,0 +1,76 @@
+{
+  "tasks": {
+    "regions": [],
+    "strict": [],
+    "lengths": [
+      {
+        "cases": [
+          "rejected"
+        ],
+        "ok": false,
+        "grading_ns": 2821066,
+        "elapsed_ms": null,
+        "tool_calls": null,
+        "input_tokens": null,
+        "output_tokens": null
+      }
+    ],
+    "blocks": [],
+    "zones": [],
+    "maps": [],
+    "export": []
+  },
+  "denominator": 7,
+  "missing": 6,
+  "attempts": 1,
+  "repairs": 0,
+  "inconclusive_attempts": 0,
+  "first_correct": 0,
+  "final_correct": 0,
+  "silent_wrong_attempts": 0,
+  "executable": {
+    "denominator": 5,
+    "missing": 4,
+    "attempts": 1,
+    "repairs": 0,
+    "inconclusive_attempts": 0,
+    "first_correct": 0,
+    "final_correct": 0,
+    "silent_wrong_attempts": 0
+  },
+  "decisions": {
+    "denominator": 2,
+    "missing": 2,
+    "attempts": 0,
+    "repairs": 0,
+    "inconclusive_attempts": 0,
+    "first_correct": 0,
+    "final_correct": 0,
+    "silent_wrong_attempts": 0
+  },
+  "capture_sha256": "2e5100b0bccb0a78960814f8e6c6d3880be9f936b5c84bef5b6859e28f25c679",
+  "version": 2,
+  "kind": "captured_replies",
+  "prompt_version": 1,
+  "cases_sha256": "5e4eaa02f01e53d703844c6e81a66ecc9131f8401cb2fa78c688e360f364dde0",
+  "checked_prepared_trial": false,
+  "sha256": {
+    "geox": "82d5dbb4aa58905ed8a42610d8593675cee85a8da58bdf33531709ac3e539b21",
+    "geox-worker": "b90010c17f8dc6f425f10a9650cc95c49a64d2906b4bb753e7b7638250f01ca5",
+    "prompts.json": "22b7979390aa38fed7f04a4c1c2eaa6264b73b29dc9ed994978aebd0f2bc7b30",
+    "h3-reference.json": "bc0214e8231f8b9c65286007019c8581c7e4958e3c92b2a4427ccd98b3561ff0",
+    "corpus.py": "36697712654fcb1efa0b6f44be6603e678c95ef1b0adadbcf4174c2510ccd864",
+    "trial.py": "4a7484751fe563973a8e48cdfaeea1be6e5c9567eec89921d9d695428d073a06",
+    "score.py": "82cc6c53e40f75fb4d689a154b9b7b01698feaee45c6b31e6e81889b4b2225ac"
+  },
+  "seed_sha256": "a7e0805347883a611ac44875c7a7ae6a179421861ea2e8c8d232b08c72caacb5",
+  "python": "3.12.3",
+  "system": "Linux",
+  "machine": "x86_64",
+  "versions": {
+    "compiler": "0.1.0-dev",
+    "diagnostics": 1,
+    "ir": 4,
+    "language": "0.1"
+  }
+}

@@ -9,17 +9,21 @@ from unittest.mock import patch
 
 import corpus
 import score
+import trial
 
 
 def success(rows):
-    preview = dict(version=2, rows=rows, partial=False, ordered=True,
-                   returned=len(rows), counts={"output": len(rows)}, input_sampled=False,
-                   policy=dict(write=False, network=False))
+    n = len(rows)
+    counts = dict(input=n, filtered=0, invalid=0, processed=n, groups=n, output=n)
+    preview = dict(version=2, rows=rows, partial=False, ordered=True, sampling="output_prefix",
+                   returned=n, counts=counts, input_sampled=False, requested_limit=100,
+                   effective_limit=100, policy=dict(write=False, network=False))
     return dict(schema_version=1, ok=True, diagnostics=[], preview=preview)
 
 
 def failure(code):
-    return dict(schema_version=1, ok=False, diagnostics=[dict(code=code, severity="error")])
+    return dict(schema_version=1, ok=False,
+                diagnostics=[dict(code=code, severity="error", phase="input")])
 
 
 class EvaluationTests(unittest.TestCase):
@@ -49,6 +53,17 @@ class EvaluationTests(unittest.TestCase):
         self.assertNotIn("private text", json.dumps(report))
         self.assertEqual(report["tasks"]["maps"][0]["cases"], ["wrong_decision"])
 
+    def test_split_coverage_and_repairs(self):
+        capture = {key: [] for key in corpus.TASKS}
+        capture["export"] = [dict(answer=s, **dict.fromkeys(score.METRICS)) for s in ("", "DENY")]
+        report = score.score(None, capture, bytes(32))
+        self.assertEqual(report["repairs"], 1)
+        self.assertEqual(report["attempts"], 2)
+        self.assertEqual(report["executable"]["missing"], 5)
+        self.assertEqual(report["decisions"], dict(denominator=2, missing=1, attempts=2,
+                         repairs=1, first_correct=0, final_correct=1, silent_wrong_attempts=0,
+                         inconclusive_attempts=0))
+
     def test_result_comparison(self):
         response = success([{"n": 1}, {"n": 2}])
         preview = response["preview"]
@@ -60,7 +75,7 @@ class EvaluationTests(unittest.TestCase):
         self.assertEqual(score.verdict(0, response, reversed_rows, True), "silent_wrong")
         preview["partial"] = True
         preview["counts"]["output"] += 1
-        self.assertEqual(score.verdict(0, response, preview["rows"], False), "silent_wrong")
+        self.assertEqual(score.verdict(0, response, preview["rows"], False), "cli_error")
 
     def test_exact_rejection(self):
         error = failure("GX-DATA-001")
@@ -68,6 +83,8 @@ class EvaluationTests(unittest.TestCase):
         self.assertEqual(score.verdict(2, error, None, False), "cli_error")
         self.assertEqual(score.verdict(5, error, [], False), "rejected")
         self.assertEqual(score.verdict(2, failure("GX-BIND-001"), [], False), "rejected")
+        error["diagnostics"][0]["phase"] = "parse"
+        self.assertEqual(score.verdict(5, error, None, False), "cli_error")
 
     def test_broken_cli_reports_never_pass(self):
         good = success([])
@@ -76,11 +93,21 @@ class EvaluationTests(unittest.TestCase):
                           dict(good, schema_version=True), dict(good, preview={})]:
             self.assertEqual(score.verdict(0, malformed, [], False), "cli_error")
         for changes in [dict(returned=True), dict(partial=True), dict(input_sampled=True),
+                        dict(version=2.0), dict(effective_limit=1), dict(sampling="random"),
                         dict(counts={"output": 1}), dict(policy={"write": True, "network": False})]:
             malformed = dict(good, preview=dict(good["preview"], **changes))
             self.assertEqual(score.verdict(0, malformed, [], False), "cli_error")
-        for malformed in [dict(error, preview={}), dict(error, ok=True), dict(error, diagnostics=[])]:
+        for malformed in [dict(error, preview={}), dict(error, ok=True), dict(error, diagnostics=[]),
+                          dict(error, counts={}), dict(error, run={})]:
             self.assertEqual(score.verdict(5, malformed, None, False), "cli_error")
+
+    def test_join_multiplicity_and_inconsistent_counts(self):
+        join = dict(left=1, matched=1, unmatched=0, multi_match=1, pairs=2)
+        counts = dict(input=2, processed=1, filtered=1, invalid=0, groups=2, output=2, join=join)
+        self.assertTrue(score.valid_counts(counts))
+        for change in [dict(processed=True), dict(input=0), dict(filtered=-1), dict(invalid=1),
+                       dict(groups=3), dict(join=dict(join, pairs=1)), dict(join=dict(join, left=2))]:
+            self.assertFalse(score.valid_counts(dict(counts, **change)))
 
     def test_infrastructure_failure_withholds_correctness(self):
         capture = dict.fromkeys(corpus.TASKS, [])
@@ -118,3 +145,38 @@ class EvaluationTests(unittest.TestCase):
                 return list(corpus.prepare(Path(tmp), "lengths", bytes([value]) * 32))
             self.assertEqual(cases(1), cases(1))
             self.assertNotEqual(cases(1), cases(2))
+
+    def test_prepared_trial_only_exposes_one_prompt_per_packet(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "trial"
+            trial.prepare(root)
+            self.assertEqual(len((root / "seed").read_bytes()), 32)
+            self.assertEqual(json.loads((root / "replies.json").read_bytes()),
+                             dict.fromkeys(corpus.TASKS, []))
+            for key, task in corpus.TASKS.items():
+                packet = json.loads((root / "packets" / f"{key}.json").read_bytes())
+                self.assertEqual(packet, dict(instructions=corpus.PUBLIC["instructions"], task=task))
+            with self.assertRaises(FileExistsError):
+                trial.prepare(root)
+            cases = trial.commitment((root / "seed").read_bytes())
+            trial.verify(root, cases)
+            with self.assertRaises(ValueError):
+                trial.verify(root, "wrong digest")
+            (root / "packets" / "lengths.json").write_text("{}")
+            with self.assertRaises(ValueError):
+                trial.verify(root, cases)
+
+    def test_commitment_covers_expected_answers_and_inputs(self):
+        seed = bytes(32)
+
+        def fake_cases(project, key, seed):
+            (project / "input.csv").write_bytes(data)
+            yield expected
+
+        with patch("corpus.prepare", fake_cases):
+            data, expected = b"first", []
+            original = trial.commitment(seed)
+            data = b"second"
+            self.assertNotEqual(original, trial.commitment(seed))
+            data, expected = b"first", [{"changed": True}]
+            self.assertNotEqual(original, trial.commitment(seed))

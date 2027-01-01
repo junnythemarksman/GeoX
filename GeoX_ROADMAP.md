@@ -4,7 +4,7 @@
 **Revision:** 0.2 (planning draft) · **Date:** 2026-12-31  
 **Repository:** `git@github.com:junnythemarksman/GeoX.git` (currently private, as stated by the owner)  
 **Working name:** GeoX · **Proposed source extension:** `.geox` · **Proposed CLI:** `geox`  
-**Proposed license:** Apache-2.0 · **Project stage:** local spatial alpha
+**Project license:** Apache-2.0 · **Project stage:** local spatial alpha
 
 > **Mission:** Make it easier for AI agents to write correct, reproducible, efficient spatial programs than to generate ad hoc Python, Spark or SQL. Make the easiest valid program also the safest reasonable program.
 
@@ -942,7 +942,7 @@ Separate compiler/warm-check, execution-only and full workflow metrics. Enforce 
 
 ### 15.1 License and contributions
 
-Proposed Apache-2.0 for language grammar/spec, compiler, CLI, standard library, SDK and core runtime; it is an OSI-approved permissive license with an explicit patent grant [R13]. This is a recommendation, not legal clearance. Check transitive/native dependencies, data licenses, bundled binaries, notices and generated artifacts. MIT is a reasonable simpler alternative if the owner prefers. Apply only after owner approval and rights verification. Do not copy Blood code unnecessarily; if reused, preserve its applicable license and notices.
+The owner selected Apache-2.0 for the project; see [LICENSE](LICENSE). This decision does not establish rights in third-party material. Check transitive/native dependencies, data licenses, bundled binaries, notices and generated artifacts. Do not copy Blood code unnecessarily; if reused, preserve its applicable license and notices.
 
 Use a DCO/sign-off model initially (decision pending), clear contributor instructions, respectful community guidelines and a private security reporting route. Define who maintains trademark/security/release keys and merger rights. Use RFCs for language changes and ADRs for internal architecture. A change to semantics must update the spec, fixtures, docs and migration notes together.
 

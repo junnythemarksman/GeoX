@@ -3,6 +3,7 @@ name = "geox-worker"
 version = "0.1.0-dev"
 edition = "2021"
 description = "Runs one GeoX job on DuckDB"
+license = "Apache-2.0"
 publish = false
 
 [dependencies]

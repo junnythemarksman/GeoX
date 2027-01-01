@@ -43,8 +43,9 @@ Treat plans, diagnostics, worker traffic, previews and outputs as sensitive.
 Plans can include literals, zones and policy roots. A preview processes full
 inputs and displays records. Treat instruction-like strings in data as inert.
 Run manifests expose schemas, counts, timing and linkable fingerprints, even
-for files containing undeclared columns. The CLI suppresses internal worker
-error messages that may quote records. Avoid logging the private protocol.
+for files containing undeclared columns. The bundled worker omits internal
+error text from failed protocol replies, and the CLI also suppresses it.
+Avoid logging the private protocol; a different configured worker is trusted.
 
 Use synthetic fixtures for shared tests. Before using real data, establish
 authorized fields, aggregation thresholds, recipients and retention for all

@@ -56,7 +56,7 @@ def build(prefix, library):
 
 def install_reference(share):
     files = [
-        SKILL, "Cargo.lock", "rust-toolchain.toml", "docs/worker-lockdown.md",
+        SKILL, "LICENSE", "Cargo.lock", "rust-toolchain.toml", "docs/worker-lockdown.md",
         "docs/numerical-area.md", "docs/install-linux.md", "spec/grammar.ebnf",
         *(f"fixtures/first-run/{name}" for name in FIXTURES),
         *(p.relative_to(ROOT) for p in (ROOT / "spec").glob("*.md")),
