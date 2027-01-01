@@ -5,6 +5,11 @@ and fixed UTC days. Each catalog record is one event, including separate
 aftershocks. Counts describe this catalog snapshot; they are not an estimate
 of earthquake hazard or a probability of future events.
 
+![Bar chart of magnitude 5 or greater events by UTC day in January 2024; January 1 has 13 events and January 16 has none.](figure.png)
+
+The bars show the saved GeoX daily results, including the day with zero
+events. Source: U.S. Geological Survey, ANSS ComCat.
+
 ## Data and provenance
 
 The [USGS Earthquake Catalog API](https://earthquake.usgs.gov/fdsnws/event/1/)

@@ -10,6 +10,11 @@ and the three state polygons. It finds **79 matches**.
 | Oregon | 18 | 17 | Astoria |
 | Washington | 16 | 16 | None |
 
+![Map showing 79 matched Natural Earth places and three unmatched coastal places in California, Oregon and Washington.](figure.png)
+
+The map uses the saved join results and projected input outlines. Made with
+Natural Earth.
+
 All three unmatched points fall outside the generalized coastlines on this
 map. The points and outlines come from maps at different scales. Natural
 Earth selects places for display, so these counts describe the supplied

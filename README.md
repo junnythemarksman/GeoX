@@ -33,6 +33,13 @@ CLI and worker; each guide documents its source, assumptions and limitations.
 | [New England boundaries](examples/boundaries-real/README.md) | GeoParquet polygon areas and GeoJSON export | Six generalized state outlines measured |
 | [Pacific Coast places and states](examples/join-real/README.md) | Projected point-in-polygon spatial join | 79 of 82 map points matched; three coastal points were unmatched |
 
+![Map of Natural Earth places matched to Pacific Coast states, highlighting three unmatched coastal points.](examples/join-real/figure.png)
+
+Each guide includes a figure based on its saved snapshot and reference
+results. Recreate the figures offline with Python 3.10+ and Matplotlib:
+`python3 scripts/plot-real-examples.py`. The plotting dependency is optional
+and is not required to run GeoX.
+
 The [real-data findings](docs/real-data-findings.md) describe the limitations
 encountered and possible follow-up work.
 After building GeoX, run all five examples and compare their results with

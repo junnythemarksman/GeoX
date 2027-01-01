@@ -12,6 +12,10 @@ Coastal detail and small islands can be missing. GeoX follows straight lines
 in longitude and latitude on a sphere of radius 6,371,008.8 m. Use official
 survey data for legal boundaries or precise land and water statistics.
 
+![Bar chart comparing spherical areas enclosed by six generalized New England state outlines, with Maine the largest.](figure.png)
+
+The chart sorts the saved results for display. Made with Natural Earth.
+
 ## Run offline
 
 Build the [CLI and worker](../../README.md#run-the-example) together and

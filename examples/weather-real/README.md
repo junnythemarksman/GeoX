@@ -16,6 +16,12 @@ This example contains modified [Copernicus Climate Change Service](https://confl
 information for 2024. Neither the European Commission nor ECMWF is responsible
 for how the Copernicus information or data in this example are used.
 
+![Heatmap of qualifying hourly temperature samples for Nagoya, Osaka and Tokyo from July 1 to July 7, 2024 UTC.](figure.png)
+
+The heatmap shows the saved GeoX results. A zero is shown for a day with no
+qualifying samples after verifying that all 24 hourly inputs were present.
+Weather data by [Open-Meteo](https://open-meteo.com/); see the attribution above.
+
 Each row represents a modeled air temperature at 2 m above ground at one
 instant. The count measures sampling instants, without estimating how long
 the heat lasted. H3 resolution 4 keeps these three grid centers distinct.

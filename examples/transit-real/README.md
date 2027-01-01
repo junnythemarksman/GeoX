@@ -6,6 +6,11 @@ closest at **589 m**, followed by Cowcaddens at **745 m**. These are distances
 on a [sphere](../../spec/spatial-alpha.md#point-distances) of radius 6,371,008.8 m.
 Rail routes and walking paths can be longer.
 
+![Bar chart showing spherical distances from Buchanan Street to 14 Glasgow Subway access areas, with St Enoch the closest.](figure.png)
+
+The chart sorts the saved results for display; GeoX's output order is
+unspecified for this pipeline. NaPTAN data © Crown copyright, OGL v3.0.
+
 ## Run offline
 
 [Build the CLI and worker](../../README.md#run-the-example) together. From
