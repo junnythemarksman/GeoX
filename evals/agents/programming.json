@@ -1,17 +1,19 @@
 {
   "version": 1,
   "kind": "paired_scripted_edits",
-  "cases_sha256": "f26ae30511d4565698b83947e159e5791415215636477146556f3f8a3314deed",
+  "cases_sha256": "7b71911e453a7687721bd791bffb1f9f1246d76511793b787e28a40555d081f7",
+  "prompt_version": 1,
+  "corpus_version": 2,
   "sha256": {
-    "geox": "01d736bc447d3053e89ad1eea0d0b5d15f3e18aed268a93408252e9d7b0fde16",
-    "geox-worker": "7e5e80dc134df4fe5a1ef2cc1bd34d39222d0c331874e8d57cb47ae637cf248d",
+    "geox": "071626639c13792630ac910fac88fc5016528979a05b1ef4a200f6c8d3004649",
+    "geox-worker": "dd452c95a3a2dc892ad9bbca6cb9066f520483b4c6efe17f397bb191af532be8",
     "prompts.json": "22b7979390aa38fed7f04a4c1c2eaa6264b73b29dc9ed994978aebd0f2bc7b30",
-    "h3-reference.json": "bc0214e8231f8b9c65286007019c8581c7e4958e3c92b2a4427ccd98b3561ff0",
+    "h3-reference.json": "ed52c11536fca61984cc417b66ecbe1cd80b970a11271b92406df3bd10779fae",
     "controls.py": "688a412c6588e8cb0b1225b19e90b4caa540df9c85c4115ff01e3a1ed3c21977",
-    "corpus.py": "36697712654fcb1efa0b6f44be6603e678c95ef1b0adadbcf4174c2510ccd864",
-    "trial.py": "4a7484751fe563973a8e48cdfaeea1be6e5c9567eec89921d9d695428d073a06",
-    "score.py": "82cc6c53e40f75fb4d689a154b9b7b01698feaee45c6b31e6e81889b4b2225ac",
-    "programming.py": "463f7be3bbd34f1097cf442fac9f507bc53f3c27a969cda57367568d5581371e"
+    "corpus.py": "6b489e1a2b44ce593daa881f0335c5007664664edc044b60e11a2a1d7e2550ac",
+    "trial.py": "211a220c7a4b7b5d776ba659d81ef987ecc1c2c2e4fd1b50eb6413e03ce75ee3",
+    "score.py": "650d8b8b04c9658044bdb00ad017e2bc1a0fc8d6927152d27023f091451633ca",
+    "programming.py": "008bbeec235cf196d984d31871c0453ac7ae06dea8027f20786a39cac01b249c"
   },
   "versions": {
     "python": "3.12.3",
@@ -26,20 +28,20 @@
     "geox": {
       "compiler": "0.1.0-dev",
       "diagnostics": 1,
-      "ir": 4,
+      "ir": 5,
       "language": "0.1"
     }
   },
   "controls_per_arm": 5,
-  "edits_per_arm": 13,
+  "edits_per_arm": 15,
   "geox_static_rejections": 5,
   "edits": {
     "geox": {
-      "silent_wrong": 7,
+      "silent_wrong": 9,
       "rejected": 6
     },
     "python": {
-      "silent_wrong": 8,
+      "silent_wrong": 10,
       "rejected": 5
     }
   },
@@ -90,6 +92,17 @@
       ],
       "python": [
         "rejected"
+      ]
+    },
+    {
+      "task": "regions",
+      "edit": "drop_negative",
+      "geox_check_errors": [],
+      "geox": [
+        "silent_wrong"
+      ],
+      "python": [
+        "silent_wrong"
       ]
     },
     {
@@ -154,6 +167,25 @@
     {
       "task": "strict",
       "edit": "wrong_resolution",
+      "geox_check_errors": [],
+      "geox": [
+        "silent_wrong",
+        "pass",
+        "pass",
+        "pass",
+        "pass"
+      ],
+      "python": [
+        "silent_wrong",
+        "pass",
+        "pass",
+        "pass",
+        "pass"
+      ]
+    },
+    {
+      "task": "strict",
+      "edit": "drop_antimeridian",
       "geox_check_errors": [],
       "geox": [
         "silent_wrong",

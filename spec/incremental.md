@@ -59,7 +59,12 @@ The CLI remains uncached. The session does not select runtime tests or
 reuse plans, worker results or grants.
 
 Run `cargo test --locked -p geox --test it incremental` for comparisons
-against clean library checks and the first-run CLI fixtures. Release
+against clean library checks and the first-run CLI fixtures. The tests
+also check all eight programs in the five open-data examples without
+copying any datasets. Each project goes through a same-size schema edit
+and repair, including a change to the right-hand join schema. On a cache
+hit the tests lower the typed program afresh and compare the full IR and
+semantic hash or ordered diagnostics with a clean CLI plan. Release
 verification still requires the complete suites.
 
 ## First-run preview tests
@@ -153,18 +158,65 @@ bindings, a network request, a schema field other than non-null `String`,
 `Float64`, `Int64` or `Timestamp<UTC,ms>`, or `spatial_join` anywhere in
 the source. A failed case retries even without further edits.
 
-Each selected case uses its own new temporary directory containing only
-the captured source, manifest, CSV and an empty `out/`. It checks the
-complete ordered preview against the expected records and counts, runs
-to JSON, checks the published records, counts, offline grant and source,
-input and output hashes, then requires `GX-RUN-006` on a second publication
-to the same path with the original file intact. The runner never reads
-or writes the examples' own output directories.
+## Spatial open-data tests
 
-These checks start at the checked-in CSV. They do not run preparation
-or reference scripts, verify upstream snapshots or cover Parquet and
-spatial edge suites. The same `scripts/test_affected.py` command compares
-both matrices with clean rounds. Continue running the full
+Use `--spatial` for four additional cases. Install the
+[GEOS runtime](spatial-join.md#runtime-and-verification) for the polygon
+and join cases. Choose one matrix per session. The same watch controls,
+build checks, fixture limits and retry rules apply.
+
+```sh
+python3 scripts/affected.py target/debug/geox --spatial --watch
+```
+
+| Case | Data in the example directory | Expected records | Input / filtered / output | Order |
+|---|---|---|---|---|
+| `transit-real/main.geox` | `glasgow.csv` | `expected.json` | 45 / 31 / 14 | Unspecified |
+| `boundaries-real/main.geox` | `states.parquet` | `expected.json` | 6 / 0 / 6 | Unspecified |
+| `join-real/main.geox` | `places.csv`, `states.csv` | `expected.json` | 82 / 0 / 3 | Sorted |
+| `join-real/pairs.geox` | `places.csv`, `states.csv` | `expected-pairs.json` | 82 / 0 / 79 | Sorted |
+
+The transit case uses the CSV profile above. The boundaries case requires
+the bundled String and CRS84 MultiPolygon schema. The joins require both
+declared CSV bindings. Edits to either input or the shared `geox.toml`
+rerun both queries. Changes to a source or reference affect only that
+query. Both preview and publication must report the two sealed input
+hashes, sizes, datasets, formats, row counts (82 places and three zones)
+and combined size. The join must produce 79 pairs, with three unmatched
+places and no multiple matches.
+
+The worker loads GEOS dynamically. Each round also checks the pinned
+GEOS C and core library paths and the loader's dependency list for the
+C library using the same file identities as for the CLI. Changes rerun
+the polygon and join cases (`geos`). If identification fails, those cases
+run each round without retaining passes (`unknown_geos`). Transit remains
+eligible for selection. Runs requiring GEOS must report the pinned version.
+
+## Open-data checks and limits
+
+Both open-data matrices use a new temporary directory per selected case
+containing only the captured source, manifest, input files and an empty
+`out/`. The runner verifies the checked dataset, offline plan, complete
+preview, published JSON records, counts, offline grant and plan, source,
+input and output hashes. It also checks the run manifest's input hash
+basis and the byte lengths of the input snapshot and published file.
+A second publication must fail with `GX-RUN-006` and leave the original
+file intact. The runner never reads or writes the examples' own output
+directories.
+
+The comparison preserves JSON numeric types and checks exact parsed
+values, including distances and areas on the tested Linux build. Last-bit
+floating-point differences on other hosts can fail these checks. For
+unspecified order, the runner compares all records as a multiset, keeping
+duplicate counts. It checks the reported ordering in every case.
+
+These checks start with the bundled data files. They do not run preparation
+or reference scripts, verify upstream snapshots, exercise GeoJSON export
+or cover the spatial edge suites. The same `scripts/test_affected.py`
+command compares all three matrices with clean rounds, including edits
+to either side of a join that preserve file size and mtime. It simulates
+GEOS identification failure while the actual runtime remains installed.
+Continue running the full
 [acceptance suite](../fixtures/first-run/README.md#running-the-cases),
 [open-data suites](../scripts/test-real-examples.py) and
 [CI jobs](../docs/ci.md) independently for release verification.

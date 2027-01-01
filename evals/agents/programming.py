@@ -27,11 +27,13 @@ EDITS = {
                           "h3(point(lon: east, lat: north), resolution: 1)"),
         "finer_parent": ("resolution: 1", "resolution: 3"),
         "missing_lat_guard": (" and is_present(north)", ""),
+        "drop_negative": ("|> derive index", "|> filter east >= 0.0 and north >= 0.0\n|> derive index"),
     },
     "strict": {
         "swap_xy": ("lon: x, lat: y", "lon: y, lat: x"),
         "bad_resolution": ("resolution: 2", "resolution: 16"),
         "wrong_resolution": ("resolution: 2", "resolution: 3"),
+        "drop_antimeridian": ("|> select seq", "|> filter x < 180.0\n|> select seq"),
     },
     "lengths": {
         "exclusive": (">=", ">"),
@@ -74,6 +76,8 @@ def python_rows(project, task, edit):
                 continue
             x = float(row["east"])
             y = float(row["north"]) if row["north"] else None
+            if edit == "drop_negative" and (x < 0 or y < 0):
+                continue
             index = cell(x, y, 2)
             parent = (cell(x, y, 1) if edit == "direct_coarse"
                       else h3.cell_to_parent(index, 3 if edit == "finer_parent" else 1))
@@ -87,7 +91,9 @@ def python_rows(project, task, edit):
             x, y = float(row["x"]), float(row["y"])
             if edit == "swap_xy":
                 x, y = y, x
-            result.append(dict(seq=int(row["seq"]), cell=cell(x, y, resolution)))
+            index = cell(x, y, resolution)
+            if edit != "drop_antimeridian" or x < 180:
+                result.append(dict(seq=int(row["seq"]), cell=index))
         return result
 
     if task == "lengths":
@@ -206,6 +212,7 @@ def benchmark(cli):
              *(Path(module.__file__) for module in (controls, corpus, trial, score)), Path(__file__)]
     return dict(
         version=1, kind="paired_scripted_edits", cases_sha256=trial.commitment(SEED),
+        prompt_version=corpus.PUBLIC["version"], corpus_version=corpus.VERSION,
         sha256={f.name: score.digest(f) for f in files},
         versions=dict(python=platform.python_version(), h3=h3.versions(), pyproj=pyproj.__version__,
                       proj=pyproj.proj_version_str, shapely=shapely.__version__,

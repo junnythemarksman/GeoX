@@ -1,8 +1,11 @@
 # GeoX agent evaluation
 
 [Public prompts v1](prompts.json) cover five executable tasks and two decisions.
-Two exploratory model replies were graded separately. A full held-out trial
-and comparative benchmarks remain open.
+**Corpus v2** expands the independent H3 inputs while keeping the same
+questions. The two exploratory model replies below used the earlier corpus
+and an IR v4 build. Their `version: 2` identifies the report format.
+Those reports predate the separate `corpus_version` field.
+A full held-out author trial and comparisons across models remain open.
 
 ## One-task pilots
 
@@ -32,7 +35,7 @@ reports.
 ## Reproduce the controls
 
 [Raw control measurements](smoke.json) come from scripted controls on Linux
-x86-64 with a local debug build. The nine
+x86-64 with a local IR v5 debug build. The nine
 attempts include two deliberate errors. A valid program indexes directly at
 the coarser H3 resolution and silently gives different group counts. Another
 references an unknown field. The seven final controls pass. Timing measures
@@ -50,6 +53,32 @@ The smoke run uses 32 zero bytes as its public seed. A mismatch exits
 nonzero. Compare case outcomes across builds. Executable hashes and timings
 can differ. Record the Python version for exact random sampling replay.
 
+## Rehearse before collecting answers
+
+Check the generated cases with [scripted controls](controls.py) on the
+evaluator machine. This also tests the live worker and GEOS dependency.
+
+```sh
+trial="$(mktemp -d)/trial"
+python3 -B evals/agents/trial.py "$trial"
+python3 -B evals/agents/score.py target/debug/geox --rehearse "$trial"
+```
+
+`--rehearse` verifies the case commitment and packets, leaves `replies.json`
+untouched and reports `kind: scripted_control`. On 2027-01-01 three freshly
+prepared seeds gave the following results with the build in the smoke report.
+
+| Case digest prefix | First correct | Final correct | Silent wrong | Rejected | Inconclusive |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `ddaf3ec9e197` | 5/7 | 7/7 | 1/9 | 1/9 | 0/9 |
+| `2536c65dada3` | 5/7 | 7/7 | 1/9 | 1/9 | 0/9 |
+| `788142ecaed1` | 5/7 | 7/7 | 1/9 | 1/9 | 0/9 |
+
+Each rehearsal caught the same two deliberate errors as the public smoke
+case. Grading the untouched captures with `--trial` then counted seven
+missing replies in each. No model participated. The temporary seeds are
+unpublished. Use the public smoke seed for exact case replay.
+
 ## Run a held-out trial
 
 1. On the **evaluator** machine, outside the model workspace, create a private
@@ -62,10 +91,12 @@ can differ. Record the Python version for exact random sampling replay.
 
    The command refuses an existing directory. It writes a random 32-byte
    seed, an empty capture, one packet per task and `cases.sha256`, a digest
-   covering the seed, packets, ordering requirements, generated file bytes
+   covering the seed, corpus version, packets, ordering requirements, generated file bytes
    and independent expected answers. Record that digest in the private
    trial log before collecting replies. The local check detects drift.
    It cannot establish when the files were created or who could see them.
+   Use the original evaluator revision to replay older trials. A changed
+   corpus invalidates the commitment even when prompts match.
 2. Give a fresh session only the contents of one file from `$trial/packets`,
    with the agreed tool access. Keep the evaluator,
    checkout, fixtures, controls, seed and reports inaccessible. The operator
@@ -95,8 +126,8 @@ can differ. Record the Python version for exact random sampling replay.
      --trial "$trial" > "$trial/report.json"
    ```
 
-   Grading checks every packet and recomputes the case digest before
-   evaluating answers. Compare `cases_sha256` to the private log. The older
+   Before scoring, the evaluator verifies the exact packet list and contents
+   and recomputes the case digest. Compare `cases_sha256` to the private log. The older
    `--seed FILE --capture FILE` mode skips that check and reports
    `checked_prepared_trial: false`. Keep the same private seed for paired
    comparisons. Version 2 reports include a seed
@@ -120,8 +151,9 @@ does not isolate hostile clients. Captures are limited to 1 MiB.
 
 The scorer checks complete rows with exact types and multiplicities. It checks
 order where requested. The [H3 C vectors](../../fixtures/spatial-alpha/h3-reference.c)
-supply independent cell and parent IDs. The strict case must also reject
-each end of both coordinate ranges separately with GX-DATA-001. Integer
+supply independent cell and parent IDs for all four sign combinations,
+both poles and both valid longitude endpoints. The strict case must also
+reject values outside each end of both ranges separately with GX-DATA-001. Integer
 centimetres test a metre threshold, repeated distances and values above
 2^53. Integer division supplies UTC windows across midnight and leap day.
 Points near the equator inside, outside and on a shared edge have hand-derived
@@ -133,9 +165,10 @@ First and final correctness use all seven tasks, including missing replies.
 The executable and decision summaries also track submitted attempts and
 repairs separately. Final uses the last submitted answer. A successful preview with an incorrect
 result counts as silent wrong once per attempt. The scorer checks status,
-diagnostics, preview policy, completeness and row counts before comparing
-answers. Worker failures, unexpected diagnostics and inconsistent reports
-produce `cli_error`. Both worker and subprocess timeouts produce `timeout`.
+diagnostic codes and phases, preview policy, completeness and row counts before
+comparing answers. Worker failures, unexpected diagnostics (including warnings)
+and inconsistent reports produce `cli_error`. Both worker and subprocess
+timeouts produce `timeout`.
 Either makes the attempt inconclusive. The scorer emits its report with
 null attempt `ok`, null first and final correctness totals and a nonzero
 exit status. Keep the original report, investigate and replay the same

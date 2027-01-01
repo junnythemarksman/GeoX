@@ -89,9 +89,10 @@ With the [worker build dependencies](../../worker/README.md) available, run
 exercise DuckDB and check the embedded JSON results against
 [h3-reference.json](h3-reference.json). This needs no C H3 installation.
 
-The twelve cases cover the first-run coordinates at levels 2 and 15,
-pentagons with five and ten vertices, an antimeridian crossing, a polar
-cell at level 2, level 15 cells near both latitude limits and a point whose
+The eighteen cases cover the first-run coordinates at levels 2 and 15,
+pentagons with five and ten vertices, an antimeridian crossing, both poles,
+both longitude endpoints and all four hemispheric quadrants at level 2,
+level 15 cells near both latitude limits and a point whose
 logical parent differs from its directly indexed coarser cell. Cell IDs,
 ring length and closure must match exactly. Each vertex component must
 agree within 1e−10 degree. The relative tolerance for cell area is 1e−7.

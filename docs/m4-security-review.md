@@ -51,8 +51,12 @@ Use synthetic fixtures for shared tests. Before using real data, establish
 authorized fields, aggregation thresholds, recipients and retention for all
 copies, including stdout and reports. Sparse cell and time combinations may
 identify individuals. GeoX supplies no anonymity or suppression guarantee.
-Use a private output directory and check permissions. Fresh publication uses
-[ordinary file creation permissions](../src/publish/fresh.rs).
+Use a private output directory and check permissions before sharing. On Linux
+[`run` now requests mode `0600`](../src/publish/fresh.rs) for every result
+format, including during staging. Previously it requested `0666`. The umask
+or directory ACL can restrict owner access further. This change leaves
+existing files and redirected stdout untouched. Directory entries, reports
+and previews still need protection.
 
 ## Local evidence
 

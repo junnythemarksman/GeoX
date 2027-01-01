@@ -1,19 +1,18 @@
 # Which programming mistakes reach the result?
 
 Both sets of handwritten solutions passed **5/5** executable tasks in
-[prompts v1](prompts.json). On this public fixture, **one of 13 paired edits**
+[prompts v1](prompts.json). On the public v2 fixture, **one of 15 paired edits**
 changed whether the program returned an incorrect answer without an error.
 Leaving coordinates in degrees for a join with projected polygons failed
 GeoX checking. Shapely compared those numbers directly and returned wrong
-counts. [Raw observations](programming.json) include the other twelve ties.
-The recorded GeoX run used IR v4, before the later comparison and ordering
-changes; it has not been repeated on the current working tree.
+counts. [Raw observations](programming.json) include the other fourteen
+ties on this measure. The recorded GeoX run used IR v5.
 
 | Outcome per edit | GeoX | Python with h3, pyproj and Shapely |
 | --- | ---: | ---: |
 | Rejected during GeoX check, before data access | 5 | No static checker tested |
 | Rejected at execution after passing check, or on Python execution | 1 | 5 |
-| Returned at least one silently wrong result | 7 | 8 |
+| Returned at least one silently wrong result | 9 | 10 |
 | Still passed all cases | 0 | 0 |
 
 | Change to a passing program | GeoX | Python |
@@ -21,9 +20,11 @@ changes; it has not been repeated on the current working tree.
 | Index directly at the parent resolution | Silent wrong | Silent wrong |
 | Ask for a parent finer than the child | Static error | Runtime error |
 | Omit the latitude presence guard | Static error | Runtime error |
+| Drop observations with either coordinate negative | Silent wrong | Silent wrong |
 | Swap x and y before H3 indexing | Runtime error | Runtime error |
 | Request H3 resolution 16 | Static error | Runtime error |
 | Use a different valid H3 resolution | Silent wrong | Silent wrong |
+| Drop the valid longitude +180° after indexing | Silent wrong | Silent wrong |
 | Exclude the exact length threshold | Silent wrong | Silent wrong |
 | Use a tenfold smaller threshold | Silent wrong | Silent wrong |
 | Use eight hours instead of seven | Silent wrong | Silent wrong |
@@ -35,6 +36,24 @@ changes; it has not been repeated on the current working tree.
 For the H3 swap, a longitude of 179.99 becomes an invalid latitude. The
 join swap stays in range. **Both stacks need independent example results**
 to detect mistakes like these in-range swaps and the wrong spatial predicate.
+
+### Two mistakes previously missed
+
+The original resolution 2 pool contained only nonnegative coordinates and
+omitted +180°. Dropping negative coordinates in `regions` or dropping +180°
+after H3 indexing in `strict` passed both implementations. For each edit
+we repeated the check with the [expanded H3 vectors](../../fixtures/spatial-alpha/README.md#h3-reference-vectors)
+and the original vectors from `0c1b48f`, holding the programs fixed.
+
+| Test | Original pool | Expanded pool |
+| --- | ---: | ---: |
+| Drop negative coordinates | 6/6 passed | 6/6 silent wrong |
+| Drop longitude +180° | 6/6 passed | 6/6 silent wrong |
+
+Each column uses two implementations and three seeds per edit, with one
+byte repeated 32 times (0, 1 or 2). All four invalid-coordinate cases in
+`strict` still passed for both pools. The table above the comparison uses
+only the expanded pool with the all-zero seed.
 
 ## Reproduce
 

@@ -31,6 +31,7 @@ def commitment(seed):
                           for p in project.iterdir()}
                 cases[key].append(dict(inputs=inputs, expected=expected))
     bundle = dict(prompts={k: packet(k).decode() for k in corpus.TASKS},
+                  corpus_version=corpus.VERSION,
                   ordered=sorted(corpus.ORDERED), cases=cases, version=corpus.PUBLIC["version"])
     return hashlib.sha256(seed + json.dumps(bundle, sort_keys=True).encode()).hexdigest()
 
@@ -50,6 +51,8 @@ def prepare(root):
 def verify(root, actual):
     if (root / "cases.sha256").read_text() != actual + "\n":
         raise ValueError("seed or corpus differs from prepared trial")
+    if {p.name for p in (root / "packets").iterdir()} != {f"{k}.json" for k in corpus.TASKS}:
+        raise ValueError("prompt packet list differs from prepared trial")
     for key in corpus.TASKS:
         if (root / "packets" / f"{key}.json").read_bytes() != packet(key):
             raise ValueError("prompt packet differs from prepared trial")

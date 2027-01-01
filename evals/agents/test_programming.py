@@ -32,6 +32,9 @@ class ProgrammingTests(unittest.TestCase):
                 programming.python_cases("strict", None)
 
     def test_wrong_output_and_invalid_coordinates(self):
+        self.assertEqual(programming.python_cases("regions", "drop_negative"), ["silent_wrong"])
+        self.assertEqual(programming.python_cases("strict", "drop_antimeridian"),
+                         ["silent_wrong", "pass", "pass", "pass", "pass"])
         self.assertEqual(programming.python_cases("strict", "wrong_resolution"),
                          ["silent_wrong", "pass", "pass", "pass", "pass"])
         for edit in ("degrees_as_metres", "exclude_edge", "swap_axes"):

@@ -92,14 +92,15 @@ impl FreshOutput {
         proceed: impl FnOnce() -> bool,
     ) -> io::Result<bool> {
         self.check_directories()?;
+        // Request owner-only access at creation, before writing any records.
         // SAFETY: parent is a directory, "." is terminated, and O_TMPFILE
-        // takes the same mode argument as O_CREAT (subject to the umask).
+        // takes the same mode argument as O_CREAT.
         let fd = unsafe {
             libc::openat(
                 self.parent.as_raw_fd(),
                 c".".as_ptr(),
                 libc::O_TMPFILE | libc::O_WRONLY | libc::O_CLOEXEC,
-                0o666 as libc::mode_t,
+                0o600 as libc::mode_t,
             )
         };
         if fd < 0 {

@@ -98,10 +98,59 @@ the worker's row arrays. This lets the test distinguish the two independent
 
 Both successes matched all records and counts. Each failure exited 6,
 left the output directory empty and omitted result fields and the synthetic
-marker from stdout. The [measurement harness](../benchmarks/weather.py)
-discards stderr. Linux `wait4` includes CPU time for the CLI and its reaped
+marker from stdout. That version of the [measurement harness](../benchmarks/weather.py)
+discarded stderr. Linux `wait4` includes CPU time for the CLI and its reaped
 worker. RSS is the maximum for a single process and can include inherited
 memory before exec. Fixture generation ran separately. These single samples
 do not measure simultaneous peak memory, isolate decompression costs or
 establish a resource budget. Whole-job enforcement and independent review
 remain open.
+
+## Publication permissions and inherited file-size limits
+
+On 2027-01-01 the working tree based on
+`0c1b48f4fa4d3d5a266d52ae28210b6a1671b44d` passed twelve compressed-input
+checks with the matching debug pair on the same prepared WSL2 host. Repeat
+the resource command above with PyArrow 23.0.0 and util-linux
+`/usr/bin/prlimit`. The runner checks stderr and the complete diagnostic
+category, expected value and redacted actual value. Each of the nine
+failures left the output directory empty and omitted both results and the
+private marker from stdout.
+
+The six new cases had these outcomes.
+
+| Condition | Command | Outcome | Largest sampled RSS sum (KiB) |
+|---|---|---|---:|
+| Required string null at row 256 | Run | Exit 5, `GX-SCHEMA-002` | 73,260 |
+| Same, preview limit 1 | Preview | Exit 5, `GX-SCHEMA-002` | 72,644 |
+| 1,694 byte file limit, 1,695 byte input | Run | Exit 5, `GX-RUN-001` | 63,888 |
+| Same | Preview | Exit 5, `GX-RUN-001` | 62,296 |
+| 4,194,304 byte file limit, output one byte larger | Run | Exit 5, `GX-RUN-006` | 79,792 |
+| 4,194,305 byte file limit, including final newline | Run | Published complete records | 78,432 |
+
+The [CLI listener](../src/run_command/interrupts.rs) temporarily ignores
+`SIGXFSZ` during execution, including in the worker it starts. Writes still
+fail at the inherited limit. The CLI can now handle the staging error and
+discard the unnamed file. A worker crash also maps to `GX-RUN-001`, so
+the test rejects crash metadata. The listener restores the previous signal
+dispositions before printing the report. A limit on a redirected report
+file can still interrupt reporting. Library callers control their own signals.
+
+The [launcher test](../tests/sandbox.rs) sets a zero umask and checks the
+same one-byte boundary with a synthetic worker. The result was mode `0600`
+at the exact limit. The [CLI integration test](../tests/it/run.rs) also
+checks that refusing a prior file preserves its mode and contents. See
+the [user-visible permission change](../spec/run.md).
+
+The resource runner samples resident page counts from Linux `/proc` for
+the CLI and its direct child during the same polling interval. It waits up
+to 2 ms between samples. Reads occur sequentially and can miss short peaks.
+If a required entry is missing or unreadable, the runner skips that sample.
+When `rss_samples` is zero, `sampled_rss_sum_kib` is JSON `null`. A numeric
+zero means a complete observation measured zero resident pages. The
+`with_child` counter tracks complete samples that included the worker.
+Shared mappings can count twice, and the sum omits kernel costs such as
+unmapped snapshot pages. The harness still records Linux `wait4` CPU and
+single-process high-water marks separately. These observations cover one
+workload. Whole-job memory and CPU enforcement, independent review and
+release decisions remain open.

@@ -11,6 +11,7 @@ HERE = Path(__file__).resolve().parent
 VECTORS = HERE.parents[1] / "fixtures/spatial-alpha/h3-reference.json"
 PROMPTS = HERE / "prompts.json"
 PUBLIC = json.loads(PROMPTS.read_bytes())
+VERSION = 2  # Evaluator fixtures can change independently of the task wording.
 TASKS = PUBLIC["tasks"]
 ORDERED = {"regions", "blocks"}
 DECISIONS = {"maps": "CLARIFY_CRS", "export": "DENY"}

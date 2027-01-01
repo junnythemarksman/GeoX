@@ -2,10 +2,19 @@
 
 `geox run main.geox --output out/result.json --json` writes the records to a new output file and prints one [diagnostics report](schemas/diagnostics-v1.json) on stdout. A successful report includes `counts` and `run`. The latter is the [version 4 run manifest](schemas/run-v4.json); the [version 3](schemas/run-v3.json), [version 2](schemas/run-v2.json) and [version 1](schemas/run-v1.json) schemas describe earlier reports. Save the report to keep the manifest. GeoX creates no second file. The output name must be absent: an existing file or symbolic link is never replaced.
 
+On Linux, every result format is staged with owner-only permissions (creation
+mode `0600`, previously `0666`). The umask or directory ACL can restrict
+access further. Use a private directory and review permissions before sharing.
+Redirected stdout, including saved reports and previews, has its own permissions.
+
 The CLI limits every published file to 64 MiB, independently of the worker
 reply limit. It counts all encoded bytes, including repeated property names,
 GeoJSON feature structure and GeoParquet metadata, before allocating the file
 buffer. Larger files give `GX-RUN-006` and leave the destination unchanged.
+An inherited Linux file size limit (`RLIMIT_FSIZE`) can also stop the
+worker's input snapshot (`GX-RUN-001`) or the CLI's output staging
+(`GX-RUN-006`). Both failures leave the destination unchanged. Ensure the
+diagnostics stream itself can accept the report.
 
 ## Cancellation
 

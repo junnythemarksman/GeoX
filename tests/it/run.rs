@@ -247,7 +247,7 @@ fn an_empty_result_is_an_empty_array() {
 }
 
 #[test]
-fn an_existing_file_is_refused_and_a_new_file_has_ordinary_permissions() {
+fn an_existing_file_is_refused_and_a_new_file_is_private() {
     let project = Project::new("run-permissions");
     let result = project.root.join("out/result.json");
     fs::set_permissions(&result, fs::Permissions::from_mode(0o640)).unwrap();
@@ -262,10 +262,13 @@ fn an_existing_file_is_refused_and_a_new_file_has_ordinary_permissions() {
         .unwrap();
     let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
     assert_eq!(mode(&result), 0o640);
-    // A new file has the permissions that any new file gets.
-    let ordinary = project.directory.join("ordinary");
+    // Compare only owner bits, including any restrictions from the umask.
+    let ordinary = project.root.join("out/ordinary");
     fs::write(&ordinary, "").unwrap();
-    assert_eq!(mode(&project.root.join("out/new.json")), mode(&ordinary));
+    assert_eq!(
+        mode(&project.root.join("out/new.json")),
+        mode(&ordinary) & 0o600
+    );
 }
 
 // Failures of the worker.

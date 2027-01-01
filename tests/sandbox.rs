@@ -10,6 +10,7 @@ use std::ffi::CString;
 use std::fs::{self, File};
 use std::io;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -201,6 +202,44 @@ fn the_launcher_keeps_tighter_operator_limits() {
     let report: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert!(output.status.success(), "{report}");
     assert_eq!(report["preview"]["rows"], json!([{"probe": "ok"}]));
+}
+
+#[test]
+fn publication_is_private_and_respects_an_inherited_file_size_limit() {
+    let root = fixture("sandbox-publication");
+    let expected = b"[{\"probe\":\"ok\"}]\n";
+    let path = root.join("out/result.json");
+    for cap in [expected.len() - 1, expected.len()] {
+        let mut command = cli(&root, &["run", "main.geox", "--output", "out/result.json"]);
+        // SAFETY: only the child changes its umask and file size limit.
+        // The initialized limit is live throughout the system call.
+        unsafe {
+            command.pre_exec(move || {
+                libc::umask(0);
+                let limit = libc::rlimit {
+                    rlim_cur: cap as u64,
+                    rlim_max: cap as u64,
+                };
+                if libc::syscall(libc::SYS_setrlimit, libc::RLIMIT_FSIZE, &limit) < 0 {
+                    return Err(io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
+        let output = command.output().unwrap();
+        assert!(output.stderr.is_empty());
+        let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+        if cap < expected.len() {
+            assert_eq!(output.status.code(), Some(5));
+            assert_eq!(report["diagnostics"][0]["code"], "GX-RUN-006");
+            assert!(report.get("counts").is_none() && report.get("run").is_none());
+            assert_eq!(fs::read_dir(root.join("out")).unwrap().count(), 0);
+        } else {
+            assert!(output.status.success(), "{report}");
+            assert_eq!(fs::read(&path).unwrap(), expected);
+            assert_eq!(path.metadata().unwrap().permissions().mode() & 0o777, 0o600);
+        }
+    }
 }
 
 #[test]

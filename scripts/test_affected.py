@@ -1,4 +1,4 @@
-"""Compare both test selectors with independent clean executions."""
+"""Compare affected test selection with independent clean executions."""
 
 import json
 import os
@@ -15,14 +15,19 @@ import affected
 
 ALL = set(affected.CASES)
 REAL = set(affected.REAL_CASES)
+SPATIAL = set(affected.SPATIAL_CASES)
 CELLS = "usgs-earthquakes/cells.geox"
 DAILY = "usgs-earthquakes/daily.geox"
 WEATHER = "weather-real/main.geox"
+TRANSIT = "transit-real/main.geox"
+AREA = "boundaries-real/main.geox"
+JOIN = "join-real/main.geox"
+PAIRS = "join-real/pairs.geox"
 CLI = None
 
 
 class Comparison(unittest.TestCase):
-    real = False
+    options = {}
 
     def setUp(self):
         if CLI is None:
@@ -31,19 +36,18 @@ class Comparison(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
         self.fixtures = self.root / "fixtures"
-        source = affected.EXAMPLES if self.real else affected.FIXTURES
-        cases = affected.REAL_CASES if self.real else affected.CASES
-        for name, data in affected.snapshot(source, cases).items():
+        self.session = affected.Session(CLI, self.fixtures, **self.options)
+        source = affected.EXAMPLES if self.options else affected.FIXTURES
+        for name, data in affected.snapshot(source, self.session.cases).items():
             path = self.fixtures / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(data)
-        self.session = affected.Session(CLI, self.fixtures, real=self.real)
 
     def compare(self, selected, reason=None, failures=()):
         actual = self.session.check()
-        clean = affected.Session(self.session.cli, self.fixtures, cache=False, real=self.real).check()
+        clean = affected.Session(self.session.cli, self.fixtures, cache=False, **self.options).check()
         for report in (actual, clean):
-            self.assertEqual(set(report["cases"]), REAL if self.real else ALL)
+            self.assertEqual(set(report["cases"]), set(self.session.cases))
             self.assertEqual(report["ok"], not failures, report)
             self.assertEqual({k for k, v in report["cases"].items() if not v["ok"]},
                              set(failures), report)
@@ -179,7 +183,7 @@ class Affected(Comparison):
 
 
 class RealExamples(Comparison):
-    real = True
+    options = {"real": True}
 
     def test_shared_data_source_expectations_and_no_overwrite(self):
         self.assertEqual(REAL, {CELLS, DAILY, WEATHER})
@@ -259,6 +263,108 @@ class RealExamples(Comparison):
                 source.unlink(missing_ok=True)
         moved.rename(source)
         self.compare(REAL, "no_previous_pass")
+
+
+class SpatialExamples(Comparison):
+    options = {"spatial": True}
+
+    def test_both_join_inputs_same_size_and_mtime(self):
+        self.assertEqual(SPATIAL, {TRANSIT, AREA, JOIN, PAIRS})
+        self.compare(SPATIAL, "no_previous_pass")
+        self.compare(set())
+        joins = {JOIN, PAIRS}
+        # A changed place name preserves state totals. A changed state
+        # label invalidates the expected rows of both queries.
+        for name, old, new, failed in (
+            ("join-real/places.csv", b"Aberdeen", b"AberdeEn", {PAIRS}),
+            ("join-real/states.csv", b"California", b"CalifOrnia", joins),
+        ):
+            with self.subTest(name=name):
+                path = self.fixtures / name
+                original, info = path.read_bytes(), path.stat()
+                path.write_bytes(original.replace(old, new, 1))
+                os.utime(path, ns=(info.st_atime_ns, info.st_mtime_ns))
+                self.compare(joins, name, failed)
+                self.compare(failed, "no_previous_pass", failed)
+                path.write_bytes(original)
+                self.compare(joins, {k: "no_previous_pass" if k in failed else name for k in joins})
+
+    def test_unordered_multisets_and_ordered_pairs(self):
+        self.compare(SPATIAL, "no_previous_pass")
+        for query in (TRANSIT, AREA, PAIRS):
+            with self.subTest(query=query):
+                name = str(Path(query).with_name(affected.SPATIAL_CASES[query].expected))
+                path = self.fixtures / name
+                rows = json.loads(path.read_bytes())
+                path.write_text(json.dumps(rows[::-1]))
+                if query == PAIRS:
+                    self.compare({query}, name, {query})
+                else:
+                    self.compare({query}, name)
+                    path.write_text(json.dumps([rows[1], *rows[1:]]))
+                    self.compare({query}, name, {query})
+                path.write_text(json.dumps(rows))
+                self.compare({query}, "no_previous_pass")
+
+    def test_geos_dependencies_and_corrupt_parquet(self):
+        self.compare(SPATIAL, "no_previous_pass")
+        required = {AREA, JOIN, PAIRS}
+        # Change the identified path without changing the installed runtime.
+        alias = self.root / "geos"
+        alias.symlink_to(affected.GEOS_C)
+        with patch.object(affected, "GEOS_C", alias):
+            self.compare(required, "geos")
+            self.compare(set())
+            alias.unlink()
+            self.compare(required, "unknown_geos")
+            self.compare(required, "unknown_geos")
+        self.compare(required, "no_previous_pass")
+        # The loader is also in the dependency list. A link to it must
+        # not be mistaken for a match with the GEOS core library.
+        core = self.root / affected.GEOS_CORE.name
+        core.symlink_to(affected.LOADER)
+        with patch.object(affected, "GEOS_CORE", core):
+            self.compare(required, "unknown_geos")
+        self.compare(required, "no_previous_pass")
+        name = "boundaries-real/states.parquet"
+        path = self.fixtures / name
+        original = path.read_bytes()
+        path.write_bytes(original[:-4] + b"XXXX")
+        self.compare({AREA}, name, {AREA})
+        path.write_bytes(original)
+        self.compare({AREA}, "no_previous_pass")
+
+    def test_join_binding_and_report_integrity(self):
+        self.compare(SPATIAL, "no_previous_pass")
+        name = "join-real/geox.toml"
+        path = self.fixtures / name
+        path.write_bytes(path.read_bytes().replace(b"states.csv", b"places.csv"))
+        self.compare({JOIN, PAIRS}, name, {JOIN, PAIRS})
+        files = affected.snapshot(affected.EXAMPLES, affected.SPATIAL_CASES)
+        original = affected.invoke
+        for command, field, value, expected in (
+            ("preview", "join_inputs.right.hash", "wrong input", "snapshots differ"),
+            ("run", "join_inputs.left.hash", "wrong input", "snapshots differ"),
+            ("run", "plan.semantic_hash", "wrong plan", "identity differs"),
+            ("run", "input.bytes", 1, "identity differs"),
+            ("run", "input.hash_basis", "original_file", "identity differs"),
+            ("run", "output.bytes", 1, "identity differs"),
+            ("run", "versions.geos", "unknown", "unexpected GEOS"),
+        ):
+            def corrupt(cli, project, action, *args, **kwargs):
+                report = original(cli, project, action, *args, **kwargs)
+                if action == command and report["ok"]:
+                    target = report[action]
+                    *sections, key = field.split(".")
+                    for part in sections:
+                        target = target[part]
+                    target[key] = value
+                return report
+
+            with self.subTest(command=command, field=field):
+                with patch.object(affected, "invoke", side_effect=corrupt):
+                    with self.assertRaisesRegex(ValueError, expected):
+                        affected.exercise_example(CLI, files, JOIN, affected.SPATIAL_CASES[JOIN])
 
 
 if __name__ == "__main__":

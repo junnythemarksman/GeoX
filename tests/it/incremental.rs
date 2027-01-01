@@ -11,7 +11,7 @@ use geox::semantics::check;
 use geox::syntax::{lexer::decode, parser::parse};
 use serde_json::{json, Value};
 
-use crate::cli::project_without_data;
+use crate::cli::{fresh_directory, project_without_data};
 
 const MAIN: &[u8] = include_bytes!("../../fixtures/first-run/main.geox");
 const MANIFEST: &str = include_str!("../../fixtures/first-run/geox.toml");
@@ -92,6 +92,70 @@ fn whole_fixture_rechecks_match_cli_including_negative_cases_and_spans() {
                 Err(errors) => {
                     assert_eq!(output.status.code(), Some(2));
                     assert_eq!(cli["diagnostics"], json!(&*errors));
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn open_data_schema_edits_match_clean_plans_and_diagnostics() {
+    let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples");
+    let projects = [
+        (
+            "usgs-earthquakes",
+            &["cells.geox", "daily.geox"][..],
+            "latitude",
+        ),
+        ("weather-real", &["main.geox"], "time"),
+        ("transit-real", &["main.geox"], "Latitude"),
+        ("boundaries-real", &["main.geox", "map.geox"], "shape"),
+        // Only the right-hand dataset changes in this project.
+        ("join-real", &["main.geox", "pairs.geox"], "coordinates"),
+    ];
+    for (name, files, field) in projects {
+        let example = examples.join(name);
+        let dir = fresh_directory(&format!("incremental-{name}"));
+        let path = dir.join("geox.toml");
+        let original = fs::read_to_string(example.join("geox.toml")).unwrap();
+        let edited = original.replace(&format!("{field} ="), &format!("{}x =", &field[1..]));
+        assert_ne!(original, edited);
+        assert_eq!(original.len(), edited.len());
+        let mut session = Session::new(&path);
+        // Copy no datasets. Neither the cached checks nor the CLI plans need them.
+        for (round, manifest) in [&original, &edited, &original].into_iter().enumerate() {
+            fs::write(&path, manifest).unwrap();
+            for &file in files {
+                let source = fs::read(example.join(file)).unwrap();
+                fs::write(dir.join(file), &source).unwrap();
+                let changed = parity(&mut session, &dir, file, &source);
+                let expected = if round == 0 {
+                    (Cold, Cold)
+                } else {
+                    (Hit, ManifestChanged)
+                };
+                assert_eq!((changed.syntax, changed.types), expected, "{name}/{file}");
+                let cached = parity(&mut session, &dir, file, &source);
+                assert_eq!((cached.syntax, cached.types), (Hit, Hit));
+                // The daily program still binds, but the scan schema has changed.
+                assert_eq!(cached.result.is_err(), round == 1 && file != "daily.geox");
+                let output = Command::new(env!("CARGO_BIN_EXE_geox"))
+                    .args(["plan", file, "--json"])
+                    .current_dir(&dir)
+                    .output()
+                    .unwrap();
+                let cli: Value = serde_json::from_slice(&output.stdout).unwrap();
+                match cached.result {
+                    Ok(program) => {
+                        assert!(output.status.success());
+                        let ir = geox::ir::lower(&program, &load(&path).unwrap(), file).unwrap();
+                        assert_eq!(cli["plan"]["ir"], json!(ir));
+                        assert_eq!(cli["plan"]["semantic_hash"], ir.semantic_hash());
+                    }
+                    Err(errors) => {
+                        assert_eq!(output.status.code(), Some(2));
+                        assert_eq!(cli["diagnostics"], json!(&*errors));
+                    }
                 }
             }
         }

@@ -1,4 +1,6 @@
+import csv
 import hashlib
+import io
 import json
 import subprocess
 import sys
@@ -8,6 +10,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import corpus
+import controls
 import score
 import trial
 
@@ -17,13 +20,13 @@ def success(rows):
     counts = dict(input=n, filtered=0, invalid=0, processed=n, groups=n, output=n)
     preview = dict(version=2, rows=rows, partial=False, ordered=True, sampling="output_prefix",
                    returned=n, counts=counts, input_sampled=False, requested_limit=100,
-                   effective_limit=100, policy=dict(write=False, network=False))
+                   effective_limit=100, policy=dict(write=False, network=False, **score.LIMITS))
     return dict(schema_version=1, ok=True, diagnostics=[], preview=preview)
 
 
-def failure(code):
+def failure(code, phase="input"):
     return dict(schema_version=1, ok=False,
-                diagnostics=[dict(code=code, severity="error", phase="input")])
+                diagnostics=[dict(code=code, severity="error", phase=phase)])
 
 
 class EvaluationTests(unittest.TestCase):
@@ -82,31 +85,52 @@ class EvaluationTests(unittest.TestCase):
         self.assertEqual(score.verdict(5, error, None, False), "pass")
         self.assertEqual(score.verdict(2, error, None, False), "cli_error")
         self.assertEqual(score.verdict(5, error, [], False), "rejected")
-        self.assertEqual(score.verdict(2, failure("GX-BIND-001"), [], False), "rejected")
+        self.assertEqual(score.verdict(2, failure("GX-BIND-001", "bind"), [], False), "rejected")
         error["diagnostics"][0]["phase"] = "parse"
         self.assertEqual(score.verdict(5, error, None, False), "cli_error")
+
+    def test_unexpected_diagnostics_are_inconclusive(self):
+        for status, code in [(2, "GX-BIND-001"), (6, "GX-RUN-004"), (5, "GX-DATA-001")]:
+            error = failure(code, "parse")
+            self.assertEqual(score.verdict(status, error, [], False), "cli_error")
+        warning = dict(code="GX-RUN-002", severity="warning", phase="run")
+        for status, report in [(0, success([])), (5, failure("GX-DATA-001"))]:
+            report["diagnostics"].append(warning)
+            self.assertEqual(score.verdict(status, report, [], False), "cli_error")
 
     def test_broken_cli_reports_never_pass(self):
         good = success([])
         error = failure("GX-DATA-001")
         for malformed in [None, {}, dict(good, ok=False), dict(good, diagnostics=error["diagnostics"]),
-                          dict(good, schema_version=True), dict(good, preview={})]:
+                          dict(good, schema_version=True), dict(good, preview={}),
+                          dict(good, run={}), dict(good, counts={})]:
             self.assertEqual(score.verdict(0, malformed, [], False), "cli_error")
         for changes in [dict(returned=True), dict(partial=True), dict(input_sampled=True),
                         dict(version=2.0), dict(effective_limit=1), dict(sampling="random"),
-                        dict(counts={"output": 1}), dict(policy={"write": True, "network": False})]:
+                        dict(counts={"output": 1}), dict(policy=dict(good["preview"]["policy"], write=True))]:
             malformed = dict(good, preview=dict(good["preview"], **changes))
             self.assertEqual(score.verdict(0, malformed, [], False), "cli_error")
         for malformed in [dict(error, preview={}), dict(error, ok=True), dict(error, diagnostics=[]),
                           dict(error, counts={}), dict(error, run={})]:
             self.assertEqual(score.verdict(5, malformed, None, False), "cli_error")
 
+    def test_preview_policy_must_match_all_evaluator_limits(self):
+        for field, value in score.LIMITS.items():
+            response = success([])
+            policy = response["preview"]["policy"]
+            del policy[field]
+            self.assertEqual(score.verdict(0, response, [], False), "cli_error")
+            for bad in (value + 1, value - 1, float(value)):
+                policy[field] = bad
+                self.assertEqual(score.verdict(0, response, [], False), "cli_error")
+
     def test_join_multiplicity_and_inconsistent_counts(self):
         join = dict(left=1, matched=1, unmatched=0, multi_match=1, pairs=2)
         counts = dict(input=2, processed=1, filtered=1, invalid=0, groups=2, output=2, join=join)
         self.assertTrue(score.valid_counts(counts))
         for change in [dict(processed=True), dict(input=0), dict(filtered=-1), dict(invalid=1),
-                       dict(groups=3), dict(join=dict(join, pairs=1)), dict(join=dict(join, left=2))]:
+                       dict(groups=3), dict(join=dict(join, pairs=1)), dict(join=dict(join, left=2)),
+                       dict(join=dict(join, pairs=65)), dict(join=dict(join, multi_match=0))]:
             self.assertFalse(score.valid_counts(dict(counts, **change)))
 
     def test_infrastructure_failure_withholds_correctness(self):
@@ -115,7 +139,7 @@ class EvaluationTests(unittest.TestCase):
         for status, code, expected in [(3, "GX-RUN-002", "cli_error"),
                                        (5, "GX-RUN-001", "cli_error"),
                                        (6, "GX-RUN-004", "timeout")]:
-            process = subprocess.CompletedProcess([], status, stdout=json.dumps(failure(code)))
+            process = subprocess.CompletedProcess([], status, stdout=json.dumps(failure(code, "run")))
             with patch("score.subprocess.run", return_value=process):
                 report = score.score(Path("geox"), capture, bytes(32))
             self.assertEqual(report["inconclusive_attempts"], 1)
@@ -146,6 +170,81 @@ class EvaluationTests(unittest.TestCase):
             self.assertEqual(cases(1), cases(1))
             self.assertNotEqual(cases(1), cases(2))
 
+    def test_coordinate_signs_and_inclusive_endpoints_across_seeds(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for seed in (bytes(32), bytes(range(32)), bytes([255]) * 32):
+                for key, x, y in (("regions", "east", "north"), ("strict", "x", "y")):
+                    cases = corpus.prepare(Path(tmp), key, seed)
+                    expected = next(cases)
+                    with (Path(tmp) / "input.csv").open(newline="") as stream:
+                        rows = [r for r in csv.DictReader(stream) if r[x] and r[y]]
+                    points = {(float(r[x]), float(r[y])) for r in rows}
+                    self.assertTrue({(0, 90), (0, -90), (-180, 0), (180, 0)} <= points)
+                    signs = {(a > 0, b > 0) for a, b in points if a and b}
+                    self.assertEqual(len(signs), 4)
+                    if key == "regions":
+                        self.assertEqual(sum(r["visits"] for r in expected), len(rows))
+                    else:
+                        self.assertEqual({r["seq"] for r in expected}, {int(r["seq"]) for r in rows})
+                        self.assertEqual(list(cases), [None] * 4)
+
+    def test_prepared_trial_scores_frozen_replies_and_refuses_drift(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "trial"
+            trial.prepare(root)
+            cli = Path(tmp) / "geox"
+            cli.write_text("#!/bin/sh\necho '{\"versions\": {}}'\n")
+            cli.chmod(0o700)
+            cli.with_name("geox-worker").touch()
+            capture = root / "replies.json"
+            replies = json.loads(capture.read_bytes())
+            replies["maps"] = [dict(answer="CLARIFY_CRS", **dict.fromkeys(score.METRICS))]
+            capture.write_text(json.dumps(replies))
+            command = [sys.executable, "-B", score.__file__, cli, "--trial", root]
+            report = json.loads(subprocess.check_output(command))
+            self.assertTrue(report["checked_prepared_trial"])
+            self.assertEqual(report["corpus_version"], corpus.VERSION)
+            self.assertEqual(report["cases_sha256"], (root / "cases.sha256").read_text().strip())
+            self.assertEqual(report["capture_sha256"], score.digest(capture))
+            self.assertEqual((report["final_correct"], report["missing"]), (1, 6))
+            (root / "packets" / "maps.json").write_text("{}")
+            drift = subprocess.run(command, capture_output=True)
+            self.assertNotEqual(drift.returncode, 0)
+            self.assertEqual(drift.stdout, b"")
+            self.assertIn(b"prompt packet differs", drift.stderr)
+
+    def test_rehearsal_checks_trial_and_never_reads_or_writes_replies(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "trial"
+            trial.prepare(root)
+            replies = root / "replies.json"
+            replies.write_bytes(b"not a capture")
+            cli = Path(tmp) / "geox"
+            cli.touch()
+            cli.with_name("geox-worker").touch()
+            command = [score.__file__, str(cli), "--rehearse", str(root)]
+            seed = (root / "seed").read_bytes()
+
+            def evaluate(binary, key, answer, actual_seed):
+                self.assertEqual(actual_seed, seed)
+                self.assertIn(answer, controls.CONTROLS[key])
+                if answer == controls.CONTROLS[key][-1]:
+                    return ["pass"]
+                return ["silent_wrong" if key == "regions" else "rejected"]
+
+            with (patch.object(sys, "argv", command), patch("score.evaluate", evaluate),
+                  patch("score.subprocess.check_output", return_value=b'{"versions":{}}'),
+                  patch("sys.stdout", new_callable=io.StringIO) as output):
+                score.main()
+                report = json.loads(output.getvalue())
+                self.assertEqual(report["kind"], "scripted_control")
+                self.assertTrue(report["checked_prepared_trial"])
+                self.assertNotIn("capture_sha256", report)
+                self.assertEqual(replies.read_bytes(), b"not a capture")
+                (root / "seed").write_bytes(bytes(x ^ 1 for x in seed))
+                with self.assertRaisesRegex(ValueError, "differs from prepared trial"):
+                    score.main()
+
     def test_prepared_trial_only_exposes_one_prompt_per_packet(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / "trial"
@@ -162,6 +261,11 @@ class EvaluationTests(unittest.TestCase):
             trial.verify(root, cases)
             with self.assertRaises(ValueError):
                 trial.verify(root, "wrong digest")
+            extra = root / "packets" / "stale.json"
+            extra.write_text("{}")
+            with self.assertRaisesRegex(ValueError, "packet list differs"):
+                trial.verify(root, cases)
+            extra.unlink()
             (root / "packets" / "lengths.json").write_text("{}")
             with self.assertRaises(ValueError):
                 trial.verify(root, cases)

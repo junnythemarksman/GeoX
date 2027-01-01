@@ -7,8 +7,24 @@ defines the M4 gate.
 
 ## Work in progress
 
-- On 2027-01-01 both Linux CI jobs passed locally on the current working
-  tree after the changes below. The test job included 349 Rust tests, all
+- On 2027-01-01 both Linux CI jobs passed locally on the later working tree
+  based on `0c1b48f`. The test job included 351 Rust tests, 14 affected-test
+  tests, the open-data fixtures and CSV edge oracles. The install job checked
+  the release build, Parquet oracles, twelve compressed-input and resource
+  cases, and independent PROJ/GEOS comparisons. The Rust source aggregate,
+  computed as described below, was
+  `0f097cc16c5056b2b4a9bf69d6910799885ec56b7aee3627e0bd6f2aaadcf5b2`.
+  These checks used a prepared WSL2 host; the working tree was not an
+  immutable candidate. Five optional Python evaluator tests were skipped in
+  the standard CI environment and passed separately with optional libraries.
+- The [hosted Linux workflow run 53124176028](https://github.com/junnythemarksman/GeoX/actions/runs/53124176028)
+  passed both `test` and `install` jobs for immutable commit
+  `0c1b48f4fa4d3d5a266d52ae28210b6a1671b44d`. These fresh GitHub-hosted
+  runner images are useful packaging and CI evidence, but do not replace the
+  planned [user-managed Hyper-V test](m4-hyperv-test.md). Changes after that
+  commit need their own verification.
+- On 2027-01-01 both Linux CI jobs passed locally on the working tree later
+  committed as `0c1b48f`. The test job included 349 Rust tests, all
   five open-data examples, CSV edge oracles and ten affected-test parity
   tests. The install job exercised the release binaries, Parquet oracles,
   six compressed-input limit cases and independent PROJ/GEOS checks. The
@@ -16,26 +32,29 @@ defines the M4 gate.
   `40b136f22c08cb3379f5cf0dd363eec6742aa164f77a4d65fc12e01b3c82a46c`.
   This prepared WSL2 host is not a fresh user-managed machine and the
   working tree is not an immutable release candidate.
-- The current working tree adds IR v5 non-null Float64 comparisons, proven
+- Commit `0c1b48f` added IR v5 non-null Float64 comparisons, proven
   deterministic ordering for additional scalar keys, and a bounded H3
   cache. Independent CSV and Parquet oracles exercise floating-point and
   ordering edge cases. The [cache experiment](../benchmarks/h3-cache.md)
   reports a workload-specific improvement, not general throughput.
 - [Affected tests](../spec/incremental.md#ordered-open-data-tests) now cover
-  three ordered USGS and weather CSV programs as well as first-run previews.
-  Preparation, upstream data checks, Parquet, spatial edge suites and
-  release-wide incremental parity remain outside that selection matrix.
+  eight first-run previews, three ordered USGS and weather programs and,
+  with `--spatial`, four transit, boundary and join cases. The static parity
+  tests cover all eight open-data programs. Preparation, upstream data
+  checks, GeoJSON export, spatial edge suites and release-wide incremental
+  parity remain outside the affected-test selection matrix.
 - The [compressed-input and preview limit checks](m4-adversarial-review.md#compressed-input-and-preview-limits)
   exercise real workers with small Parquet inputs that expand to larger
   outputs. They do not establish whole-job resource bounds.
 - A [runtime comparison](../benchmarks/compare_geospatial.md) and a
   [programming-mistake experiment](../evals/agents/programming.md) document
-  their baselines and limits. Actual held-out author trials remain open.
+  their baselines and limits. The evaluation corpus now covers valid
+  negative coordinates and boundary points, and scripted rehearsals use
+  prepared trials. Actual held-out author trials remain open.
 - [Incremental static checks](../spec/incremental.md) provide a bounded,
-  process-local Rust API with parity fixtures. An affected-test runner now
-  selects among eight first-run preview cases and is compared with clean
-  runs. The CLI remains uncached. Broader test selection and release-wide
-  parity remain open.
+  process-local Rust API with parity fixtures. The affected-test runner
+  compares the selected cases with clean runs. The CLI remains uncached;
+  broader test selection and release-wide parity remain open.
 - The [Linux installation workflow](install-linux.md) builds matching CLI and
   worker binaries into a new fixed prefix. Local smoke tests check the
   installed skill text and version pins, offline H3 docs, CSV and Parquet

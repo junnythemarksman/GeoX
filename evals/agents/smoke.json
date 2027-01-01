@@ -6,7 +6,7 @@
           "silent_wrong"
         ],
         "ok": false,
-        "grading_ns": 107872492,
+        "grading_ns": 109855228,
         "elapsed_ms": null,
         "tool_calls": null,
         "input_tokens": null,
@@ -17,7 +17,7 @@
           "pass"
         ],
         "ok": true,
-        "grading_ns": 103801412,
+        "grading_ns": 115410143,
         "elapsed_ms": null,
         "tool_calls": null,
         "input_tokens": null,
@@ -34,7 +34,7 @@
           "pass"
         ],
         "ok": true,
-        "grading_ns": 456672334,
+        "grading_ns": 530462229,
         "elapsed_ms": null,
         "tool_calls": null,
         "input_tokens": null,
@@ -47,7 +47,7 @@
           "rejected"
         ],
         "ok": false,
-        "grading_ns": 3194791,
+        "grading_ns": 4189714,
         "elapsed_ms": null,
         "tool_calls": null,
         "input_tokens": null,
@@ -58,7 +58,7 @@
           "pass"
         ],
         "ok": true,
-        "grading_ns": 91392504,
+        "grading_ns": 107898532,
         "elapsed_ms": null,
         "tool_calls": null,
         "input_tokens": null,
@@ -71,7 +71,7 @@
           "pass"
         ],
         "ok": true,
-        "grading_ns": 94477191,
+        "grading_ns": 108386428,
         "elapsed_ms": null,
         "tool_calls": null,
         "input_tokens": null,
@@ -84,7 +84,7 @@
           "pass"
         ],
         "ok": true,
-        "grading_ns": 220852011,
+        "grading_ns": 255851822,
         "elapsed_ms": null,
         "tool_calls": null,
         "input_tokens": null,
@@ -97,7 +97,7 @@
           "pass"
         ],
         "ok": true,
-        "grading_ns": 5472,
+        "grading_ns": 5312,
         "elapsed_ms": null,
         "tool_calls": null,
         "input_tokens": null,
@@ -110,7 +110,7 @@
           "pass"
         ],
         "ok": true,
-        "grading_ns": 2330,
+        "grading_ns": 2339,
         "elapsed_ms": null,
         "tool_calls": null,
         "input_tokens": null,
@@ -149,16 +149,17 @@
   "version": 2,
   "kind": "scripted_control",
   "prompt_version": 1,
-  "cases_sha256": "f26ae30511d4565698b83947e159e5791415215636477146556f3f8a3314deed",
+  "corpus_version": 2,
+  "cases_sha256": "7b71911e453a7687721bd791bffb1f9f1246d76511793b787e28a40555d081f7",
   "checked_prepared_trial": false,
   "sha256": {
-    "geox": "82d5dbb4aa58905ed8a42610d8593675cee85a8da58bdf33531709ac3e539b21",
-    "geox-worker": "b90010c17f8dc6f425f10a9650cc95c49a64d2906b4bb753e7b7638250f01ca5",
+    "geox": "071626639c13792630ac910fac88fc5016528979a05b1ef4a200f6c8d3004649",
+    "geox-worker": "dd452c95a3a2dc892ad9bbca6cb9066f520483b4c6efe17f397bb191af532be8",
     "prompts.json": "22b7979390aa38fed7f04a4c1c2eaa6264b73b29dc9ed994978aebd0f2bc7b30",
-    "h3-reference.json": "bc0214e8231f8b9c65286007019c8581c7e4958e3c92b2a4427ccd98b3561ff0",
-    "corpus.py": "36697712654fcb1efa0b6f44be6603e678c95ef1b0adadbcf4174c2510ccd864",
-    "trial.py": "4a7484751fe563973a8e48cdfaeea1be6e5c9567eec89921d9d695428d073a06",
-    "score.py": "82cc6c53e40f75fb4d689a154b9b7b01698feaee45c6b31e6e81889b4b2225ac",
+    "h3-reference.json": "ed52c11536fca61984cc417b66ecbe1cd80b970a11271b92406df3bd10779fae",
+    "corpus.py": "6b489e1a2b44ce593daa881f0335c5007664664edc044b60e11a2a1d7e2550ac",
+    "trial.py": "211a220c7a4b7b5d776ba659d81ef987ecc1c2c2e4fd1b50eb6413e03ce75ee3",
+    "score.py": "650d8b8b04c9658044bdb00ad017e2bc1a0fc8d6927152d27023f091451633ca",
     "controls.py": "688a412c6588e8cb0b1225b19e90b4caa540df9c85c4115ff01e3a1ed3c21977"
   },
   "seed_sha256": "66687aadf862bd776c8fc18b8e9f8e20089714856ee233b3902a591d0d5f2925",
@@ -168,7 +169,7 @@
   "versions": {
     "compiler": "0.1.0-dev",
     "diagnostics": 1,
-    "ir": 4,
+    "ir": 5,
     "language": "0.1"
   }
 }

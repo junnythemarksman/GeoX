@@ -14,6 +14,9 @@ import corpus
 import trial
 
 METRICS = ("elapsed_ms", "tool_calls", "input_tokens", "output_tokens")
+# Expected effective limits for corpus.manifest and the supported preview profile.
+LIMITS = dict(max_input_bytes=1048576, max_output_rows=100, timeout_ms=10000,
+              max_reply_bytes=4194304, memory_limit_bytes=1073741824)
 # Only these errors can be attributed to an answer on our fixed fixtures.
 # A generic worker failure or an unfamiliar diagnostic needs investigation.
 REJECTIONS = {
@@ -23,6 +26,8 @@ REJECTIONS = {
     5: {"GX-DATA-001", "GX-DATA-002", "GX-DATA-003"},
     6: {"GX-PLAN-001", "GX-RUN-003"},
 }
+PHASES = {"GX-PARSE": "parse", "GX-BIND": "bind", "GX-TYPE": "typecheck",
+          "GX-PLAN": "plan", "GX-DATA": "input", "GX-RUN": "run"}
 
 
 def digest(path):
@@ -66,7 +71,8 @@ def valid_counts(counts):
         if (not counts_ok(join, ("left", "matched", "unmatched", "multi_match", "pairs"))
                 or join["left"] != maximum or join["matched"] + join["unmatched"] != maximum
                 or join["multi_match"] > join["matched"]
-                or join["pairs"] < join["matched"] + join["multi_match"]):
+                or join["pairs"] < join["matched"] + join["multi_match"]
+                or join["pairs"] > join["matched"] + 63 * join["multi_match"]):
             return False
         maximum = join["pairs"]
     return counts["output"] <= counts["groups"] <= maximum
@@ -76,10 +82,12 @@ def check_report(status, response, expected, ordered):
     diagnostics = response["diagnostics"]
     if (type(response["schema_version"]) is not int or response["schema_version"] != 1
             or response["ok"] is not (status == 0) or type(diagnostics) is not list
-            or any(d["severity"] not in ("error", "warning") or type(d["code"]) is not str
+            # This compiler emits no warnings on the fixtures. Investigate new diagnostics.
+            or any(d["severity"] != "error" or type(d["code"]) is not str
+                   or d["phase"] != PHASES[d["code"].rpartition("-")[0]]
                    for d in diagnostics)):
         return "cli_error"
-    errors = [d["code"] for d in diagnostics if d["severity"] == "error"]
+    errors = [d["code"] for d in diagnostics]
     if status:
         if any(k in response for k in ("preview", "counts", "run")) or not errors:
             return "cli_error"
@@ -87,15 +95,18 @@ def check_report(status, response, expected, ordered):
             return "timeout"
         if not set(errors) <= REJECTIONS.get(status, set()):
             return "cli_error"
-        if expected is None and len(diagnostics) == 1 and errors == ["GX-DATA-001"]:
-            return "pass" if diagnostics[0]["phase"] == "input" else "cli_error"
+        if expected is None and errors == ["GX-DATA-001"]:
+            return "pass"
         return "rejected"
     preview = response["preview"]
+    policy = preview["policy"]
     rows = preview["rows"]
     output = preview["counts"]["output"]
-    if (errors or type(preview["version"]) is not int or preview["version"] != 2
+    if (errors or "run" in response or "counts" in response
+            or type(preview["version"]) is not int or preview["version"] != 2
             or preview["input_sampled"] is not False or preview["sampling"] != "output_prefix"
-            or preview["policy"]["write"] is not False or preview["policy"]["network"] is not False
+            or policy["write"] is not False or policy["network"] is not False
+            or any(type(policy[k]) is not int or policy[k] != v for k, v in LIMITS.items())
             or any(type(preview[k]) is not int or preview[k] != 100
                    for k in ("requested_limit", "effective_limit"))
             or not valid_counts(preview["counts"])
@@ -190,14 +201,18 @@ def main():
     parser.add_argument("cli", type=Path)
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--smoke", action="store_true")
+    mode.add_argument("--rehearse", type=Path,
+                      help="check a prepared trial with scripted controls, ignoring replies")
     mode.add_argument("--capture", type=Path)
     mode.add_argument("--trial", type=Path, help="directory prepared by trial.py")
     parser.add_argument("--seed", type=Path)
     args = parser.parse_args()
     if bool(args.seed) != bool(args.capture):
         parser.error("use --seed only with --capture and always supply both")
+    prepared = args.trial or args.rehearse
+    if prepared:
+        args.seed = prepared / "seed"
     if args.trial:
-        args.seed = args.trial / "seed"
         args.capture = args.trial / "replies.json"
     cli = args.cli.resolve()
     worker = cli.with_name("geox-worker")
@@ -205,30 +220,33 @@ def main():
         parser.error("expected a matching CLI and geox-worker in the same directory")
     files = [cli, worker, corpus.PROMPTS, corpus.VECTORS,
              Path(corpus.__file__), Path(trial.__file__), Path(__file__)]
-    if args.smoke:
-        import controls
-        files.append(Path(controls.__file__))
-        seed = bytes(32)
-        capture = {k: [dict(answer=s, **dict.fromkeys(METRICS)) for s in answers]
-                   for k, answers in controls.CONTROLS.items()}
-    else:
+    seed = bytes(32)
+    if args.seed:
         with args.seed.open("rb") as stream:
             seed = stream.read(33)
+        if len(seed) != 32:
+            parser.error("use a 32-byte seed")
+    if args.capture:
         with args.capture.open("rb") as stream:
             raw = stream.read(1024 * 1024 + 1)
-        if len(seed) != 32 or len(raw) > 1024 * 1024:
-            parser.error("use a 32-byte seed and at most 1 MiB of capture data")
+        if len(raw) > 1024 * 1024:
+            parser.error("use at most 1 MiB of capture data")
         capture = json.loads(raw, object_pairs_hook=unique)
+    else:
+        import controls
+        files.append(Path(controls.__file__))
+        capture = {k: [dict(answer=s, **dict.fromkeys(METRICS)) for s in answers]
+                   for k, answers in controls.CONTROLS.items()}
     cases = trial.commitment(seed)
-    if args.trial:
-        trial.verify(args.trial, cases)
+    if prepared:
+        trial.verify(prepared, cases)
     report = score(cli, capture, seed)
     if args.capture:
         report["capture_sha256"] = hashlib.sha256(raw).hexdigest()
     report.update(
-        version=2, kind="scripted_control" if args.smoke else "captured_replies",
-        prompt_version=corpus.PUBLIC["version"], cases_sha256=cases,
-        checked_prepared_trial=bool(args.trial),
+        version=2, kind="captured_replies" if args.capture else "scripted_control",
+        prompt_version=corpus.PUBLIC["version"], corpus_version=corpus.VERSION, cases_sha256=cases,
+        checked_prepared_trial=bool(prepared),
         sha256={f.name: digest(f) for f in files}, seed_sha256=hashlib.sha256(seed).hexdigest(),
         python=platform.python_version(), system=platform.system(), machine=platform.machine(),
         versions=json.loads(subprocess.check_output([cli, "--version", "--json"]))["versions"],
@@ -236,7 +254,7 @@ def main():
     print(json.dumps(report, indent=2))
     if report["inconclusive_attempts"]:
         raise SystemExit("inconclusive grading, inspect cli_error and timeout cases")
-    if args.smoke:
+    if not args.capture:
         if (report["final_correct"] != len(corpus.TASKS)
                 or report["tasks"]["regions"][0]["cases"] != ["silent_wrong"]
                 or report["tasks"]["lengths"][0]["cases"] != ["rejected"]):

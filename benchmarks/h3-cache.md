@@ -43,6 +43,12 @@ the synthetic cell IDs for an independent count by cell. The
 [weather case](weather.md) used 2,000 shuffled copies, 342,000 qualifying
 samples, and the existing independent weather reference with H3 C cells.
 
+Weather data by [Open-Meteo](https://open-meteo.com/) under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The workload repeats
+and shuffles modified [ERA5 data](../examples/weather-real/README.md#source-and-preparation)
+from the Copernicus Climate Change Service for 2024. Neither the European
+Commission nor ECMWF is responsible for how these data are used.
+
 All 80 measured runs matched every reference group and all six counts.
 The input, semantic plan and output hashes agreed across builds for
 every case. Both builds also rejected each of five bad rows after 8,195

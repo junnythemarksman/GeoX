@@ -76,22 +76,30 @@ class Failure(Exception):
     """Fixed reason codes only. Keep paths, records and command logs private."""
 
 
-def measure(argv, project, sample, env):
+def measure(argv, project, sample, env, *, observe=None, stderr=subprocess.DEVNULL):
     """Record one process invocation and return captured stdout for verification."""
     # wait4 gives per-invocation resource usage, including children reaped by
     # the CLI. RUSAGE_CHILDREN in the harness would mix different samples.
     with tempfile.TemporaryFile() as stdout:
         start = time.perf_counter_ns()
         with subprocess.Popen(argv, cwd=project, env=env, stdout=stdout,
-                              stderr=subprocess.DEVNULL, start_new_session=True) as process:
+                              stderr=stderr, start_new_session=True) as process:
             try:
                 fd = os.pidfd_open(process.pid)
                 try:
-                    ready, _, _ = select.select([fd], [], [], COMMAND_TIMEOUT_S)
+                    deadline = time.monotonic() + COMMAND_TIMEOUT_S
+                    while True:
+                        if observe is not None:
+                            observe(process.pid)
+                        remaining = deadline - time.monotonic()
+                        if remaining <= 0:
+                            raise Failure("command_timeout")
+                        wait = remaining if observe is None else min(0.002, remaining)
+                        ready, _, _ = select.select([fd], [], [], wait)
+                        if ready:
+                            break
                 finally:
                     os.close(fd)
-                if not ready:
-                    raise Failure("command_timeout")
                 _, status, usage = os.wait4(process.pid, 0)
                 process.returncode = os.waitstatus_to_exitcode(status)
             except BaseException:

@@ -1,4 +1,4 @@
-"""Recheck first-run previews or ordered open-data examples against a trusted Linux build."""
+"""Recheck first-run previews or open-data examples against a trusted Linux build."""
 
 import argparse
 import hashlib
@@ -16,6 +16,11 @@ ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / "fixtures/first-run"
 EXAMPLES = ROOT / "examples"
 LOADER = Path("/lib64/ld-linux-x86-64.so.2")
+# The sandbox permits these two paths and the worker loads GEOS at runtime.
+# Keep in sync with src/spatial.rs.
+GEOS_C = Path("/lib/x86_64-linux-gnu/libgeos_c.so.1.18.1")
+GEOS_CORE = Path("/lib/x86_64-linux-gnu/libgeos.so.3.12.1")
+GEOS_VERSION = "3.12.1-CAPI-1.18.1"
 # Each case uses main.geox, geox.toml and exactly one synthetic input.
 # Expected rows and input counts, or the required rejection diagnostic.
 CASES = {
@@ -32,22 +37,38 @@ CASES = {
 
 class Example(NamedTuple):
     dataset: str
+    data: str
     expected: str
     total: int
     filtered: int
     groups: int
+    ordered: bool = True
+    zones: str | None = None
+
+    @property
+    def geos(self):
+        return bool(self.zones) or self.data.endswith(".parquet")
 
 
 REAL_CASES = {
-    "usgs-earthquakes/cells.geox": Example("earthquakes", "expected-cells.json", 133, 0, 80),
-    "usgs-earthquakes/daily.geox": Example("earthquakes", "expected-daily.json", 133, 0, 30),
-    "weather-real/main.geox": Example("weather", "expected.json", 504, 333, 15),
+    "usgs-earthquakes/cells.geox": Example("earthquakes", "earthquakes.csv", "expected-cells.json", 133, 0, 80),
+    "usgs-earthquakes/daily.geox": Example("earthquakes", "earthquakes.csv", "expected-daily.json", 133, 0, 30),
+    "weather-real/main.geox": Example("weather", "weather.csv", "expected.json", 504, 333, 15),
+}
+
+SPATIAL_CASES = {
+    "transit-real/main.geox": Example("stops", "glasgow.csv", "expected.json", 45, 31, 14, ordered=False),
+    "boundaries-real/main.geox": Example("states", "states.parquet", "expected.json", 6, 0, 6, ordered=False),
+    "join-real/main.geox": Example("places", "places.csv", "expected.json", 82, 0, 3, zones="states.csv"),
+    "join-real/pairs.geox": Example("places", "places.csv", "expected-pairs.json", 82, 0, 79, zones="states.csv"),
 }
 
 
 def dependencies(name, case):
     if isinstance(case, Example):
-        local = ("geox.toml", case.dataset + ".csv", case.expected)
+        local = ["geox.toml", case.data, case.expected]
+        if case.zones:
+            local.append(case.zones)
         return [name] + [str(Path(name).with_name(file)) for file in local]
     return ["main.geox", "geox.toml", name] + ([case[0]] if isinstance(case, tuple) else [])
 
@@ -68,13 +89,10 @@ def identity(path):
     return path, resolved, resolved.stat().st_mode, digest
 
 
-def build_inputs(cli):
-    """Re-resolve the empty-environment dynamic dependencies of both binaries."""
-    worker = cli.with_name("geox-worker")
+def linked_libraries(*binaries):
+    """Re-resolve dynamic dependencies with the same empty environment as the CLI."""
     libraries = {LOADER}
-    for binary in (cli, worker):
-        if not binary.is_file() or not os.access(binary, os.X_OK):
-            raise ValueError("missing executable")
+    for binary in binaries:
         result = subprocess.run([LOADER, "--list", binary], cwd="/", env={},
                                 capture_output=True, text=True, timeout=10, check=True)
         if result.stderr or not result.stdout:
@@ -85,6 +103,24 @@ def build_inputs(cli):
                 raise ValueError("unresolved library")
             if match[1] != "linux-vdso.so.1":
                 libraries.add(Path(match[1]))
+    return libraries
+
+
+def geos_inputs():
+    libraries = linked_libraries(GEOS_C)
+    # An unrelated dependency may be the target of a misdirected core link.
+    if not any(path.name == GEOS_CORE.name and resolve(path) == resolve(GEOS_CORE)
+               for path in libraries):
+        raise ValueError("unresolved GEOS core")
+    return tuple(map(identity, sorted(libraries | {GEOS_C, GEOS_CORE})))
+
+
+def build_inputs(cli):
+    worker = cli.with_name("geox-worker")
+    for binary in (cli, worker):
+        if not binary.is_file() or not os.access(binary, os.X_OK):
+            raise ValueError("missing executable")
+    libraries = linked_libraries(cli, worker)
     if not any(path.name == "libduckdb.so" for path in libraries):
         raise ValueError("unresolved DuckDB")
     return {
@@ -157,13 +193,22 @@ def invoke(cli, project, *args, rejection=None):
     return report
 
 
-def verify_preview(preview, rows, counts, limit, template):
+def records(rows, ordered):
+    if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
+        raise ValueError("expected a list of records")
+    # Compare unordered results as multisets so duplicate rows still count.
+    encoded = [encode(row) for row in rows]
+    return encoded if ordered else sorted(encoded)
+
+
+def verify_preview(preview, rows, counts, limit, template, ordered=True):
     wanted = dict(version=2, sampling="output_prefix", requested_limit=limit,
                   effective_limit=min(limit, template["policy"]["max_output_rows"]),
-                  rows=rows, counts=counts, returned=len(rows), ordered=True,
+                  counts=counts, returned=len(rows), ordered=ordered,
                   partial=False, input_sampled=False)
     actual = {key: preview[key] for key in wanted}
     if (encode(actual) != encode(wanted)
+            or records(preview["rows"], ordered) != records(rows, ordered)
             or preview["policy"]["network"] is not False
             or preview["policy"]["write"] is not False):
         raise ValueError("preview rows, counts, ordering or policy differ")
@@ -199,32 +244,67 @@ def digest(data):
     return "sha256:" + hashlib.sha256(data).hexdigest()
 
 
-def exercise_example(cli, files, name, case):
-    source, manifest, data, expected = dependencies(name, case)
-    template = tomllib.loads(files[manifest].decode())
+def check_bindings(template, source, case):
     datasets = template["datasets"]
-    binding = datasets[case.dataset]
-    # Reject dynamic GEOS dependencies, including TOML-escaped type names.
-    if (list(datasets) != [case.dataset] or binding["path"] != Path(data).name
-            or binding["format"] != "csv" or template["policy"]["network"] is not False
-            or b"spatial_join" in files[source] or not isinstance(binding["schema"], dict)
-            or any(field not in ("Float64", "Int64", "String", "Timestamp<UTC,ms>")
-                   for field in binding["schema"].values())):
-        raise ValueError("outside the ordered CSV example profile")
+    expected = {case.dataset: case.data}
+    if case.zones:
+        expected["states"] = case.zones
+    if (not isinstance(datasets, dict) or datasets.keys() != expected.keys()
+            or template["policy"]["network"] is not False
+            or (not case.zones and b"spatial_join" in source)):
+        raise ValueError("unexpected datasets, join or network request")
+    for dataset, filename in expected.items():
+        binding = datasets[dataset]
+        schema = binding["schema"]
+        if (binding["path"] != filename or binding["format"] != Path(filename).suffix[1:]
+                or not isinstance(schema, dict) or not schema):
+            raise ValueError("unexpected dataset binding")
+        if filename.endswith(".parquet"):
+            if schema != {"state": "String", "shape": "MultiPolygon<OGC:CRS84>"}:
+                raise ValueError("unexpected polygon schema")
+        elif any(field not in ("Float64", "Int64", "String", "Timestamp<UTC,ms>")
+                 for field in schema.values()):
+            raise ValueError("unexpected CSV schema")
+
+
+def verify_join(report, case, left, right):
+    def snapshot_info(dataset, data, rows):
+        return dict(dataset=dataset, format="csv", hash_basis="sealed_snapshot_after_copy",
+                    hash=digest(data), bytes=len(data), rows=rows)
+
+    expected = dict(left=snapshot_info(case.dataset, left, case.total),
+                    right=snapshot_info("states", right, 3),
+                    combined_bytes=len(left) + len(right))
+    if encode(report["join_inputs"]) != encode(expected):
+        raise ValueError("join input snapshots differ")
+
+
+def exercise_example(cli, files, name, case):
+    source, manifest, data, expected, *zones = dependencies(name, case)
+    template = tomllib.loads(files[manifest].decode())
+    check_bindings(template, files[source], case)
     rows = parse_json(files[expected])
     if not isinstance(rows, list) or len(rows) != case.groups:
         raise ValueError("unexpected number of reference records")
     counts = dict(input=case.total, processed=case.total - case.filtered, filtered=case.filtered,
                   invalid=0, groups=case.groups, output=case.groups)
+    if zones:
+        counts["join"] = dict(left=82, matched=79, unmatched=3, pairs=79, multi_match=0)
     with tempfile.TemporaryDirectory() as tmp:
         project = Path(tmp)
-        for file in (source, manifest, data):
+        for file in (source, manifest, data, *zones):
             (project / Path(file).name).write_bytes(files[file])
         out = project / "out"
         out.mkdir()
         query = Path(source).name
+        check = invoke(cli, project, "check", query)["check"]
+        plan = invoke(cli, project, "plan", query)["plan"]
+        if check["dataset"] != case.dataset or plan["requested_policy"]["network"] is not False:
+            raise ValueError("unexpected checked dataset or network request")
         report = invoke(cli, project, "preview", query, "--limit", str(case.groups))
-        verify_preview(report["preview"], rows, counts, case.groups, template)
+        verify_preview(report["preview"], rows, counts, case.groups, template, case.ordered)
+        if zones:
+            verify_join(report["preview"], case, files[data], files[zones[0]])
         if any(out.iterdir()):
             raise ValueError("preview wrote a file")
         args = ("run", query, "--output", "out/result.json")
@@ -232,16 +312,26 @@ def exercise_example(cli, files, name, case):
         run = report["run"]
         output = out / "result.json"
         published = output.read_bytes()
-        if (encode(parse_json(published)) != encode(rows)
+        if (records(parse_json(published), case.ordered) != records(rows, case.ordered)
                 or encode(report["counts"]) != encode(counts)
                 or encode(run["counts"]) != encode(counts)):
             raise ValueError("published rows or counts differ")
         if run["policy"]["network"] is not False or run["policy"]["granted"] is not True:
             raise ValueError("expected an offline grant")
-        if (run["source_hash"] != digest(files[source]) or run["input"]["dataset"] != case.dataset
+        if (run["plan"]["semantic_hash"] != plan["semantic_hash"]
+                or run["source_hash"] != digest(files[source]) or run["input"]["dataset"] != case.dataset
+                or run["input"]["format"] != Path(data).suffix[1:]
+                or run["input"]["hash_basis"] != "sealed_snapshot_after_copy"
+                or encode(run["input"]["bytes"]) != encode(len(files[data]))
+                or run["output"]["format"] != "json"
+                or encode(run["output"]["bytes"]) != encode(len(published))
                 or run["input"]["hash"] != digest(files[data])
                 or run["output"]["hash"] != digest(published)):
-            raise ValueError("source, input or output identity differs")
+            raise ValueError("plan, source, input or output identity differs")
+        if case.geos and run["versions"]["geos"] != GEOS_VERSION:
+            raise ValueError("unexpected GEOS version")
+        if zones:
+            verify_join(run, case, files[data], files[zones[0]])
         before = output.stat()
         invoke(cli, project, *args, rejection="GX-RUN-006")
         after = output.stat()
@@ -253,10 +343,12 @@ def exercise_example(cli, files, name, case):
 class Session:
     """Only the last round's passing cases can be skipped."""
 
-    def __init__(self, cli, directory=None, *, cache=True, real=False):
+    def __init__(self, cli, directory=None, *, cache=True, real=False, spatial=False):
+        if real and spatial:
+            raise ValueError("select only one example matrix")
         self.cli = cli
-        self.directory = directory or (EXAMPLES if real else FIXTURES)
-        self.real = real
+        self.directory = directory or (EXAMPLES if real or spatial else FIXTURES)
+        self.cases = SPATIAL_CASES if spatial else REAL_CASES if real else CASES
         self.cache = cache
         self.passed = {}
         self.runner = identity(Path(__file__))
@@ -265,28 +357,40 @@ class Session:
         previous, self.passed = self.passed, {}
         if identity(Path(__file__)) != self.runner:
             raise ValueError("restart the session after editing the runner")
-        cases = REAL_CASES if self.real else CASES
-        files = snapshot(self.directory, cases)
+        files = snapshot(self.directory, self.cases)
         cli = resolve(self.cli)
         disabled = None
         common = {}
+        geos = None
         if not self.cache:
             disabled = "disabled"
-        elif not self.real and not can_select(files):
+        elif self.cases is CASES and not can_select(files):
             disabled = "outside_first_run"
         else:
             try:
                 common = build_inputs(cli)
             except (OSError, ValueError, subprocess.SubprocessError):
                 disabled = "unknown_build"
+        if self.cases is SPATIAL_CASES and not disabled:
+            try:
+                geos = geos_inputs()
+            except (OSError, ValueError, subprocess.SubprocessError):
+                # Only the join and polygon cases load GEOS.
+                pass
         report = {}
-        execute = exercise_example if self.real else exercise
-        for identifier, case in cases.items():
+        execute = exercise if self.cases is CASES else exercise_example
+        for identifier, case in self.cases.items():
             names = dependencies(identifier, case)
             inputs = {**common, "case": case, **{name: files[name] for name in names}}
+            bypass = disabled
+            if not bypass and isinstance(case, Example) and case.geos:
+                if geos is None:
+                    bypass = "unknown_geos"
+                else:
+                    inputs["geos"] = geos
             old = previous.get(identifier)
-            if disabled:
-                reasons = [disabled]
+            if bypass:
+                reasons = [bypass]
             elif old is None:
                 reasons = ["no_previous_pass"]
             else:
@@ -298,7 +402,7 @@ class Session:
                 except (OSError, KeyError, TypeError, ValueError, RecursionError,
                         subprocess.SubprocessError) as error:
                     result.update(ok=False, error=str(error))
-            if result["ok"] and not disabled:
+            if result["ok"] and not bypass:
                 self.passed[identifier] = inputs
             report[identifier] = result
         return {"ok": all(case["ok"] for case in report.values()), "cases": report}
@@ -307,11 +411,13 @@ class Session:
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("geox", type=Path, help="built CLI beside its matching worker")
-    parser.add_argument("--real", action="store_true", help="test ordered USGS and weather CSV programs")
+    matrix = parser.add_mutually_exclusive_group()
+    matrix.add_argument("--real", action="store_true", help="test ordered USGS and weather CSV programs")
+    matrix.add_argument("--spatial", action="store_true", help="test transit, polygon and join programs")
     parser.add_argument("--watch", action="store_true", help="press Enter to repeat, EOF to exit")
     parser.add_argument("--no-cache", action="store_true", help="run all cases in every round")
     args = parser.parse_args()
-    session = Session(args.geox, cache=not args.no_cache, real=args.real)
+    session = Session(args.geox, cache=not args.no_cache, real=args.real, spatial=args.spatial)
     while True:
         try:
             report = session.check()

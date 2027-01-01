@@ -56,5 +56,17 @@ int main(void) {
     sample(-76, -84.999, 15, 14);
     puts(",");
     sample(165, 84.999, 15, 10);
+    puts(",");
+    sample(-73.9, 40.75, 2, 1);
+    puts(",");
+    sample(151.2, -33.86, 2, 1);
+    puts(",");
+    sample(-58.38, -34.60, 2, 1);
+    puts(",");
+    sample(0, -90, 2, 1);
+    puts(",");
+    sample(-180, 0, 2, 1);
+    puts(",");
+    sample(180, 0, 2, 1);
     puts("\n]");
 }
