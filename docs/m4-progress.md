@@ -84,7 +84,8 @@ defines the M4 gate.
   recorded 0/7 with sampled executable cases withheld from prompts; decision
   labels were public. It shared the evaluator's host without enforced
   filesystem or network isolation. Independently isolated trials and broader
-  comparisons remain open.
+  comparisons remain open. The [two-machine Ubuntu plan](../evals/agents/ubuntu-isolated-trial.md)
+  describes the proposed next trial; it is not evidence that it has run.
 - [Incremental static checks](../spec/incremental.md) provide a bounded,
   process-local Rust API with parity fixtures. The affected-test runner
   compares the selected cases with clean runs. The CLI remains uncached;

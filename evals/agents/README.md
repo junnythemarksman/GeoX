@@ -11,6 +11,10 @@ are public. This same-host pilot did not meet the independently isolated
 trial procedure below. Independent host isolation, repetitions and comparisons
 across models remain open.
 
+For a two-machine trial using an Ubuntu Hyper-V guest and a local Ollama
+model, follow the [isolated trial plan](ubuntu-isolated-trial.md). It specifies
+what may be transferred and which isolation checks must be recorded.
+
 ## Local one-shot pilot
 
 On 2027-01-01 the installed `sqlcoder:7b` GGUF model (Q4_0, Ollama 0.15.2)
