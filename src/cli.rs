@@ -234,9 +234,9 @@ fn help() -> Success {
          \x20     Validate the full result and print up to 1,000 rows on stdout.\n\
          \x20     No files are written. The rows can contain sensitive data.\n\
          \x20 run <file> --output <path>\n\
-         \x20     Run the same checks, execute the program on its data with DuckDB\n\
-         \x20     and write the result as a JSON array. The policy of geox.toml\n\
-         \x20     applies. A failed run leaves an existing output file unchanged.\n\
+         \x20     Run the same checks and execute the program with DuckDB under\n\
+         \x20     the policy in geox.toml. Write the JSON array to a new filename.\n\
+         \x20     GeoX refuses to replace existing files or symbolic links.\n\
          \x20     With --json, report counts and a versioned run manifest.\n\
          \x20     GEOX_WORKER can hold the absolute path of the worker program,\n\
          \x20     which is otherwise geox-worker beside geox.\n\

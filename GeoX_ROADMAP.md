@@ -745,6 +745,8 @@ Dates are relative to kickoff and are estimates for one experienced primary deve
 
 **Gate:** `check`/plan require no database query or unauthorized file read; invalid type/field/argument errors have stable codes and spans; whitespace-only edits produce identical typed semantic plans.
 
+**Technical gate decision (2027-01-01):** accepted for the trusted-local scope after the sandbox and publication reassessment. See the [M1/M2 gate review](docs/m1-m2-gate-review.md). Later changes require the affected checks again.
+
 ### M2 — Local vertical slice
 
 - [ ] DuckDB adapter and capability probe; parameterized lowering.
@@ -757,7 +759,11 @@ Dates are relative to kickoff and are estimates for one experienced primary deve
 
 **Gate:** fixture counts reconcile (3 input, 1 explicitly filtered, 2 processed, 1 group) and expected H3 output matches; missing capability fails before scanning; invalid coordinates deny publication; blocked path/network/limit tests pass.
 
+**Technical gate decision (2027-01-01):** accepted for trusted local Linux x86-64 projects and data after the sandbox and publication reassessment. See the [M1/M2 gate review](docs/m1-m2-gate-review.md). Later changes require the affected checks again.
+
 ### M3 — Spatial alpha
+
+`web_mercator` implements the first forward CRS84-to-EPSG:3857 point projection within a defined square map extent. See the [spatial contract](spec/spatial-alpha.md) and [conformance fixtures](fixtures/spatial-alpha/README.md). Inverse transforms, geometry I/O and spatial joins remain future work; this slice does not pass the M3 gate.
 
 - [ ] Add geometry types and explicit CRSMetadata plus transforms; implement only supported narrow semantics.
 - [ ] Distinguish projected and geographic distance/area.

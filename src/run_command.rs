@@ -24,7 +24,7 @@ use crate::check;
 use crate::cli::Success;
 
 /// Version of the `run` field, specified in spec/run.md.
-const RUN_VERSION: u32 = 1;
+const RUN_VERSION: u32 = 2;
 
 pub enum Action<'a> {
     Run(&'a str),
@@ -115,7 +115,7 @@ pub fn execute(file: &str, action: Action<'_>) -> Result<Success, Vec<Diagnostic
         "input": {
             "dataset": dataset.name, "format": dataset.format, "schema": ir.nodes[0].output,
             "bytes": provenance.input_bytes, "hash": provenance.input_hash,
-            "hash_basis": "descriptor_after_staging",
+            "hash_basis": "sealed_snapshot_after_copy",
         },
         "output": {
             "format": "json", "schema": ir.nodes.last().expect("the IR has a scan").output,

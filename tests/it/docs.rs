@@ -45,6 +45,7 @@ fn names_and_operator_ids() {
             ("point", "point"),
             ("h3", "h3"),
             ("count", "count_rows"),
+            ("web_mercator", "web_mercator"),
         ]
     );
 }
@@ -59,14 +60,15 @@ fn signatures() {
             "point(lon: Float64 or Int64, lat: Float64 or Int64) -> Point<OGC:CRS84>",
             "h3(position: Point<OGC:CRS84>, resolution: Int64) -> H3Cell<resolution>",
             "count() -> Int64",
+            "web_mercator(position: Point<OGC:CRS84>) -> Point<EPSG:3857>",
         ]
     );
 }
 
 #[test]
 fn search_matches_every_word_and_ranks_names_first() {
-    // The text of h3 also mentions a point.
-    assert_eq!(names("point"), ["point", "h3"]);
+    // Both h3 and web_mercator also mention a point.
+    assert_eq!(names("point"), ["point", "h3", "web_mercator"]);
     assert_eq!(names("count"), ["count"]);
     assert_eq!(names("  RESOLUTION\tH3 "), ["h3"]);
     assert_eq!(names("gx-type-002"), ["point"]);
@@ -170,7 +172,7 @@ fn unknown_name_exits_3() {
         assert_eq!(diagnostic["actual"], json!({"name": "H3"}));
         assert_eq!(
             diagnostic["expected"],
-            json!({"names": ["is_present", "point", "h3", "count"]})
+            json!({"names": ["is_present", "point", "h3", "count", "web_mercator"]})
         );
         assert_eq!(report.get("docs"), None);
     }

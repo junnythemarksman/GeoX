@@ -1,10 +1,10 @@
 //! The parent enforces the policy, starts the worker and checks its reply.
 //! Only `geox run` can publish the result. A preview has no destination.
 //!
-//! Paths are checked again right before they are used, but a check and the use
-//! after it are two steps. Another process that changes links or directories
-//! between them can still redirect a read or a write. Only isolation by the
-//! operating system closes that gap.
+//! Input and output objects are pinned before the worker starts. A moved
+//! directory keeps its pinned identity; a concurrent writer can still change
+//! the input while the worker makes its sealed copy. The worker's operating
+//! system restrictions do not confine the parent CLI.
 #![expect(
     clippy::result_large_err,
     reason = "each error is made once and ends the run"
@@ -14,8 +14,9 @@ use std::ffi::OsStr;
 use std::fs;
 use std::io::{Read, Write};
 use std::num::NonZeroU64;
+use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, ExitStatus, Stdio};
+use std::process::{Child, ExitStatus};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread;
@@ -27,12 +28,16 @@ use serde_json::{json, Value};
 use crate::diagnostics::{Code, Diagnostic, Location};
 use crate::job::{
     Capability, Failure, Input, InputFormat, Job, OutputColumn, Provenance, Query, Reply,
-    JOB_VERSION,
+    JOB_VERSION, MAX_SNAPSHOT_BYTES,
 };
 use crate::manifest::{
-    resolve, Dataset, Format, GrantedPolicy, Manifest, OperatorGrant, PolicyTerms,
+    resolve, resolve_output, Dataset, Format, GrantedPolicy, Manifest, OperatorGrant, PolicyTerms,
 };
+use crate::registry::WEB_MERCATOR_MAX_LATITUDE;
 use crate::sql::Refusal;
+
+mod input_pin;
+mod sandbox;
 
 /// The memory that the engine of the worker may use. It is fixed in this
 /// version and no manifest key changes it.
@@ -64,6 +69,20 @@ fn check_cancel(flag: &AtomicBool) -> Result<(), Diagnostic> {
         return Err(canceled());
     }
     Ok(())
+}
+
+fn pin_unsupported(error: &std::io::Error) -> bool {
+    if error.kind() == std::io::ErrorKind::Unsupported {
+        return true;
+    }
+    #[cfg(target_os = "linux")]
+    {
+        matches!(error.raw_os_error(), Some(libc::ENOSYS | libc::EINVAL))
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        false
+    }
 }
 
 /// What one run works on. The person who starts it is the operator and grants
@@ -164,8 +183,8 @@ pub fn find_worker(configured: Option<&OsStr>, executable: &Path) -> Result<Path
 }
 
 impl Run<'_> {
-    /// Executes `query` and publishes its result. After any error an existing
-    /// output file is unchanged.
+    /// Executes `query` and publishes to a fresh output name. Existing entries
+    /// are rejected and remain unchanged.
     pub fn execute(&self, query: Query) -> Result<Counts, Diagnostic> {
         self.execute_report(query).map(|result| result.counts)
     }
@@ -191,6 +210,24 @@ impl Run<'_> {
         };
         let policy = evaluation.policy(false)?;
         let destination = self.destination(&policy)?;
+        // The spelling itself must be new: a dangling symlink is occupied too.
+        let requested = self.project.join(self.output);
+        match requested.symlink_metadata() {
+            Ok(metadata) if metadata.file_type().is_symlink() => {
+                return Err(self.unwritable("its filename is an existing symbolic link"));
+            }
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(self.unwritable(&error.kind().to_string())),
+        }
+        let publication = crate::publish::FreshOutput::prepare(self.project, &destination)
+            .map_err(|error| {
+                if pin_unsupported(&error) {
+                    unavailable("The operating system cannot pin the output safely.".into())
+                } else {
+                    self.unwritable(&error.kind().to_string())
+                }
+            })?;
         let result = evaluation.evaluate(query, &policy, None, cancel)?;
         let mut contents = serde_json::to_vec(&result.records())
             .map_err(|_| broken("sent a result that is not JSON"))?;
@@ -202,9 +239,9 @@ impl Run<'_> {
             return Err(self.unwritable("its path changed during the run"));
         }
         check_cancel(cancel)?;
-        let published =
-            crate::publish::publish_if(&destination, &contents, || !cancel.load(Ordering::Relaxed))
-                .map_err(|error| self.unwritable(&error.kind().to_string()))?;
+        let published = publication
+            .publish_if(&contents, || !cancel.load(Ordering::Relaxed))
+            .map_err(|error| self.unwritable(&error.kind().to_string()))?;
         if !published {
             return Err(canceled());
         }
@@ -231,11 +268,19 @@ impl Run<'_> {
         };
         let path = resolve(self.project, Path::new(self.output))
             .map_err(|_| denied("unresolvable", "cannot be resolved"))?;
-        if !inside(&policy.terms().write_roots, &path) {
+        if !inside(&policy.terms().write_roots, &path)
+            || !self.manifest.policy.write_root_matches(&path)
+        {
             let problem = "does not lead into policy.write_roots";
             return Err(denied("outside_write_roots", problem));
         }
-        let datasets = self.manifest.datasets.iter().map(|d| d.path.as_path());
+        // A dataset link can be redirected while the worker runs. Protect
+        // both the target bound at manifest load and the current target.
+        let datasets = self
+            .manifest
+            .datasets
+            .iter()
+            .flat_map(|dataset| [dataset.path.as_path(), dataset.declared_path.as_path()]);
         let project_files = [Path::new("geox.toml"), Path::new(self.source)];
         for file in datasets.chain(project_files) {
             let file = resolve(self.project, file)
@@ -246,6 +291,13 @@ impl Run<'_> {
             }
         }
 
+        // Check the user's path before execution and again before staging.
+        // A concurrent directory change after the check can still redirect a write.
+        let destination = resolve_output(self.project, Path::new(self.output))
+            .map_err(|_| self.unwritable("its path cannot be traversed"))?;
+        if destination != path {
+            return Err(self.unwritable("its path changed during resolution"));
+        }
         if path.exists() && !path.is_file() {
             return Err(self.unwritable("it is not a regular file"));
         }
@@ -345,9 +397,10 @@ impl Evaluation<'_> {
         cancel: &AtomicBool,
     ) -> Result<Validated, Diagnostic> {
         let limits = policy.terms();
-        let job = Job {
+        let (input, pinned_input) = self.input(policy)?;
+        let mut job = Job {
             version: JOB_VERSION,
-            input: self.input(policy)?,
+            input,
             query,
             max_input_bytes: limits.max_input_bytes,
             preview_limit,
@@ -355,7 +408,7 @@ impl Evaluation<'_> {
             memory_limit_bytes: MEMORY_LIMIT_BYTES,
         };
         let timeout = Duration::from_millis(limits.timeout_ms);
-        let reply = call_worker(self.worker, &job, timeout, cancel)?;
+        let reply = call_worker(self.worker, &mut job, &pinned_input, timeout, cancel)?;
         check_cancel(cancel)?;
         self.accept(job, reply)
     }
@@ -372,7 +425,7 @@ impl Evaluation<'_> {
             max_input_bytes: if preview {
                 MAX_PREVIEW_INPUT_BYTES
             } else {
-                u64::MAX
+                MAX_SNAPSHOT_BYTES
             },
             max_output_rows: u64::MAX,
             timeout_ms: if preview { MAX_PREVIEW_MS } else { u64::MAX },
@@ -387,12 +440,17 @@ impl Evaluation<'_> {
     }
 
     /// The dataset file with every link followed, if the policy allows it.
-    fn input(&self, policy: &GrantedPolicy) -> Result<Input, Diagnostic> {
+    fn input(&self, policy: &GrantedPolicy) -> Result<(Input, fs::File), Diagnostic> {
         let name = &self.dataset.name;
         let limits = policy.terms();
-        let path = resolve(self.project, &self.dataset.path)
+        let declared = &self.dataset.declared_path;
+        let path = resolve(self.project, declared)
             .ok()
-            .filter(|path| inside(&limits.read_roots, path))
+            .filter(|path| {
+                *path == self.dataset.path
+                    && inside(&limits.read_roots, path)
+                    && self.manifest.policy.read_root_matches(path)
+            })
             .ok_or_else(|| Diagnostic {
                 actual: Some(json!({"dataset": name, "problem": "outside_read_roots"})),
                 ..Diagnostic::error(
@@ -406,24 +464,49 @@ impl Evaluation<'_> {
                 format!("The dataset `{name}` cannot be read: {reason}."),
             )
         };
-        let metadata = fs::metadata(&path).map_err(|e| unreadable(&e.kind().to_string()))?;
+        // The static resolver accepts missing components. Require the kernel
+        // to traverse the exact spelling before giving the worker a filename.
+        let metadata = fs::metadata(declared).map_err(|e| unreadable(&e.kind().to_string()))?;
         if !metadata.is_file() {
             return Err(unreadable("it is not a regular file"));
         }
-        let (bytes, max) = (metadata.len(), limits.max_input_bytes);
+        if declared
+            .canonicalize()
+            .map_err(|e| unreadable(&e.kind().to_string()))?
+            != path
+        {
+            return Err(unreadable("its path changed during resolution"));
+        }
+        let pinned = input_pin::open(self.project, &path, &metadata).map_err(|error| {
+            if pin_unsupported(&error) {
+                unavailable("The operating system cannot pin the input safely.".into())
+            } else {
+                unreadable(&error.kind().to_string())
+            }
+        })?;
+        let (bytes, max) = (
+            pinned
+                .metadata()
+                .map_err(|error| unreadable(&error.kind().to_string()))?
+                .len(),
+            limits.max_input_bytes,
+        );
         if bytes > max {
             return Err(self.input_too_large(bytes, max));
         }
-        Ok(Input {
-            path: path
-                .into_os_string()
-                .into_string()
-                .map_err(|_| unreadable("its path is not valid UTF-8"))?,
-            format: match self.dataset.format {
-                Format::Csv => InputFormat::Csv,
-                Format::Parquet => InputFormat::Parquet,
+        let fd = pinned.as_raw_fd();
+        Ok((
+            Input {
+                path: format!("/proc/self/fd/{fd}"),
+                inherited_fd: Some(fd),
+                snapshot_fd: None,
+                format: match self.dataset.format {
+                    Format::Csv => InputFormat::Csv,
+                    Format::Parquet => InputFormat::Parquet,
+                },
             },
-        })
+            pinned,
+        ))
     }
 
     fn input_too_large(&self, bytes: u64, max: u64) -> Diagnostic {
@@ -541,6 +624,13 @@ impl Evaluation<'_> {
                 format!("The dataset `{name}` has a coordinate outside its allowed range."),
                 Some(json!({"lon": {"min": -180, "max": 180}, "lat": {"min": -90, "max": 90}})),
             ),
+            Failure::Projection => (
+                Code::DataProjectionOutOfRange,
+                format!("The dataset `{name}` has a latitude outside the Web Mercator map extent."),
+                Some(
+                    json!({"lat": {"min": -WEB_MERCATOR_MAX_LATITUDE, "max": WEB_MERCATOR_MAX_LATITUDE}}),
+                ),
+            ),
             Failure::RowLimit => (
                 Code::RunRowLimit,
                 "The result has more rows than policy.max_output_rows.".into(),
@@ -608,27 +698,21 @@ impl Serialize for Record<'_> {
 /// Runs one job and returns the reply. The worker has ended when this returns.
 fn call_worker(
     worker: &Path,
-    job: &Job,
+    job: &mut Job,
+    input: &fs::File,
     timeout: Duration,
     cancel: &AtomicBool,
 ) -> Result<Reply, Diagnostic> {
     check_cancel(cancel)?;
     let started = Instant::now();
-    let mut child = Command::new(worker)
-        // Nothing in the project directory can then be found by a relative
-        // name.
-        .current_dir("/")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        // It could quote raw data, and an unread pipe could block the worker.
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|error| {
+    let (mut child, snapshot) =
+        sandbox::spawn(worker, input, job.max_input_bytes).map_err(|error| {
             unavailable(format!(
-                "The worker program cannot be started: {}.",
+                "The sandboxed worker cannot be started: {}.",
                 error.kind()
             ))
         })?;
+    job.input.snapshot_fd = Some(snapshot.as_raw_fd());
     // From the moment spawn succeeds, every early return must reap the child.
     let result = converse(&mut child, job, started, timeout, cancel);
     if result.is_err() {
@@ -654,9 +738,8 @@ fn converse(
     let (Some(mut stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
         return Err(broken("has no pipes"));
     };
-    // Each pipe has its own thread, so neither side can wait for the other. No
-    // thread is joined, because a process that the worker started could keep a
-    // pipe open past the timeout.
+    // Each pipe has its own thread so neither side waits on the other.
+    // On timeout the parent kills the worker, closing the peer endpoints.
     thread::spawn(move || {
         // A worker that stops reading shows its reason in its reply or status.
         let _ = stdin.write_all(&serialized);

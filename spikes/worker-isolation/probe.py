@@ -1,17 +1,25 @@
 """Test a trusted GeoX worker in a private Linux mount and network namespace."""
 
 import argparse
+import fcntl
 import hashlib
 import json
 import os
 import platform
+import shutil
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 
 FIXTURES = Path(__file__).resolve().parents[2] / "fixtures" / "first-run"
 DUCKDB_SHA256 = "8c21ed8e6016bda56658332f00cc3c36c9fe37950a18ce5fd25d963d848e2b8b"
 LIB = "/lib/x86_64-linux-gnu"
+# Linux UAPI flags absent from Python 3.11.
+MFD_NOEXEC_SEAL = 0x8
+F_SEAL_EXEC = 0x20
+SEALED = (F_SEAL_EXEC | fcntl.F_SEAL_SEAL | fcntl.F_SEAL_WRITE
+          | fcntl.F_SEAL_GROW | fcntl.F_SEAL_SHRINK)
 LIBRARIES = ["/lib64/ld-linux-x86-64.so.2"] + [
     f"{LIB}/{name}" for name in (
         "libgcc_s.so.1", "libstdc++.so.6", "libc.so.6", "libm.so.6",
@@ -58,12 +66,12 @@ def launcher(worker, library):
     return args
 
 
-def child(base, fixture, command, data=b"", *, preflight=False):
+def child(base, fixture, command, data=b"", *, preflight=False, extra_fds=()):
     with fixture.open("rb") as source:
         fd = source.fileno()
         args = [*base, "--ro-bind-fd", str(fd), "/input", "--remount-ro", "/", "--", *command]
         result = subprocess.run(args, input=data, capture_output=True, timeout=10,
-                                env={}, pass_fds=(fd,))
+                                env={}, pass_fds=(fd, *extra_fds))
     if result.returncode:
         reason = result.stderr[:400].decode(errors="replace").strip()
         error = Unavailable if preflight else RuntimeError
@@ -101,7 +109,7 @@ def preflight(base):
             raise RuntimeError(f"{path} is missing or writable")
 
 
-def job(fixture, path):
+def job(fixture, snapshot_fd):
     # Fixed synthetic job, independent of the compiler. Never accept SQL from
     # the command line. Input columns are bound by name by the real worker.
     groups = (
@@ -110,8 +118,11 @@ def job(fixture, path):
         "WHERE c1 IS NOT NULL AND c2 IS NOT NULL GROUP BY cell"
     )
     return {
-        "version": 4,
-        "input": {"path": path, "format": "Csv" if fixture.suffix == ".csv" else "Parquet"},
+        "version": 6,
+        "input": {
+            "path": "/proc/self/fd/3", "inherited_fd": 3, "snapshot_fd": snapshot_fd,
+            "format": "Csv" if fixture.suffix == ".csv" else "Parquet",
+        },
         "query": {
             "input_columns": [{"name": n, "ty": "Float64"} for n in ["lon", "lat"]],
             "sql": f"SELECT printf('%x', cell), events FROM ({groups}) ORDER BY cell",
@@ -125,6 +136,39 @@ def job(fixture, path):
     }
 
 
+def run_job(base, fixture, host_path=False):
+    try:
+        flags = os.MFD_CLOEXEC | os.MFD_ALLOW_SEALING | MFD_NOEXEC_SEAL
+        fd = os.memfd_create("geox-probe", flags)
+    except (AttributeError, OSError) as error:
+        raise Unavailable("cannot create a non-executable sealable memfd") from error
+    try:
+        # Reserve 3 for the O_PATH descriptor opened inside the namespace.
+        if fd <= 3:
+            duplicate = fcntl.fcntl(fd, fcntl.F_DUPFD_CLOEXEC, 4)
+            os.close(fd)
+            fd = duplicate
+        request = job(fixture, fd)
+        if host_path:
+            request["input"]["path"] = str(fixture)
+        result = child(base, fixture, ["/start", str(fixture)], json.dumps(request).encode(),
+                       extra_fds=(fd,))
+        response = json.loads(result)
+        if not isinstance(response, dict):
+            raise RuntimeError(f"{fixture.name}: malformed worker reply")
+        if not host_path:
+            if fcntl.fcntl(fd, fcntl.F_GET_SEALS) != SEALED:
+                raise RuntimeError(f"{fixture.name}: worker did not seal the input copy")
+            expected = fixture.read_bytes()
+            if os.fstat(fd).st_size != len(expected) or os.pread(fd, len(expected), 0) != expected:
+                raise RuntimeError(f"{fixture.name}: snapshot differs from fixture")
+        elif os.fstat(fd).st_size:
+            raise RuntimeError("the rejected request copied data")
+        return response
+    finally:
+        os.close(fd)
+
+
 def exercise(base):
     for name, expected in [
         ("reordered.csv", None), ("pings.parquet", None),
@@ -132,18 +176,13 @@ def exercise(base):
         ("pings.csv", "Engine"),
     ]:
         fixture = FIXTURES / name
-        # The last job deliberately names the host path instead of /input.
-        path = str(fixture) if expected == "Engine" else "/input"
-        data = json.dumps(job(fixture, path)).encode()
-        response = json.loads(child(base, fixture, ["/worker"], data))
-        if not isinstance(response, dict):
-            raise RuntimeError(f"{name}: malformed worker reply")
+        response = run_job(base, fixture, host_path=expected == "Engine")
         if expected:
             failure = response.get("Failed", {})
             if not isinstance(failure, dict) or failure.get("failure") != expected:
                 raise RuntimeError(f"{name}: expected {expected} failure")
-            if expected == "Engine" and "(os error 2)" not in failure.get("message", ""):
-                raise RuntimeError(f"{name}: expected the host path to be absent")
+            if expected == "Engine" and "inherited descriptor" not in failure.get("message", ""):
+                raise RuntimeError(f"{name}: expected rejection of the host pathname")
             continue
         result = response.get("Done", {})
         if (not isinstance(result, dict) or result.get("rows") != [["822d57fffffffff", 2]]
@@ -162,7 +201,18 @@ def main():
     try:
         base = launcher(args.worker.resolve(), args.library.resolve())
         preflight(base)
-        exercise(base)
+        rustc = shutil.which("rustc")
+        if not rustc:
+            raise Unavailable("requires rustc to build the namespace bootstrap")
+        with tempfile.TemporaryDirectory(prefix="geox-probe-") as directory:
+            bootstrap = Path(directory) / "start"
+            build = subprocess.run(
+                [rustc, "--edition=2021", Path(__file__).with_name("start.rs"), "-o", bootstrap],
+                capture_output=True, timeout=10,
+            )
+            if build.returncode:
+                raise Unavailable("could not build the namespace bootstrap")
+            exercise([*base, "--ro-bind", bootstrap, "/start"])
     except Unavailable as error:
         print(f"Probe unavailable: {error}", file=sys.stderr)
         return 2

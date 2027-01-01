@@ -141,6 +141,7 @@ fn catalog_ids_phases_and_exits() {
         ("GX-TYPE-007", Phase::Typecheck, 2),
         ("GX-SCHEMA-001", Phase::Input, 5),
         ("GX-DATA-001", Phase::Input, 5),
+        ("GX-DATA-002", Phase::Input, 5),
         ("GX-MANIFEST-001", Phase::Manifest, 2),
         ("GX-MANIFEST-002", Phase::Manifest, 2),
         ("GX-MANIFEST-003", Phase::Manifest, 2),

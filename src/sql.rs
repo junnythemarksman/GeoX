@@ -2,7 +2,7 @@
 //!
 //! Each node except a sort becomes one common table expression, named like the
 //! node (`n1`). A field is a column named by its ID (`f1`), and a point is the
-//! two columns `f1_lon` and `f1_lat`. Names and literals stay outside the SQL.
+//! pair `f1_lon`, `f1_lat` or `f1_x`, `f1_y`. Names and literals stay outside the SQL.
 //! Each literal gets one typed parameter, even when a coordinate expression
 //! is used again in the validation branches.
 //!
@@ -21,7 +21,9 @@ use crate::ir::{
     Argument, Expr, ExprKind, FieldRef, Ir, Literal, Node, Operation, OutputField, Range, SortKey,
     Unspecified,
 };
-use crate::job::{Column, ColumnType, OutputColumn, Parameter, Query};
+use crate::job::{
+    Column, ColumnType, OutputColumn, Parameter, Query, SCHEMA_MARK, WEB_MERCATOR_MARK,
+};
 use crate::registry::{BuiltinId, BUILTINS};
 use crate::semantics::{CompareOp, SortDirection, Type};
 
@@ -74,7 +76,7 @@ pub fn compile(ir: &Ir) -> Result<Query, Refusal> {
             .iter()
             .map(|field| OutputColumn {
                 name: field.field.name.clone(),
-                json: field.ty == Type::Point,
+                json: field.ty.is_point(),
             })
             .collect(),
     })
@@ -88,7 +90,9 @@ fn input_column(field: &OutputField) -> Column {
             Type::Int64 => ColumnType::Int64,
             Type::Float64 => ColumnType::Float64,
             Type::String => ColumnType::String,
-            Type::Point | Type::H3Cell(_) => unreachable!("a dataset declares only scalars"),
+            Type::Point | Type::WebMercator | Type::H3Cell(_) => {
+                unreachable!("a dataset declares only scalars")
+            }
         },
     }
 }
@@ -130,6 +134,9 @@ impl<'a> Compiler<'a> {
             Operation::Derive { field, value } => {
                 let value = match expressions.expression(value) {
                     Value::Scalar(value) => format!("{value} AS {}", field.id),
+                    Value::WebMercator { x, y } => {
+                        format!("{x} AS {0}_x, {y} AS {0}_y", field.id)
+                    }
                     Value::Point { lon, lat } => {
                         format!("{lon} AS {0}_lon, {lat} AS {0}_lat", field.id)
                     }
@@ -176,7 +183,7 @@ impl<'a> Compiler<'a> {
         if !nulls.is_empty() {
             let message = "a field that is declared non-null holds a null";
             self.check(
-                &format!("max(CAST(error('{message}') AS DOUBLE))"),
+                &format!("max(CAST(error('{SCHEMA_MARK}{message}') AS DOUBLE))"),
                 &format!("{} WHERE {}", scan.id, nulls.join(" OR ")),
             );
         }
@@ -243,6 +250,7 @@ fn columns<'f>(fields: impl Iterator<Item = &'f OutputField>) -> String {
         .map(|field| match value_of(&field.field, field.ty) {
             Value::Scalar(column) => column,
             Value::Point { lon, lat } => format!("{lon}, {lat}"),
+            Value::WebMercator { x, y } => format!("{x}, {y}"),
         })
         .collect();
     columns.join(", ")
@@ -256,6 +264,9 @@ fn published(field: &OutputField) -> String {
         (Value::Point { lon, lat }, _) => format!(
             "'{{\"lon\":' || CAST({lon} AS VARCHAR) || ',\"lat\":' || CAST({lat} AS VARCHAR) || '}}'"
         ),
+        (Value::WebMercator { x, y }, _) => format!(
+            "'{{\"x\":' || CAST({x} AS VARCHAR) || ',\"y\":' || CAST({y} AS VARCHAR) || '}}'"
+        ),
         (Value::Scalar(cell), Type::H3Cell(_)) => format!("lower(to_hex({cell}))"),
         (Value::Scalar(value), _) => value,
     }
@@ -265,6 +276,7 @@ fn published(field: &OutputField) -> String {
 enum Value {
     Scalar(String),
     Point { lon: String, lat: String },
+    WebMercator { x: String, y: String },
 }
 
 fn value_of(field: &FieldRef, ty: Type) -> Value {
@@ -273,6 +285,10 @@ fn value_of(field: &FieldRef, ty: Type) -> Value {
         Type::Point => Value::Point {
             lon: format!("{id}_lon"),
             lat: format!("{id}_lat"),
+        },
+        Type::WebMercator => Value::WebMercator {
+            x: format!("{id}_x"),
+            y: format!("{id}_y"),
         },
         _ => Value::Scalar(id.to_string()),
     }
@@ -301,7 +317,9 @@ impl Expressions<'_> {
     fn scalar(&mut self, expr: &Expr) -> String {
         match self.expression(expr) {
             Value::Scalar(value) => value,
-            Value::Point { .. } => unreachable!("only is_present and h3 take a point"),
+            Value::Point { .. } | Value::WebMercator { .. } => {
+                unreachable!("a scalar was expected")
+            }
         }
     }
 
@@ -353,6 +371,7 @@ impl Expressions<'_> {
                 // Keep both coordinates in the statement, including their
                 // parameters, even though a valid point is always present.
                 Value::Point { lon, lat } => format!("({lon} IS NOT NULL AND {lat} IS NOT NULL)"),
+                Value::WebMercator { x, y } => format!("({x} IS NOT NULL AND {y} IS NOT NULL)"),
             },
             (BuiltinId::Point, [lon, lat]) => {
                 return Value::Point {
@@ -367,9 +386,30 @@ impl Expressions<'_> {
                 let resolution = self.scalar(&resolution.value);
                 format!("geox_h3({lat}, {lon}, CAST({resolution} AS INTEGER))")
             }
+            (BuiltinId::WebMercator, [position]) => return self.web_mercator(position),
             (BuiltinId::Count, []) => "count(*)".into(),
             _ => unreachable!("each call has the arguments of its builtin"),
         })
+    }
+
+    /// Spherical Mercator with the WGS 84 semi-major axis in metres.
+    fn web_mercator(&mut self, position: &Argument) -> Value {
+        let Value::Point { lon, mut lat } = self.expression(&position.value) else {
+            unreachable!("web_mercator takes a geographic point")
+        };
+        if let Some(Range { min, max }) = position.runtime_latitude_range {
+            // Invalid geographic coordinates become NULL in the pipeline.
+            // Only classify a valid point as outside the projection domain.
+            let inside = format!("({lat} BETWEEN {min}e0 AND {max}e0)");
+            self.ranges.push(format!(
+                "CASE WHEN {lon} IS NOT NULL AND NOT {inside} THEN CAST(error('{WEB_MERCATOR_MARK}') AS DOUBLE) END"
+            ));
+            lat = format!("(CASE WHEN {inside} THEN {lat} END)");
+        }
+        Value::WebMercator {
+            x: format!("(6378137e0 * radians({lon}))"),
+            y: format!("(6378137e0 * asinh(tan(radians({lat}))))"),
+        }
     }
 
     /// A DOUBLE, or null when the value is outside its range. The range holds only

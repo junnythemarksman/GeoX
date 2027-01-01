@@ -98,6 +98,8 @@ pub enum Code {
     SchemaDuplicateHeader,
     /// A coordinate in the input is outside its allowed range.
     DataCoordinateOutOfRange,
+    /// A geographic point lies outside the Web Mercator map extent.
+    DataProjectionOutOfRange,
     /// The manifest is missing, unreadable or too large.
     ManifestUnreadable,
     /// The manifest is not valid TOML.
@@ -108,7 +110,7 @@ pub enum Code {
     ManifestMissingKey,
     /// A manifest value of the wrong TOML type.
     ManifestWrongType,
-    /// A language version, dataset format or field type that GeoX does not support.
+    /// An unsupported language version, dataset format, field type or empty schema.
     ManifestUnsupportedValue,
     /// A policy limit outside its range.
     ManifestOutOfRange,
@@ -142,7 +144,7 @@ pub enum Code {
 
 impl Code {
     /// The whole catalog. Add each new code here and to the JSON schema.
-    pub const ALL: [Self; 44] = [
+    pub const ALL: [Self; 45] = [
         Self::CliUsage,
         Self::CliNotImplemented,
         Self::CliUnreadableSource,
@@ -167,6 +169,7 @@ impl Code {
         Self::TypeIntegerOverflow,
         Self::SchemaDuplicateHeader,
         Self::DataCoordinateOutOfRange,
+        Self::DataProjectionOutOfRange,
         Self::ManifestUnreadable,
         Self::ManifestSyntax,
         Self::ManifestUnknownKey,
@@ -215,6 +218,7 @@ impl Code {
             Self::TypeNotAggregate => ("GX-TYPE-006", Phase::Typecheck, InvalidProgram),
             Self::TypeIntegerOverflow => ("GX-TYPE-007", Phase::Typecheck, InvalidProgram),
             Self::SchemaDuplicateHeader => ("GX-SCHEMA-001", Phase::Input, RunFailed),
+            Self::DataProjectionOutOfRange => ("GX-DATA-002", Phase::Input, RunFailed),
             Self::DataCoordinateOutOfRange => ("GX-DATA-001", Phase::Input, RunFailed),
             Self::ManifestUnreadable => ("GX-MANIFEST-001", Phase::Manifest, InvalidProgram),
             Self::ManifestSyntax => ("GX-MANIFEST-002", Phase::Manifest, InvalidProgram),

@@ -43,6 +43,7 @@ invalid dataset. Each failure must leave any existing output intact.
 | `invalid-resolution.geox` | `GX-TYPE-001` for resolution 16 |
 | `nullable-input.geox` | `GX-TYPE-002` because `lon` can still be null |
 | `duplicate-header.csv` | `GX-SCHEMA-001` for repeated `lon` |
+| `pings.csv` or `pings.parquet` with `lon = "Float64"` | `GX-SCHEMA-002` for the missing longitude in the last row, even though the filter would discard it |
 | `invalid-coordinate.csv` | `GX-DATA-001` for latitude 91 after two valid events |
 | `invalid-coordinate.parquet` | `GX-DATA-001` for the same late invalid latitude with reversed columns |
 

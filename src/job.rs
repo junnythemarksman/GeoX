@@ -5,6 +5,11 @@
 //! exits with status 0, also when the reply is a failure. Any other exit means
 //! the worker itself broke. The parent enforces the timeout by ending it.
 //!
+//! Protocol 6 adds [`Failure::Projection`] and retains the protocol 5 requirement
+//! to pass a pinned input and an empty, sealable memfd across exec.
+//! The parent applies file and syscall restrictions before launching the
+//! worker. DuckDB and the input digest consume the same sealed copy.
+//!
 //! The worker copies the input into a table named `input` that has exactly the
 //! columns of [`Query::input_columns`] in that order, named `c1`, `c2` and so
 //! on, so the SQL must address them by position. It then disables file access
@@ -21,7 +26,17 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-pub const JOB_VERSION: u32 = 4;
+pub const JOB_VERSION: u32 = 6;
+
+/// Bound the anonymous file separately from DuckDB and worker memory.
+pub const MAX_SNAPSHOT_BYTES: u64 = 256 << 20;
+
+/// Prefix for schema errors raised in DuckDB by both input staging and
+/// compiled validation queries. The worker strips it to classify the failure.
+pub const SCHEMA_MARK: &str = "geox-schema: ";
+
+/// Exact error text raised by the SQL validation branch for Web Mercator.
+pub const WEB_MERCATOR_MARK: &str = "geox-web-mercator: latitude outside map extent";
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Job {
@@ -40,8 +55,13 @@ pub struct Job {
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Input {
-    /// The resolved path, already checked against the policy.
+    /// The worker's local /proc/self/fd/N path. No host filename is sent.
     pub path: String,
+    /// Required by the worker. The parent pins the approved input with O_PATH.
+    pub inherited_fd: Option<i32>,
+    /// The sole writable file in the worker is an anonymous, non-executable
+    /// memfd. The worker seals it before handing it to DuckDB.
+    pub snapshot_fd: Option<i32>,
     pub format: InputFormat,
 }
 
@@ -151,6 +171,8 @@ pub enum Failure {
     Schema,
     /// A coordinate is outside its range.
     Coordinate,
+    /// A valid geographic point is outside the projection domain.
+    Projection,
     RowLimit,
     Memory,
     /// Any other error of the engine or of the input.

@@ -139,6 +139,7 @@ version = "0.1.0-dev"
 dependencies = [
  "geox",
  "h3o",
+ "libc",
  "libduckdb-sys",
  "serde_json",
 ]

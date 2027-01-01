@@ -16,7 +16,7 @@ use super::{
 };
 use crate::diagnostics::{Code, Diagnostic, Location, Span};
 use crate::manifest::{Format, Manifest, LANGUAGE_VERSION};
-use crate::registry::{BuiltinId, ParamType};
+use crate::registry::{BuiltinId, ParamType, WEB_MERCATOR_MAX_LATITUDE};
 use crate::semantics::{self as typed, CompareOp, FieldId, Program, Type};
 
 /// The limit for the output fields of all nodes together. Each one counts as
@@ -349,6 +349,12 @@ fn call(
             name: param.name,
             value: expression(program, value, open),
             runtime_range,
+            runtime_latitude_range: (function == BuiltinId::WebMercator
+                && value.literal_latitude().is_none())
+            .then_some(Range {
+                min: -WEB_MERCATOR_MAX_LATITUDE,
+                max: WEB_MERCATOR_MAX_LATITUDE,
+            }),
         }
     });
     ExprKind::Call {

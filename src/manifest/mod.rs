@@ -20,7 +20,7 @@ use crate::diagnostics::{Code, Diagnostic, Location, Span};
 use crate::syntax::lexer::lex;
 use crate::syntax::token::TokenKind;
 
-pub(crate) use policy::resolve;
+pub(crate) use policy::{resolve, resolve_output};
 use policy::{resolve_in_project, PathProblem};
 pub use policy::{GrantedPolicy, OperatorGrant, PolicyTerms, RequestedPolicy};
 
@@ -53,8 +53,10 @@ pub struct Dataset {
     /// Absolute, and inside a requested read root when the manifest was loaded.
     /// The file may be missing. Check the path again before opening it.
     pub path: PathBuf,
+    /// The original path, including links and any trailing separators.
+    pub(crate) declared_path: PathBuf,
     pub format: Format,
-    /// The declared fields in the order of the file, with unique names.
+    /// One or more declared fields in the order of the file, with unique names.
     pub schema: Vec<Field>,
 }
 
@@ -240,7 +242,7 @@ impl Loader<'_> {
             .and_then(|section| self.policy(&section));
         let read_roots: Option<BTreeSet<PathBuf>> = policy
             .as_ref()
-            .map(|policy| policy.read_roots.iter().cloned().collect());
+            .map(|policy| policy.terms().read_roots.iter().cloned().collect());
 
         let mut datasets = Vec::new();
         if let Some((key, item)) = root.table.get_key_value("datasets") {
@@ -256,7 +258,7 @@ impl Loader<'_> {
         Some(Manifest {
             project_name: project_name?,
             datasets,
-            policy: RequestedPolicy::new(policy?),
+            policy: policy?,
         })
     }
 
@@ -282,7 +284,7 @@ impl Loader<'_> {
         name.map(|(name, _)| name.to_owned())
     }
 
-    fn policy(&mut self, section: &Section) -> Option<PolicyTerms> {
+    fn policy(&mut self, section: &Section) -> Option<RequestedPolicy> {
         self.reject_unknown_keys(
             section,
             &[
@@ -307,14 +309,17 @@ impl Loader<'_> {
         let max_input_bytes = self.required_limit(section, "max_input_bytes");
         let max_output_rows = self.required_limit(section, "max_output_rows");
         let timeout_ms = self.required_limit(section, "timeout_ms");
-        Some(PolicyTerms {
-            read_roots: read_roots?,
-            write_roots: write_roots?,
+        let (read_roots, declared_read) = read_roots?;
+        let (write_roots, declared_write) = write_roots?;
+        let terms = PolicyTerms {
+            read_roots,
+            write_roots,
             network: network?,
             max_input_bytes: max_input_bytes?,
             max_output_rows: max_output_rows?,
             timeout_ms: timeout_ms?,
-        })
+        };
+        Some(RequestedPolicy::new(terms, declared_read, declared_write))
     }
 
     /// `read_roots` is `None` when the policy has errors of its own. The path
@@ -336,7 +341,7 @@ impl Loader<'_> {
                     self.path_error(&name, declared, span, PathProblem::OutsideReadRoots);
                     return None;
                 }
-                Some(path)
+                Some((path, self.project.join(declared)))
             });
         let format = self.required_choice(
             section,
@@ -345,14 +350,26 @@ impl Loader<'_> {
         );
         let mut schema = Vec::new();
         if let Some(section) = self.required_section(section, "schema") {
+            if section.table.is_empty() {
+                self.error(
+                    Code::ManifestUnsupportedValue,
+                    section.span,
+                    format!("`{}` must declare at least one field.", section.name),
+                    Some(json!({"min_fields": 1})),
+                    Some(json!({"fields": 0})),
+                );
+                return None;
+            }
             for (name, span, item) in section.entries() {
                 self.identifier("field", name, span);
                 schema.extend(self.field(name, &section, item));
             }
         }
+        let (path, declared_path) = path?;
         Some(Dataset {
             name: name.to_owned(),
-            path: path?,
+            path,
+            declared_path,
             format: format?,
             schema,
         })
@@ -533,18 +550,25 @@ impl Loader<'_> {
         limit
     }
 
-    fn required_roots(&mut self, section: &Section, key: &str) -> Option<Vec<PathBuf>> {
+    fn required_roots(
+        &mut self,
+        section: &Section,
+        key: &str,
+    ) -> Option<(Vec<PathBuf>, Vec<PathBuf>)> {
         let item = self.required(section, key)?;
         let name = section.path_of(key);
         let Some(array) = item.get_ref().as_array() else {
             self.wrong_type(&name, "array", item);
             return None;
         };
-        let roots: Vec<Option<PathBuf>> = array
+        let roots: Vec<_> = array
             .iter()
             .map(|item| {
                 let (declared, span) = self.string(&name, item)?;
-                self.path(&name, declared, span)
+                Some((
+                    self.path(&name, declared, span)?,
+                    self.project.join(declared),
+                ))
             })
             .collect();
         roots.into_iter().collect()

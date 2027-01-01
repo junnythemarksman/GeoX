@@ -297,6 +297,7 @@ fn a_check_inside_a_condition_covers_every_row() {
 #[test]
 fn declared_non_null_fields_are_checked() {
     let query = query("sql-non-null", "from d |> select sn");
+    assert!(query.sql.contains("error('geox-schema: "));
     let check = "FROM n1 WHERE (f1 IS NULL) OR (f2 IS NULL) OR (f3 IS NULL) OR (f4 IS NULL))";
     assert!(query.sql.contains(check), "{}", query.sql);
 }
@@ -344,4 +345,25 @@ fn without_an_aggregation_there_are_no_groups() {
     let query = query("sql-no-groups", "from d |> filter b |> select i");
     assert!(query.processed_sql.ends_with(" SELECT count(*) FROM n3"));
     assert_eq!(query.groups_sql, None);
+}
+
+#[test]
+fn projection_keeps_both_axes_and_checks_even_a_discarded_result() {
+    let q = query(
+        "sql-projection",
+        "from d |> derive p = point(i, f) |> derive m = web_mercator(p) \
+         |> derive copy = m |> derive ok = is_present(copy) |> select copy, p, ok",
+    );
+    assert!(q.output[0].json && q.output[1].json && !q.output[2].json);
+    assert!(q.sql.contains("radians(f9_lon)"));
+    assert!(q.sql.contains("asinh(tan(radians(") && q.sql.contains("THEN f9_lat"));
+    assert!(q.sql.contains("f10_x AS f11_x, f10_y AS f11_y"));
+    assert!(q.sql.contains("f11_x IS NOT NULL AND f11_y IS NOT NULL"));
+    let dropped = query(
+        "sql-projection-dropped",
+        "from d |> filter b |> derive m = web_mercator(point(40, f)) |> select i",
+    );
+    assert_eq!(dropped.parameters, [Parameter::Int64(40)]);
+    assert!(dropped.sql.contains(geox::job::WEB_MERCATOR_MARK));
+    assert!(dropped.sql.contains("AS v FROM n2"));
 }

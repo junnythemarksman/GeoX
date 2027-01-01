@@ -2,7 +2,7 @@
 
 `geox plan <file>` runs the same static checks as `geox check` and prints the logical plan of the program. It needs the `geox.toml` in the current directory and never opens the data, so the data file can be absent. A program that fails a check gives the errors of `geox check` and no plan.
 
-With `--json` the report has a `plan` field. The [IR schema](schemas/ir-v1.json) defines its shape. A plan approves nothing and gives no estimates.
+With `--json` the report has a `plan` field. The [IR version 2 schema](schemas/ir-v2.json) defines its shape. Version 2 adds `web_mercator`, a latitude check and `Point<EPSG:3857>`. The version enters the semantic hash, so even unchanged programs have new hashes. The [version 1 schema](schemas/ir-v1.json) describes older plans. A plan approves nothing and gives no estimates.
 
 | Field | Content |
 |---|---|
@@ -37,7 +37,7 @@ Four forms of the source are resolved before the IR.
 - Groups are gone. An `and` inside an `and` and an `or` inside an `or` become one list of operands.
 - A sort key without a direction has the direction `asc`.
 
-An argument with a `runtime_range` must be checked during the run before the function is called. The coordinates of `point` have one unless they are literals.
+An argument with a `runtime_range` must be checked during the run before the function is called. The coordinates of `point` have one unless they are literals. For `web_mercator`, the argument has a separate `runtime_latitude_range` with inclusive Float64 limits in degrees unless the compiler checked the nested latitude as a constant.
 
 ## Unspecified points
 
@@ -64,7 +64,7 @@ The hash is `sha256:` and the 64 lowercase hexadecimal digits of the SHA-256 of 
 1. Remove the keys `id`, `input`, `root` and `span` from every object. Fields are then known by their names, which are unique in each node.
 2. Write the rest as JSON in UTF-8 without whitespace and with the keys of each object in byte order.
 3. In a string, escape only `"`, `\` and the characters below U+0020. Use the short escapes `\b`, `\t`, `\n`, `\f` and `\r` where they exist and `\u` with four lowercase hexadecimal digits for the rest.
-4. Write a Float64 literal as `f` and the 16 lowercase hexadecimal digits of its IEEE 754 bits, without quotes. Write every other number as a decimal integer.
+4. Write each Float64 value (a literal or latitude bound) as `f` and the 16 lowercase hexadecimal digits of its IEEE 754 bits, without quotes. Write every other number as a decimal integer.
 
 The hash therefore covers these points.
 

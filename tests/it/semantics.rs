@@ -710,3 +710,38 @@ fn every_documented_example_type_checks() {
         }
     }
 }
+
+#[test]
+fn web_mercator_checks_latitude_and_preserves_crs_boundaries() {
+    for lat in ["85.0511287798066", "-85.0511287798066", "g"] {
+        assert_eq!(
+            type_of(&format!(
+                "web_mercator(position: point(lat: {lat}, lon: 180))"
+            )),
+            "Point<EPSG:3857>"
+        );
+    }
+    for lat in ["85.05112877980662", "-85.05112877980662", "86", "-45 * 2"] {
+        assert_errors(
+            &format!("|> derive p = web_mercator(point(lat: {lat}, lon: f))"),
+            &[("GX-TYPE-001", lat)],
+        );
+    }
+    for (stage, span) in [
+        ("derive cell = h3(p, 1)", "p"),
+        ("derive q = web_mercator(p)", "p"),
+        ("derive q = p == p", "p == p"),
+        ("derive q = p == point(f, g)", "p == point(f, g)"),
+        ("sort p", "p"),
+        ("summarize n = count() by p", "p"),
+    ] {
+        assert_errors(
+            &format!("|> derive p = web_mercator(point(f, g)) |> {stage}"),
+            &[("GX-TYPE-003", span)],
+        );
+    }
+    assert_errors(
+        "|> derive p = web_mercator(point(fn, g))",
+        &[("GX-TYPE-002", "fn")],
+    );
+}

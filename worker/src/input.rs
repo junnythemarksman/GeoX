@@ -7,12 +7,13 @@ use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Read, Seek};
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::MetadataExt;
-use std::path::Path;
 
-use geox::job::{Column, ColumnType, Failure, Input, InputFormat, Parameter};
+use geox::job::{Column, ColumnType, Failure, Input, InputFormat, Parameter, SCHEMA_MARK};
 
 use crate::engine::Engine;
-use crate::fault::{Fault, Outcome, SCHEMA_MARK};
+use crate::fault::{Fault, Outcome};
+
+mod snapshot;
 
 /// Bounds the memory that a hostile header can take.
 const MAX_HEADER_BYTES: u64 = 1 << 20;
@@ -27,9 +28,9 @@ pub fn load(
     if columns.is_empty() {
         return Err(Fault::engine("the job declares no input column"));
     }
-    let (mut file, initial) = open(&input.path, max_input_bytes)?;
-    // DuckDB opens the file through its descriptor. It therefore reads the file
-    // that was checked, and no character of the path can act as a pattern.
+    let (source, initial) = open(input, max_input_bytes.min(geox::job::MAX_SNAPSHOT_BYTES))?;
+    let mut file = snapshot::copy(input, source, &initial)?;
+    // The CSV header, DuckDB and the digest all see the same sealed bytes.
     let path = format!("/proc/self/fd/{}", file.as_raw_fd());
     let mut parameters = Vec::new();
     let select = match input.format {
@@ -37,45 +38,38 @@ pub fn load(
         InputFormat::Parquet => parquet_select(engine, &path, columns)?,
     };
     engine.execute_bound(&format!("CREATE TABLE input AS {select}"), &parameters)?;
-    fingerprint(&mut file, &initial)
-}
-
-// CSV header parsing advances the descriptor, and DuckDB opens it separately.
-// Reading the same descriptor avoids following a different path after staging.
-// Metadata checks can detect ordinary edits, but cannot guarantee a snapshot.
-fn fingerprint(file: &mut File, initial: &fs::Metadata) -> Outcome<(u64, String)> {
+    // CSV header parsing advances the descriptor. DuckDB opens it separately.
     let failed = |error| Fault::engine(format!("cannot fingerprint the input: {error}"));
     file.rewind().map_err(failed)?;
-    let hash = geox::digest::read(&mut *file, initial.len()).map_err(failed)?;
-    let after = file.metadata().map_err(failed)?;
-    if initial.len() != after.len()
-        || initial.ctime() != after.ctime()
-        || initial.ctime_nsec() != after.ctime_nsec()
-    {
-        return Err(Fault::engine("the input changed while it was read"));
-    }
+    let hash = geox::digest::read(&mut file, initial.len()).map_err(failed)?;
     Ok((initial.len(), hash))
 }
 
-fn open(path: &str, max_input_bytes: u64) -> Outcome<(File, fs::Metadata)> {
+fn open(input: &Input, max_input_bytes: u64) -> Outcome<(File, fs::Metadata)> {
+    let Some(fd) = input.inherited_fd.filter(|fd| *fd >= 3) else {
+        return Err(Fault::engine("the job has no input descriptor"));
+    };
+    let path = format!("/proc/self/fd/{fd}");
+    if input.path != path {
+        return Err(Fault::engine(
+            "the input does not name the inherited descriptor",
+        ));
+    }
     let failed = |error| Fault::engine(format!("cannot open the input: {error}"));
-    // Reject an existing pipe before open can wait for a writer. A concurrent
-    // replacement can still block the open until the parent stops this worker.
-    if !fs::metadata(path).map_err(failed)?.is_file() {
+    // Follow the descriptor, never its host pathname. Check for a pipe
+    // before reopening the parent's O_PATH handle for reading.
+    let pinned = fs::metadata(&path).map_err(failed)?;
+    if !pinned.is_file() {
         return Err(Fault::engine("the input is not a regular file"));
     }
     let file = File::open(path).map_err(failed)?;
     let metadata = file.metadata().map_err(failed)?;
-    if !metadata.is_file() {
-        return Err(Fault::engine("the input is not a regular file"));
-    }
-    let opened = fs::read_link(format!("/proc/self/fd/{}", file.as_raw_fd())).map_err(failed)?;
-    if opened != Path::new(path) {
+    if !metadata.is_file() || metadata.dev() != pinned.dev() || metadata.ino() != pinned.ino() {
         return Err(Fault::engine(
-            "the path of the input is not resolved or changed after it was checked",
+            "the opened input differs from the inherited descriptor",
         ));
     }
-    // The file may have grown or been replaced since the parent checked it.
+    // The pinned file can grow after the parent checks it.
     let bytes = metadata.len();
     if bytes > max_input_bytes {
         return Err(Fault::new(

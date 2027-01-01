@@ -46,6 +46,8 @@ impl Engine {
             return Err(Fault::engine("the memory limit must not be zero"));
         }
         let database = Database::open(&[
+            // The launcher's seccomp policy permits no new tasks.
+            ("threads", "1"),
             ("autoinstall_known_extensions", "false"),
             ("autoload_known_extensions", "false"),
             ("allow_community_extensions", "false"),

@@ -5,6 +5,8 @@ mod probe;
 mod staging;
 
 use std::fs;
+use std::os::fd::{AsRawFd, FromRawFd};
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -90,7 +92,12 @@ fn job(path: String, declared: &[(&str, ColumnType)], sql: &str, output: &[&str]
     };
     Job {
         version: JOB_VERSION,
-        input: Input { path, format },
+        input: Input {
+            path,
+            format,
+            inherited_fd: None,
+            snapshot_fd: None,
+        },
         query: Query {
             parameters: Vec::new(),
             input_columns: columns(declared),
@@ -130,8 +137,33 @@ fn first_run(input: &str) -> Job {
     job
 }
 
+/// Model the descriptor handoff for these in-process tests. The worker still
+/// validates and reopens the descriptor, exactly as it does after exec.
+fn run_fixture(job: &Job) -> Outcome<Reply> {
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_PATH | libc::O_NOFOLLOW)
+        .open(&job.input.path)
+        .map_err(|error| Fault::engine(error.to_string()))?;
+    let mut request = read_job(serde_json::to_vec(job).unwrap().as_slice())?;
+    request.input.inherited_fd = Some(file.as_raw_fd());
+    request.input.path = format!("/proc/self/fd/{}", file.as_raw_fd());
+    let _snapshot = snapshot(&mut request);
+    run::run(&request)
+}
+
+fn snapshot(job: &mut Job) -> fs::File {
+    let flags = libc::MFD_CLOEXEC | libc::MFD_ALLOW_SEALING | libc::MFD_NOEXEC_SEAL;
+    // SAFETY: a valid name and flags yield a fresh descriptor on success.
+    let fd = unsafe { libc::memfd_create(c"geox-test".as_ptr(), flags) };
+    assert!(fd >= 3);
+    job.input.snapshot_fd = Some(fd);
+    // SAFETY: ownership of the newly created fd is transferred once.
+    unsafe { fs::File::from_raw_fd(fd) }
+}
+
 fn rows(job: &Job) -> Outcome<Value> {
-    match run::run(job)? {
+    match run_fixture(job)? {
         Reply::Done { rows, .. } => Ok(json!(rows)),
         Reply::Failed { failure, message } => Err(Fault { failure, message }),
     }
@@ -184,7 +216,7 @@ fn fixtures_give_the_expected_rows_and_counts() {
             input_rows,
             processed_rows,
             groups,
-        } = run::run(&first_run(input)).unwrap()
+        } = run_fixture(&first_run(input)).unwrap()
         else {
             panic!("{input} failed")
         };
@@ -486,6 +518,81 @@ fn a_job_runs_locked_and_only_select_statements() {
 }
 
 #[test]
+fn the_worker_never_accepts_an_input_filename_instead_of_a_descriptor() {
+    let mut job = first_run("pings.csv");
+    for fd in [None, Some(-1), Some(0), Some(1), Some(2), Some(3)] {
+        job.input.inherited_fd = fd;
+        assert_eq!(run::run(&job).unwrap_err().failure, Failure::Engine);
+    }
+}
+
+#[test]
+fn a_pinned_input_survives_replacement_of_its_path() {
+    use std::os::unix::fs::FileExt;
+
+    let folder = Folder::new();
+    let path = folder.write("pings.csv", "lon,lat\n40,45\n");
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_PATH)
+        .open(&path)
+        .unwrap();
+    let mut job = first_run("pings.csv");
+    job.input.inherited_fd = Some(file.as_raw_fd());
+    job.input.path = format!("/proc/self/fd/{}", file.as_raw_fd());
+    let copy = snapshot(&mut job);
+    fs::rename(folder.write("replacement", "lon,lat\n40,91\n"), &path).unwrap();
+    let Reply::Done {
+        rows, provenance, ..
+    } = run::run(&job).unwrap()
+    else {
+        panic!("expected the originally pinned input");
+    };
+    assert_eq!(json!(rows), json!([["822d57fffffffff", 1]]));
+    let original = b"lon,lat\n40,45\n";
+    assert_eq!(provenance.input_hash, geox::digest::bytes(original));
+    let mut bytes = [0; 14];
+    copy.read_exact_at(&mut bytes, 0).unwrap();
+    assert_eq!(&bytes, original);
+    for result in [
+        copy.write_at(b"X", 0).map(|_| ()),
+        copy.set_len(0),
+        copy.set_len(100),
+    ] {
+        assert_eq!(result.unwrap_err().raw_os_error(), Some(libc::EPERM));
+    }
+}
+
+#[test]
+fn the_worker_requires_a_fresh_snapshot_and_checks_the_input_bound_first() {
+    use std::io::Write;
+
+    let mut job = first_run("pings.csv");
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_PATH)
+        .open(&job.input.path)
+        .unwrap();
+    job.input.inherited_fd = Some(file.as_raw_fd());
+    job.input.path = format!("/proc/self/fd/{}", file.as_raw_fd());
+    for fd in [None, job.input.inherited_fd, Some(1)] {
+        job.input.snapshot_fd = fd;
+        assert_eq!(run::run(&job).unwrap_err().failure, Failure::Engine);
+    }
+    let mut copy = snapshot(&mut job);
+    job.max_input_bytes = 1;
+    assert!(matches!(
+        run::run(&job).unwrap_err().failure,
+        Failure::InputSize { .. }
+    ));
+    assert_eq!(copy.metadata().unwrap().len(), 0);
+    job.max_input_bytes = 1024;
+    copy.write_all(b"old").unwrap();
+    assert_eq!(run::run(&job).unwrap_err().failure, Failure::Engine);
+    assert_eq!(copy.metadata().unwrap().len(), 3);
+}
+
+#[test]
 fn the_input_size_limit_applies_to_the_opened_file_before_reading_it() {
     for name in ["pings.csv", "pings.parquet"] {
         let mut job = first_run(name);
@@ -594,7 +701,7 @@ fn doubles_stay_exact_from_the_input_to_the_reply() {
         &["plain", "json"],
     );
     job.query.output[1].json = true;
-    let reply = serde_json::to_string(&run::run(&job).unwrap()).unwrap();
+    let reply = serde_json::to_string(&run_fixture(&job).unwrap()).unwrap();
     let Reply::Done { rows, .. } = serde_json::from_str(&reply).unwrap() else {
         panic!("the job failed")
     };
@@ -725,7 +832,7 @@ fn preview_retains_the_ordered_prefix_and_enforces_the_full_output_limit() {
         output_rows,
         groups,
         ..
-    } = run::run(&job).unwrap()
+    } = run_fixture(&job).unwrap()
     else {
         panic!("expected a completed preview")
     };
@@ -752,7 +859,7 @@ fn preview_drains_late_coordinate_checks_after_several_chunks() {
     job.input.path = folder.write("pings.csv", &valid);
     let Reply::Done {
         rows, output_rows, ..
-    } = run::run(&job).unwrap()
+    } = run_fixture(&job).unwrap()
     else {
         panic!("expected a completed preview")
     };

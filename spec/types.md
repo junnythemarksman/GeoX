@@ -10,9 +10,10 @@ A program with a syntax error is not checked any further. The same holds when th
 |---|---|
 | `Bool`, `Int64`, `Float64`, `String` | the scalar types that a manifest can declare |
 | `Point<OGC:CRS84>` | a point with longitude and latitude in degrees |
+| `Point<EPSG:3857>` | a Web Mercator point with easting and northing in projected metres |
 | `H3Cell<R>` | an H3 cell at the resolution `R` from 0 to 15 |
 
-A `?` after a type means that the value can be null. Cells of different resolutions have different types.
+A `?` after a type means that the value can be null. Cells of different resolutions have different types. The two point types are distinct. Neither supports comparison, grouping or sorting.
 
 GeoX converts a value only when no information can be lost. An integer constant next to a Float64 becomes the Float64 with the same value, and it is an error when none exists. No other operand is converted, so an Int64 field cannot be combined with a Float64.
 
@@ -50,13 +51,16 @@ The result can be null when any operand can be null. A `filter` takes a Bool tha
 | Call | Arguments | Result |
 |---|---|---|
 | `is_present(value)` | any value | Bool |
-| `point(lon, lat)` | non-null Int64 or Float64 values, with `lon` from -180 to 180 and `lat` from -90 to 90 | Point |
-| `h3(position, resolution)` | a non-null Point and an integer constant from 0 to 15 | H3Cell of that resolution |
+| `point(lon, lat)` | non-null Int64 or Float64 values, with `lon` from -180 to 180 and `lat` from -90 to 90 | `Point<OGC:CRS84>` |
+| `web_mercator(position)` | a non-null `Point<OGC:CRS84>` within the square map extent | `Point<EPSG:3857>` |
+| `h3(position, resolution)` | a non-null `Point<OGC:CRS84>` and an integer constant from 0 to 15 | H3Cell of that resolution |
 | `count()` | none | Int64 |
 
 Arguments can be given by position or by name. No function returns null.
 
 `point` accepts Int64 because every whole number in the two ranges has an equal Float64. The range must be checked before the conversion. A literal coordinate outside its range is rejected by `check`, and every other coordinate has to be checked during the run.
+
+`web_mercator` explicitly projects a geographic point for map display. It accepts the full longitude range of `point` and latitudes from −85.0511287798066 to 85.0511287798066 degrees inclusive. A directly nested `point` with a constant latitude outside this extent gives `GX-TYPE-001` at that latitude. Other latitudes are checked on the rows reaching the projection, even if a later stage discards the result. A valid geographic point outside the map extent gives `GX-DATA-002` at execution. There is no implicit transformation. See [spatial alpha](spatial-alpha.md) for axes and limits.
 
 `count()` counts rows. It is allowed only as the whole value of a `summarize` field, and every such value must be an aggregate.
 

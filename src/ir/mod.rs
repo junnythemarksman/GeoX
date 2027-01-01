@@ -1,5 +1,5 @@
 //! The logical IR: the typed operations of one program in execution order. It
-//! is described in spec/plan.md, and spec/schemas/ir-v1.json gives its JSON
+//! is described in spec/plan.md, and spec/schemas/ir-v2.json gives its JSON
 //! form, which is what the types here serialize to.
 //!
 //! The IR states what a program means and nothing about how a backend runs it.
@@ -20,7 +20,7 @@ pub use lower::{lower, MAX_OUTPUT_SIZE};
 
 /// Version of the JSON form and of the semantic hash. Any change to either one
 /// needs a new version.
-pub const IR_VERSION: u32 = 1;
+pub const IR_VERSION: u32 = 2;
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Ir {
@@ -204,16 +204,18 @@ pub enum Literal {
 pub struct Argument {
     pub name: &'static str,
     pub value: Expr,
-    /// What a run must check before the call. `None` when nothing is left to
-    /// check.
+    /// The bounds on a scalar argument that a run must check.
     pub runtime_range: Option<Range>,
+    /// The bounds on the latitude of a geographic point that a run must check.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub runtime_latitude_range: Option<Range<f64>>,
 }
 
 /// `[min, max]`. NaN and the infinities lie outside.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-pub struct Range {
-    pub min: i64,
-    pub max: i64,
+pub struct Range<T = i64> {
+    pub min: T,
+    pub max: T,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]

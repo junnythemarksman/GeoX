@@ -4,6 +4,26 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
+// Runs only create new files. The formatter still replaces an existing file.
+#[cfg(target_os = "linux")]
+mod fresh;
+#[cfg(target_os = "linux")]
+pub(crate) use fresh::FreshOutput;
+
+#[cfg(not(target_os = "linux"))]
+pub(crate) struct FreshOutput;
+
+#[cfg(not(target_os = "linux"))]
+impl FreshOutput {
+    pub(crate) fn prepare(_: &Path, _: &Path) -> io::Result<Self> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
+
+    pub(crate) fn publish_if(self, _: &[u8], _: impl FnOnce() -> bool) -> io::Result<bool> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
+}
+
 /// Writes `contents` to a temporary file beside `path` and renames it, so a
 /// reader or a crash sees either the old or the new contents. An error leaves
 /// an existing file unchanged. A replaced file keeps its owner and permissions.
@@ -52,16 +72,24 @@ fn create_beside(path: &Path, private: bool) -> io::Result<(PathBuf, File)> {
         std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
     }
 
-    let mut attempt = 0_u32;
-    loop {
+    for attempt in 0..=u32::MAX {
         let name = format!(".geox-{}-{attempt}.tmp", std::process::id());
+        // If the resolved destination is new, create_new would allow staging
+        // directly under its name. Skip case variants on every filesystem.
+        if path
+            .file_name()
+            .is_some_and(|file| file.eq_ignore_ascii_case(std::ffi::OsStr::new(&name)))
+        {
+            continue;
+        }
         let candidate = path.with_file_name(name);
         match options.open(&candidate) {
             // An earlier process with this ID left the file behind.
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => attempt += 1,
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
             opened => return opened.map(|file| (candidate, file)),
         }
     }
+    Err(io::ErrorKind::AlreadyExists.into())
 }
 
 /// Writes `contents` to disk and copies the owner and permissions of `original`.
@@ -98,4 +126,35 @@ fn cancellation_after_staging_discards_the_temporary_file() {
     assert_eq!(fs::read_to_string(&path).unwrap(), "prior");
     fs::remove_file(path).unwrap();
     fs::remove_dir(folder).unwrap();
+}
+
+#[test]
+fn a_new_destination_is_invisible_until_rename_even_with_a_staging_name() {
+    let id = std::process::id();
+    let folder = std::env::temp_dir().join(format!("geox-staging-name-{id}"));
+    fs::create_dir(&folder).unwrap();
+    for (attempt, name) in [
+        (0, format!(".geox-{id}-0.tmp")),
+        (1, format!(".GEOX-{id}-1.TMP")),
+    ] {
+        // The first published file occupies attempt zero on the second pass.
+        let path = folder.join(name);
+        let lowercase = folder.join(format!(".geox-{id}-{attempt}.tmp"));
+        for commit in [false, true] {
+            let published = publish_if(&path, b"contents", || {
+                assert!(!path.exists());
+                assert!(!lowercase.exists());
+                commit
+            })
+            .unwrap();
+            assert_eq!(published, commit);
+            assert_eq!(path.exists(), commit);
+            assert_eq!(
+                fs::read_dir(&folder).unwrap().count(),
+                attempt + usize::from(commit)
+            );
+        }
+        assert_eq!(fs::read(path).unwrap(), b"contents");
+    }
+    fs::remove_dir_all(folder).unwrap();
 }

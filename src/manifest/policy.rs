@@ -26,16 +26,37 @@ pub struct PolicyTerms {
 /// What a manifest asks for. It permits nothing, because whoever wrote the
 /// program may also have written the manifest.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct RequestedPolicy(PolicyTerms);
+pub struct RequestedPolicy {
+    terms: PolicyTerms,
+    // In the order of the corresponding resolved roots in `terms`.
+    declared_read: Vec<PathBuf>,
+    declared_write: Vec<PathBuf>,
+}
 
 impl RequestedPolicy {
     /// The roots of `terms` must come from [`resolve`].
-    pub(super) fn new(terms: PolicyTerms) -> Self {
-        Self(terms)
+    pub(super) fn new(
+        terms: PolicyTerms,
+        declared_read: Vec<PathBuf>,
+        declared_write: Vec<PathBuf>,
+    ) -> Self {
+        Self {
+            terms,
+            declared_read,
+            declared_write,
+        }
     }
 
     pub fn terms(&self) -> &PolicyTerms {
-        &self.0
+        &self.terms
+    }
+
+    pub(crate) fn read_root_matches(&self, path: &Path) -> bool {
+        root_matches(path, &self.terms.read_roots, &self.declared_read)
+    }
+
+    pub(crate) fn write_root_matches(&self, path: &Path) -> bool {
+        root_matches(path, &self.terms.write_roots, &self.declared_write)
     }
 
     /// The part of this request that the operator grants. Every term of the
@@ -43,7 +64,7 @@ impl RequestedPolicy {
     ///
     /// Takes O(r * g) time for r requested and g granted roots.
     pub fn intersect(&self, grant: &OperatorGrant) -> GrantedPolicy {
-        let (request, grant) = (&self.0, &grant.0);
+        let (request, grant) = (&self.terms, &grant.0);
         GrantedPolicy(PolicyTerms {
             read_roots: intersect_roots(&request.read_roots, &grant.read_roots),
             write_roots: intersect_roots(&request.write_roots, &grant.write_roots),
@@ -53,6 +74,23 @@ impl RequestedPolicy {
             timeout_ms: request.timeout_ms.min(grant.timeout_ms),
         })
     }
+}
+
+/// An enclosing directory or the exact filename must match a declared root.
+/// Other roots may be absent. The grant is checked separately.
+fn root_matches(path: &Path, resolved: &[PathBuf], declared: &[PathBuf]) -> bool {
+    resolved.iter().zip(declared).any(|(root, original)| {
+        if path == root {
+            // An exact root can authorize creation of a new output file.
+            // A read still requires a regular file at the time of access.
+            return resolve_output(Path::new(""), original).is_ok_and(|current| current == *root);
+        }
+        path.starts_with(root)
+            && original.is_dir()
+            && original
+                .canonicalize()
+                .is_ok_and(|current| current == *root)
+    })
 }
 
 /// The most that the operator allows. Build it only from trusted operator
@@ -71,7 +109,11 @@ impl OperatorGrant {
                     "an operator root must be an absolute path",
                 ));
             }
-            *root = resolve(Path::new(""), root)?;
+            let resolved = resolve_components(Path::new(""), root, true)?;
+            if resolved.try_exists()? && (!root.try_exists()? || root.canonicalize()? != resolved) {
+                return Err(io::Error::other("invalid operator root"));
+            }
+            *root = resolved;
         }
         Ok(Self(terms))
     }
@@ -161,6 +203,40 @@ pub(super) fn resolve_in_project(project: &Path, declared: &str) -> Result<PathB
 /// The number of symbolic links that Linux follows in one path.
 const MAX_LINKS: usize = 40;
 
+/// Check the original spelling against the filesystem. The policy resolver
+/// permits missing components and folds away trailing separators and dots.
+/// For publication only the final filename may be missing. Let the filesystem
+/// traverse the parents, including every step before a `..`. Follow a final
+/// link ourselves so the same rule applies to a missing link target.
+pub(crate) fn resolve_output(base: &Path, path: &Path) -> io::Result<PathBuf> {
+    let mut candidate = base.join(path);
+    for _ in 0..=MAX_LINKS {
+        match candidate.symlink_metadata() {
+            Ok(metadata) if metadata.is_symlink() => {
+                candidate = candidate.with_file_name(candidate.read_link()?);
+            }
+            Ok(_) => return candidate.canonicalize(),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                let Some(name) = candidate.file_name() else {
+                    return Err(error);
+                };
+                // file_name() alone would also accept "new/" and "new/.".
+                if !candidate
+                    .as_os_str()
+                    .as_encoded_bytes()
+                    .ends_with(name.as_encoded_bytes())
+                {
+                    return Err(error);
+                }
+                let parent = candidate.parent().ok_or(error)?;
+                return Ok(parent.canonicalize()?.join(name));
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    Err(io::Error::other("too many symbolic links"))
+}
+
 /// Follows every symbolic link in `path`, starting from the canonical `base`.
 ///
 /// Unlike [`std::fs::canonicalize`] this accepts components that do not exist.
@@ -171,6 +247,10 @@ const MAX_LINKS: usize = 40;
 /// Makes at most one or two file system calls for each component, and links
 /// add at most [`MAX_LINKS`] targets.
 pub(crate) fn resolve(base: &Path, path: &Path) -> io::Result<PathBuf> {
+    resolve_components(base, path, false)
+}
+
+fn resolve_components(base: &Path, path: &Path, require_parent_steps: bool) -> io::Result<PathBuf> {
     let mut resolved = base.to_owned();
     let mut pending: VecDeque<OsString> = components(path);
     let mut links = 0;
@@ -179,6 +259,11 @@ pub(crate) fn resolve(base: &Path, path: &Path) -> io::Result<PathBuf> {
             continue;
         }
         if component == ".." {
+            // Operator grants may name a future directory, but they cannot
+            // skip a missing or non-directory component to reach its parent.
+            if require_parent_steps {
+                resolved.join("..").metadata()?;
+            }
             // `resolved` holds no links, so its parent is the real one.
             resolved.pop();
             continue;

@@ -1,8 +1,12 @@
 # Worker file and network checks
 
-GeoX supports trusted local jobs. The parent grants no network access, even
-when the manifest requests it. The worker applies DuckDB settings in two
-stages.
+GeoX supports trusted local jobs. On Linux x86-64, `run` and `preview` apply
+Landlock and seccomp before executing the worker, including a configured
+`GEOX_WORKER`. Setup fails closed when a required control is unavailable. The
+parent clears the worker environment and inherited descriptors except for the
+approved input, a private snapshot and standard streams. The filter blocks
+networking, process creation and host-file mutation. The worker also applies
+DuckDB settings in two stages.
 
 1. On startup the worker disables automatic installation and loading of
    extensions. It still needs local file access to stage the CSV or Parquet
@@ -25,36 +29,36 @@ run the checks with the cached dependencies.
 cargo test --locked --offline -p geox-worker tests::lockdown
 ```
 
-These checks cover the tested DuckDB operations. They do not monitor sockets
-or restrict system calls. The worker retains the operating system permissions
-of the caller. Another process can still change a path between the file type
-check and the open. A replacement pipe can block the worker until the parent
-enforces the deadline. Use stable inputs and trusted project directories.
+The [production sandbox tests](../tests/sandbox.rs) separately exercise
+kernel-level denials, input pinning and setup failures. Landlock allows reads
+of the approved input, the worker and selected loader, library and cgroup
+metadata files. It does not hide path metadata. Treat the configured worker
+and runtime libraries as trusted: the CLI does not independently verify
+worker-reported results or digests.
 
 ## Operating system isolation
 
 The worker process gives the CLI a way to enforce the worker deadline and
-[handle cancellation](../spec/run.md#cancellation). The parent stops and
-waits for the direct child. It has no general way to stop descendants of a
-replacement worker, or to clean up if the parent is killed. Only use a trusted
-worker binary and libraries.
+[handle cancellation](../spec/run.md#cancellation). Seccomp denies worker
+process and thread creation. The parent stops and waits for the direct child;
+Linux `PR_SET_PDEATHSIG` requests termination when the parent dies. Forced
+termination and a failure before those controls are installed require care.
 
-The Linux x86-64 development environment reviewed on 2027-01-01 had a
-read-only cgroup v2 mount. The process's `cpu.max`, `memory.max` and
-`pids.max` files allowed no per-job configuration. Its existing seccomp
-filter belonged to the environment. GeoX installed no filter of its own.
-These observations describe this environment only. To inspect another Linux
-host, check `/proc/self/cgroup`, `/proc/self/mountinfo` and the `Seccomp`
-and `NoNewPrivs` fields in `/proc/self/status`.
+The launcher requires Linux x86-64, Landlock ABI 3 or newer, seccomp,
+`openat2`, `close_range`, cgroup v2, `/proc` and non-executable sealable
+memory files. It uses specific Debian-style x86-64 loader and library paths.
+`run` also requires `O_TMPFILE` and linking support on the output filesystem.
+Input and output paths may not cross a mount point below the project root.
+Unsupported hosts or filesystems fail rather than retry without protection.
 
-A separate Linux deployment for untrusted jobs would need to address at
-least these gaps before claiming isolation.
+The sandbox narrows the worker's access. It is not a complete hostile
+multi-user boundary. At least these gaps remain before making that claim.
 
 | Area | Current behavior | Evidence still needed |
 |---|---|---|
-| Files | The worker opens the input by path and DuckDB reopens it through `/proc/self/fd`. | A supervisor exposes the approved input read-only, keeps output outside the worker and restricts the remaining filesystem. Test descriptor access, hard links, path replacement and attempted writes. |
-| Network | The DuckDB settings cover tested SQL operations. | Restrict sockets at the OS level, remove inherited credentials and descriptors, and verify denial independently of DuckDB. |
-| Resources | Engine memory and result estimates leave other allocations outside the budget. The parent limits reply bytes and elapsed worker time. | A supervisor with delegated resource controls limits the entire job's memory, CPU and process count. Test peak allocation, descendant cleanup and parent death. |
+| Files | The parent pins an input inode and output directory. The worker seals a bounded anonymous input copy; DuckDB and the hash read that copy. Publication requires an unoccupied name. | A concurrent writer can change the same inode while it is copied, yielding a mixed-time snapshot even if ordinary metadata checks do not detect it. A directory moved after its final check retains its pinned identity. Source and manifest reads and the formatter are not covered by the worker sandbox. |
+| Network | Seccomp denies socket operations in the worker, and the launcher clears the environment and extra descriptors. | Broader threat-model and independent platform review are still needed; the parent CLI itself is not network-sandboxed. |
+| Resources | The parent limits worker time and reply bytes. The worker has a 4 GiB address-space cap and a 256 MiB input-copy ceiling, while DuckDB has a 1 GiB setting. | These are not whole-job RSS, CPU or cgroup limits. Test peak allocation and platform behavior before treating them as such. |
 
-No such supervised mode ships today. A future mode would have to reject a
-job when it cannot establish the required controls before opening the data.
+The [namespace probe](../spikes/worker-isolation/README.md) remains a separate
+experiment. It is not the launcher's production sandbox.

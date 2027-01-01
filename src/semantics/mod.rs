@@ -27,8 +27,16 @@ pub enum Type {
     String,
     /// A point in OGC:CRS84.
     Point,
+    /// A projected point in EPSG:3857, in metres.
+    WebMercator,
     /// An H3 cell with its resolution in `[0, 15]`.
     H3Cell(u8),
+}
+
+impl Type {
+    pub(crate) fn is_point(self) -> bool {
+        matches!(self, Self::Point | Self::WebMercator)
+    }
 }
 
 impl From<ScalarType> for Type {
@@ -50,6 +58,7 @@ impl fmt::Display for Type {
             Self::Float64 => f.write_str("Float64"),
             Self::String => f.write_str("String"),
             Self::Point => f.write_str("Point<OGC:CRS84>"),
+            Self::WebMercator => f.write_str("Point<EPSG:3857>"),
             Self::H3Cell(resolution) => write!(f, "H3Cell<{resolution}>"),
         }
     }
@@ -170,6 +179,26 @@ pub struct Expr {
     pub kind: ExprKind,
     pub ty: ValueType,
     pub span: Span,
+}
+
+impl Expr {
+    /// The checked latitude of a directly nested point. Fields stay dynamic.
+    pub(crate) fn literal_latitude(&self) -> Option<(f64, Span)> {
+        let ExprKind::Call {
+            function: BuiltinId::Point,
+            args,
+        } = &self.kind
+        else {
+            return None;
+        };
+        let lat = &args[1];
+        let degrees = match lat.kind {
+            ExprKind::Float(value) => value,
+            ExprKind::Integer(value) => value as f64,
+            _ => return None,
+        };
+        Some((degrees, lat.span))
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]

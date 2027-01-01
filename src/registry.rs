@@ -4,12 +4,16 @@
 
 use crate::diagnostics::Code;
 
+/// Latitude in degrees at the square Web Mercator map edge, atan(sinh(pi)).
+pub const WEB_MERCATOR_MAX_LATITUDE: f64 = 85.051_128_779_806_6;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BuiltinId {
     IsPresent,
     Point,
     H3,
     Count,
+    WebMercator,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -47,6 +51,7 @@ pub enum ReturnType {
     Point,
     /// A cell at the resolution that the last argument gives.
     H3Cell,
+    WebMercator,
 }
 
 /// A code that a call of the builtin can cause.
@@ -239,6 +244,40 @@ pub const BUILTINS: &[Builtin] = &[
                      |> derive cell = h3(position, resolution: 2)\n\
                      |> summarize events = count() by cell\n\
                      |> sort cell\n"],
+    },
+    Builtin {
+        id: BuiltinId::WebMercator,
+        name: "web_mercator",
+        operator_id: "web_mercator",
+        params: &[Param {
+            name: "position",
+            accepts: ParamType::Point,
+            type_name: "Point<OGC:CRS84>",
+            description: "A geographic point within the square Web Mercator map extent.",
+        }],
+        returns: ReturnType::WebMercator,
+        result_type: "Point<EPSG:3857>",
+        aggregate: false,
+        summary: "Project a geographic point to Web Mercator for map display.",
+        null_behavior: "The argument must be non-null. The result is never null.",
+        semantics: &[
+            "Latitude must be within ±85.0511287798066 degrees, inclusive. Values are never clamped.",
+            "JSON output holds x (easting) and y (northing) in projected metres.",
+            "Map scale varies with latitude. Projected points cannot be passed to h3.",
+        ],
+        diagnostics: &[
+            BuiltinDiagnostic {
+                code: Code::TypeOutOfRange,
+                condition: "A constant latitude in a nested point is outside the map extent.",
+            },
+            BuiltinDiagnostic {
+                code: Code::DataProjectionOutOfRange,
+                condition: "A geographic point reaching the projection is outside the map extent.",
+            },
+        ],
+        effects: &[],
+        examples: &["from pings\n\
+                     |> derive map_position = web_mercator(point(lon: 40, lat: 45))\n"],
     },
 ];
 

@@ -19,7 +19,9 @@ use super::{
 };
 use crate::diagnostics::{Code, Diagnostic, Location, Span};
 use crate::manifest::Manifest;
-use crate::registry::{lookup, Builtin, BuiltinId, ParamType, ReturnType, BUILTINS};
+use crate::registry::{
+    lookup, Builtin, BuiltinId, ParamType, ReturnType, BUILTINS, WEB_MERCATOR_MAX_LATITUDE,
+};
 use crate::syntax::ast::{self, ChainOp, CompareOp, Ident, SortDirection};
 
 /// A diagnostic lists at most this many names, each at most this many bytes
@@ -394,7 +396,7 @@ impl<'a> Checker<'a> {
 
     /// Reports a group or sort key whose type has no equality or order.
     fn key(&mut self, name: &Ident, field: Bound, what: &str) {
-        if let Some((_, ty)) = field.filter(|(_, ty)| ty.ty == Type::Point) {
+        if let Some((_, ty)) = field.filter(|(_, ty)| ty.ty.is_point()) {
             self.wrong_type(name.span, what, COMPARABLE, ty);
         }
     }
@@ -493,7 +495,7 @@ impl<'a> Checker<'a> {
     ) -> Option<Expr> {
         let (left, right) = (self.expr(left), self.expr(right));
         let (left, right) = self.unify(left?, right?, span)?;
-        if left.ty.ty == Type::Point {
+        if left.ty.ty.is_point() {
             self.wrong_type(span, "An operand of a comparison", COMPARABLE, left.ty);
             return None;
         }
@@ -655,15 +657,7 @@ impl<'a> Checker<'a> {
             return None;
         }
         let args = self.arguments(builtin, call, span)?;
-        let ty = match builtin.returns {
-            ReturnType::Bool => Type::Bool,
-            ReturnType::Int64 => Type::Int64,
-            ReturnType::Point => Type::Point,
-            ReturnType::H3Cell => match args.last().map(|last| &last.kind) {
-                Some(ExprKind::Integer(resolution @ 0..=15)) => Type::H3Cell(*resolution as u8),
-                _ => unreachable!("the registry declares this argument as 0 to 15"),
-            },
-        };
+        let ty = self.return_type(builtin.returns, &args)?;
         Some(Expr {
             kind: ExprKind::Call {
                 function: builtin.id,
@@ -674,6 +668,40 @@ impl<'a> Checker<'a> {
                 nullable: false,
             },
             span,
+        })
+    }
+
+    /// Resolve the result after checking the arguments. Keep this off the
+    /// recursive stack used while visiting nested calls.
+    fn return_type(&mut self, result: ReturnType, args: &[Expr]) -> Option<Type> {
+        Some(match result {
+            ReturnType::Bool => Type::Bool,
+            ReturnType::Int64 => Type::Int64,
+            ReturnType::Point => Type::Point,
+            ReturnType::WebMercator => {
+                let max = WEB_MERCATOR_MAX_LATITUDE;
+                if let Some((lat, span)) = args[0]
+                    .literal_latitude()
+                    .filter(|(lat, _)| lat.abs() > max)
+                {
+                    self.report(
+                        Code::TypeOutOfRange,
+                        span,
+                        format!(
+                            "The latitude for `web_mercator` must be from -{max} to {max} degrees."
+                        ),
+                        json!({"type": "number", "min": -max, "max": max}),
+                        json!({"value": lat}),
+                        None,
+                    );
+                    return None;
+                }
+                Type::WebMercator
+            }
+            ReturnType::H3Cell => match args.last().map(|last| &last.kind) {
+                Some(ExprKind::Integer(resolution @ 0..=15)) => Type::H3Cell(*resolution as u8),
+                _ => unreachable!("the registry declares this argument as 0 to 15"),
+            },
         })
     }
 

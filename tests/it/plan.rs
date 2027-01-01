@@ -1,5 +1,5 @@
 //! The logical IR, its semantic hash and `geox plan`, against spec/plan.md and
-//! spec/schemas/ir-v1.json.
+//! spec/schemas/ir-v2.json.
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -64,10 +64,10 @@ fn plan(directory: &Path, args: &[&str]) -> (Option<i32>, Value) {
 // The JSON form.
 
 fn schema() -> Value {
-    serde_json::from_str(include_str!("../../spec/schemas/ir-v1.json")).unwrap()
+    serde_json::from_str(include_str!("../../spec/schemas/ir-v2.json")).unwrap()
 }
 
-/// Checks `value` against the JSON Schema keywords that ir-v1.json uses. Any
+/// Checks `value` against the JSON Schema keywords that ir-v2.json uses. Any
 /// other keyword panics. A property that the schema does not describe is an
 /// error too, which is stricter than JSON Schema.
 pub(super) fn validate(root: &Value, rule: &Value, value: &Value) -> Result<(), String> {
@@ -161,8 +161,8 @@ fn matches(pattern: &str, text: &str) -> bool {
                     .bytes()
                     .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
         }),
-        "^(Bool|Int64|Float64|String|Point<OGC:CRS84>|H3Cell<([0-9]|1[0-5])>)$" => {
-            let scalars = ["Bool", "Int64", "Float64", "String", "Point<OGC:CRS84>"];
+        "^(Bool|Int64|Float64|String|Point<OGC:CRS84>|Point<EPSG:3857>|H3Cell<([0-9]|1[0-5])>)$" => {
+            let scalars = ["Bool", "Int64", "Float64", "String", "Point<OGC:CRS84>", "Point<EPSG:3857>"];
             scalars.contains(&text) || (0..=15).any(|r| text == format!("H3Cell<{r}>"))
         }
         other => panic!("unknown pattern {other}"),
@@ -399,7 +399,7 @@ fn the_hash_follows_its_definition() {
     let (_, report) = plan(&directory, &["main.geox"]);
     assert_eq!(
         report["plan"]["semantic_hash"],
-        "sha256:3fc48d4b6bc12d9fff5ef7af46aed1e18e4169b687b8e7e31b74005a57b113ab"
+        "sha256:c7dd047d398f9777aa7583b79edd870b429529b3151c050fd232e1f4f31bee1a"
     );
 
     let manifest = manifest("plan-golden-scalars", &manifest_text(SCHEMA));
@@ -407,7 +407,7 @@ fn the_hash_follows_its_definition() {
                   |> derive x = i - 9223372036854775807";
     assert_eq!(
         ir(&manifest, source).semantic_hash(),
-        "sha256:39a771f9f09e047a56cddfc40f67d32326951327e276a443894c640257c9b0e6"
+        "sha256:f248ba4c0e4cbb98a2f2603cac64702d60cd4bc8aeb04806fa5a8d84bf4095c8"
     );
 }
 
@@ -553,7 +553,7 @@ fn the_hash_covers_the_bound_schema_and_nothing_else_of_the_manifest() {
             "unused-dataset",
             change(
                 "[policy]",
-                "[datasets.e]\npath = \"e\"\nformat = \"csv\"\n[datasets.e.schema]\n[policy]",
+                "[datasets.e]\npath = \"e\"\nformat = \"csv\"\nschema = { x = 'Int64' }\n[policy]",
             ),
         ),
     ] {
@@ -753,4 +753,33 @@ fn a_plan_too_large_to_list_is_an_error() {
     let (status, report) = plan(&directory, &["large.geox"]);
     assert_eq!(status, Some(6));
     assert_eq!(report["diagnostics"][0]["phase"], "plan");
+}
+
+#[test]
+fn projection_tracks_the_latitude_check_separately_from_point_construction() {
+    let manifest = manifest("plan-projection", &manifest_text(SCHEMA));
+    let program = ir(
+        &manifest,
+        "from d |> derive p = point(i, f) \
+        |> derive a = web_mercator(p) |> derive projected = web_mercator(point(i, 85)) \
+        |> derive c = web_mercator(point(0, f))",
+    );
+    assert_valid(&program);
+    let ir = serde_json::to_value(program).unwrap();
+    assert_eq!(ir["ir_version"], 2);
+    let nodes = &ir["nodes"];
+    let latitude = json!({"min": -85.0511287798066, "max": 85.0511287798066});
+    for index in [2, 4] {
+        let call = &nodes[index]["value"];
+        assert_eq!(call["function"], "web_mercator");
+        assert_eq!(call["type"], "Point<EPSG:3857>");
+        assert_eq!(call["args"][0]["runtime_latitude_range"], latitude);
+        assert_eq!(call["args"][0]["runtime_range"], Value::Null);
+    }
+    let constant = &nodes[3]["value"]["args"][0];
+    assert!(constant.get("runtime_latitude_range").is_none());
+    assert_eq!(
+        constant["value"]["args"][0]["runtime_range"],
+        json!({"min": -180, "max": 180})
+    );
 }

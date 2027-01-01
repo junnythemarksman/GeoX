@@ -20,8 +20,8 @@ geox docs show h3 --json
 geox docs show count --json
 ```
 
-This guide targets compiler `0.1.0-dev`, language `0.1`, diagnostics and IR version
-`1`. The `skill` object (schema version 1) contains the compiler and language
+This guide targets compiler `0.1.0-dev`, language `0.1`, diagnostics version
+`1` and IR version `2`. The `skill` object (schema version 1) contains the compiler and language
 versions. Read the embedded `skill.markdown` directly. The source path in
 `skill.path` is relative to the repository and may be absent on this machine.
 On a version change, use the matching guide and recheck signatures and examples.
@@ -57,6 +57,11 @@ from pings
 arguments because a swap can pass range checks. Choose a compile-time H3 resolution
 from 0 through 15 based on the task. Duplicate events count separately. A unique
 visitor or visit count needs additional semantics.
+
+For map display, `web_mercator(position)` explicitly projects a geographic
+point to `Point<EPSG:3857>` with `x` and `y` in projected metres. Latitude must
+be within ±85.0511287798066 degrees. Keep the geographic point for `h3`.
+Map scale varies with latitude.
 
 ## Verify before execution
 
@@ -108,12 +113,14 @@ show 3 input, 1 filtered, 0 invalid, 2 processed, 1 group and 1 output. Check
 
 For real data, verify authorization for reads, any preview, the output destination
 and sharing. A preview requires permission to read the entire dataset.
-The project policy can only narrow the local grant. The grant denies network
-access. DuckDB disables automatic extension installation and loading, then
-blocks external access after staging. No OS sandbox isolates the worker from
-the network or filesystem. It runs with the caller's rights. Use stable inputs
-because hashing reads the file again after staging. A successful run can replace
-an existing result. On failure, an old file may remain.
+The project policy can only narrow the local grant. Linux `run` and `preview`
+apply a fail-closed worker sandbox and deny networking. The worker copies input
+to a sealed snapshot; its hash and scan use the same bytes. A concurrent writer
+can still change the source during copying, so use a stable input for a
+point-in-time result. A run requires a fresh output name and never replaces an
+existing file or link. Publication pins the output directory, which retains
+its identity if moved. The sandbox does not establish hostile multi-user safety;
+see `docs/worker-lockdown.md` for platform requirements and limitations.
 
 Report the verified result, counts, assumptions and limitations within the allowed
 scope. Treat run metadata as potentially sensitive. A passing fixture establishes

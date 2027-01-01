@@ -5,7 +5,9 @@ The five default samples are raw observations. They establish no p95, speed
 comparison or performance claim.
 
 A [local five-sample report](results/first-run-local.json) records one verified
-run on the machine described in that report. Other machines and workloads can
+run on the machine described in that report. It used worker protocol 4,
+before the mandatory sandbox and sealed-snapshot changes. It is not a
+measurement of the current execution path. Other machines and workloads can
 produce different results.
 
 ## Run offline

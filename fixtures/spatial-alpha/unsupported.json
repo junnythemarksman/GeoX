@@ -1,0 +1,27 @@
+{
+  "metadata": [
+    {"id":"default","source":"geoparquet-1.1","expected":"OGC:CRS84"},
+    {"id":"explicit_crs84","source":"geoparquet-1.1","crs":"OGC:CRS84","expected":"OGC:CRS84"},
+    {"id":"explicit_projection","source":"geoparquet-1.1","crs":"EPSG:3857","expected":"EPSG:3857"},
+    {"id":"explicit_null","source":"geoparquet-1.1","crs":null,"reject":"unknown_crs"},
+    {"id":"no_default","source":"wkb","reject":"unknown_crs"},
+    {"id":"unrecognized","source":"wkb","crs":"LOCAL:90001","reject":"unsupported_crs"},
+    {"id":"no_implicit_relabel","source":"wkb","crs":"EPSG:4326","reject":"unsupported_crs"},
+    {"id":"epoch","source":"geoparquet-1.1","crs":"EPSG:3857","epoch":2024.5,"reject":"unsupported_epoch"},
+    {"id":"spherical","source":"geoparquet-1.1","edges":"spherical","reject":"unsupported_edges"},
+    {"id":"three_dimensions","source":"geoparquet-1.1","dimensions":3,"reject":"unsupported_dimensions"}
+  ],
+  "predicate": [
+    {"id":"mixed","point_crs":"OGC:CRS84","reject":"crs_mismatch"},
+    {"id":"degree_space","point_crs":"OGC:CRS84","zone_crs":"OGC:CRS84","reject":"projected_required"},
+    {"id":"antimeridian","point_crs":"OGC:CRS84","zone_crs":"OGC:CRS84","ring":[[179,1],[-179,1],[-179,-1],[179,-1],[179,1]],"reject":"projected_required"},
+    {"id":"wrong_axes","axes":["north","east"],"reject":"axis_mismatch"},
+    {"id":"wrong_unit","units":"ft","reject":"unit_mismatch"},
+    {"id":"missing_point","point":null,"reject":"null_geometry"},
+    {"id":"empty_ring","ring":[],"reject":"empty_geometry"},
+    {"id":"unclosed","ring":[[0,0],[2,0],[2,2],[0,2]],"reject":"invalid_ring"},
+    {"id":"crossing","ring":[[0,0],[4,4],[0,4],[4,0],[0,0]],"reject":"invalid_ring"},
+    {"id":"unequal_crossing","ring":[[0,0],[4,4],[0,4],[2,0],[0,0]],"reject":"invalid_ring"},
+    {"id":"flat","ring":[[0,0],[2,0],[4,0],[0,0]],"reject":"invalid_ring"}
+  ]
+}

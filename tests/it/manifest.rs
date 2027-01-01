@@ -196,6 +196,60 @@ fn missing_keys() {
 }
 
 #[test]
+fn every_dataset_schema_needs_a_field() {
+    let project = directory("empty-schema");
+    let schema = "[datasets.pings.schema]\nlon = \"Float64?\"\nlat = \"Float64?\"";
+    for empty in ["[datasets.pings.schema]", "schema = {}"] {
+        let source = with(schema, empty).replace("\"csv\"", "\"parquet\"");
+        assert_error(&project, &source, Code::ManifestUnsupportedValue, "schema");
+    }
+    // A field with an invalid type still counts as a declaration.
+    let invalid = with(schema, "schema = { x = 'Bad' }");
+    assert_error(&project, &invalid, Code::ManifestUnsupportedValue, "'Bad'");
+    load_in(&project, with(schema, "schema = { x = 'Int64' }")).unwrap();
+}
+
+#[test]
+fn empty_schema_fails_before_worker_discovery() {
+    let project = directory("empty-schema-cli");
+    let source = with("lon = \"Float64?\"\nlat = \"Float64?\"\n", "");
+    fs::write(project.join("geox.toml"), &source).unwrap();
+    fs::write(project.join("main.geox"), "from pings\n").unwrap();
+    fs::create_dir(project.join("out")).unwrap();
+    let prior = project.join("out/prior.json");
+    fs::write(&prior, "prior").unwrap();
+    let start = source.find("schema").unwrap();
+    for args in [
+        &["check", "main.geox"][..],
+        &["plan", "main.geox"],
+        &["preview", "main.geox", "--limit", "1"],
+        &["run", "main.geox", "--output", "out/result.json"],
+    ] {
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_geox"))
+            .current_dir(&project)
+            .env("GEOX_WORKER", project.join("missing-worker"))
+            .args(args)
+            .arg("--json")
+            .output()
+            .unwrap();
+        let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(output.status.code(), Some(2), "{args:?}: {report}");
+        assert_eq!(report["diagnostics"].as_array().unwrap().len(), 1);
+        let error = &report["diagnostics"][0];
+        assert_eq!(error["code"], "GX-MANIFEST-006");
+        assert_eq!(
+            error["span"],
+            json!({"file": "geox.toml", "start": start, "end": start + "schema".len()})
+        );
+        assert_eq!(error["expected"], json!({"min_fields": 1}));
+        assert_eq!(error["actual"], json!({"fields": 0}));
+        assert!(report.get(args[0]).is_none());
+    }
+    assert_eq!(fs::read_to_string(prior).unwrap(), "prior");
+    assert!(!project.join("out/result.json").exists());
+}
+
+#[test]
 fn wrong_types() {
     let project = directory("wrong-type");
     for (from, to, spanned) in [
@@ -514,6 +568,24 @@ fn operator_roots_are_absolute_and_resolved() {
     let grant = OperatorGrant::new(terms(&[&alias], &[], false, 1)).unwrap();
     let granted = policy.intersect(&grant);
     assert_eq!(granted.terms().read_roots, [base.join("real")]);
+}
+
+#[cfg(unix)]
+#[test]
+fn operator_roots_may_be_missing_but_cannot_skip_directory_steps() {
+    let base = directory("operator-directory-steps");
+    fs::create_dir(base.join("real")).unwrap();
+    fs::write(base.join("file"), "").unwrap();
+    std::os::unix::fs::symlink("missing/../real", base.join("broken")).unwrap();
+    for path in ["broken", "missing/../future", "file/../real", "file/"] {
+        let path = base.join(path);
+        assert!(OperatorGrant::new(terms(&[&path], &[], false, 1)).is_err());
+        assert!(OperatorGrant::new(terms(&[], &[&path], false, 1)).is_err());
+    }
+    let future = base.join("missing/future");
+    OperatorGrant::new(terms(&[&future], &[&future], false, 1)).unwrap();
+    let file = base.join("file");
+    OperatorGrant::new(terms(&[&file], &[&file], false, 1)).unwrap();
 }
 
 #[test]

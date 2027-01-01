@@ -1,0 +1,42 @@
+{
+  "space": {"crs":"EPSG:3857","axes":["east","north"],"units":"m","dimensions":2,"edges":"planar"},
+  "zones": {
+    "A": [
+      [
+        [[0,0],[10,0],[10,10],[0,10],[0,0]],
+        [[3,3],[3,7],[7,7],[7,3],[3,3]]
+      ]
+    ],
+    "B": [[[[8,-2],[14,-2],[14,6],[8,6],[8,-2]]]],
+    "C": [[[[10,6],[14,6],[14,10],[10,10],[10,6]]]],
+    "M": [
+      [[[-8,-6],[-4,-6],[-4,-2],[-8,-2],[-8,-6]]],
+      [[[-8,2],[-4,2],[-4,6],[-8,2]]]
+    ]
+  },
+  "points": [
+    {"id":"inside","xy":[1,1],"within":["A"],"covers":["A"]},
+    {"id":"outer_edge","xy":[0,5],"within":[],"covers":["A"]},
+    {"id":"outer_vertex","xy":[0,0],"within":[],"covers":["A"]},
+    {"id":"in_hole","xy":[5,5],"within":[],"covers":[]},
+    {"id":"hole_edge","xy":[3,5],"within":[],"covers":["A"]},
+    {"id":"hole_vertex","xy":[7,7],"within":[],"covers":["A"]},
+    {"id":"outside","xy":[20,20],"within":[],"covers":[]},
+    {"id":"overlap","xy":[9,4],"within":["A","B"],"covers":["A","B"]},
+    {"id":"inside_and_edge","xy":[10,4],"within":["B"],"covers":["A","B"]},
+    {"id":"shared_edge","xy":[10,8],"within":[],"covers":["A","C"]},
+    {"id":"three_boundaries","xy":[10,6],"within":[],"covers":["A","B","C"]},
+    {"id":"east","xy":[12,1],"within":["B"],"covers":["B"]},
+    {"id":"east_swapped","xy":[1,12],"within":[],"covers":[]},
+    {"id":"negative","xy":[-6,-4],"within":["M"],"covers":["M"]},
+    {"id":"second_part","xy":[-5,3],"within":["M"],"covers":["M"]},
+    {"id":"sloping_edge","xy":[-6,4],"within":[],"covers":["M"]},
+    {"id":"above_slope","xy":[-7,5],"within":[],"covers":[]},
+    {"id":"between_parts","xy":[-6,0],"within":[],"covers":[]},
+    {"id":"repeat","xy":[1,1],"within":["A"],"covers":["A"]}
+  ],
+  "counts": {
+    "within":{"left":19,"matched":7,"unmatched":12,"pairs":8,"multi_match":1},
+    "covers":{"left":19,"matched":14,"unmatched":5,"pairs":19,"multi_match":4}
+  }
+}
