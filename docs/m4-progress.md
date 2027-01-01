@@ -7,6 +7,11 @@ defines the M4 gate.
 
 ## Work in progress
 
+- The [local review checks](evidence/m4-review-056e98c.md) passed both
+  Linux CI jobs at immutable commit `056e98c6c6c62d781529a624f9f3f011bc8c937c`.
+  The separate model pilot and rights review remain limited as described
+  below. This prepared WSL2 run is not a fresh-machine test of that revision
+  or approval of a release candidate.
 - On 2027-01-01 both Linux CI jobs passed on a later working tree based on
   `b520763`. The test job included 352 Rust tests, 16 affected-test cases,
   CSV edge oracles and the example fixtures. The install job included 14
