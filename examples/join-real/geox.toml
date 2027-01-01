@@ -1,0 +1,28 @@
+[project]
+name = "pacific-places"
+language = "0.1"
+
+[datasets.places]
+path = "places.csv"
+format = "csv"
+
+[datasets.places.schema]
+place = "String"
+lon = "Float64"
+lat = "Float64"
+
+[datasets.states]
+path = "states.csv"
+format = "csv"
+
+[datasets.states.schema]
+label = "String"
+coordinates = "String"
+
+[policy]
+read_roots = ["places.csv", "states.csv"]
+write_roots = ["out"]
+network = false
+max_input_bytes = 1048576
+max_output_rows = 100
+timeout_ms = 10000

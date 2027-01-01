@@ -43,12 +43,13 @@ defines the M4 gate.
   fresh-VM evidence for that commit on a preconfigured image, not a stock
   user-managed host. Later changes require their own hosted verification.
 
-On the current working tree, both Linux CI suites also passed locally after
-the additional changes: 336 Rust tests, seven affected-preview parity tests,
+On the working tree used for the later integration, both Linux CI suites also
+passed locally: 336 Rust tests, seven affected-preview parity tests,
 13 evaluator tests, first-run acceptance and the installed UTC, vector,
 join and area checks. Its Rust source aggregate, computed as described below,
 was `cbfe664e7c5b331125ff051a24a310e648cb53266b2a6c35b6b34e3d28866464`.
-The current changes are not part of the earlier hosted run.
+Those changes are not part of the earlier hosted run; subsequent changes
+require their own checks.
 
 The Rust source aggregate used for the integrated runs was
 `a3cd356299243af1854889952c79b818c3742937e14ef8b84c4d9ee5d51f0f97`:
@@ -78,8 +79,8 @@ Preview approval requires evidence for each item below.
 
 The existing CLI provides a bundled agent skill and offline documentation,
 but their installation and version correspondence need release evidence.
-The working tree contains uncommitted work, so a release candidate must be
-identified by an immutable revision once the changes are reviewed. Fresh-host
+The recorded local checks used a working tree. A release candidate must be
+identified by an immutable revision and reviewed separately. Fresh-host
 results cannot be inferred from a fresh directory or home on an existing host.
 
 See [M1/M2](m1-m2-gate-review.md), [M3](m3-gate-review.md) and

@@ -44,6 +44,7 @@ if [[ $1 == test ]]; then
     python3 -m unittest discover -s fixtures/spatial-alpha
     python3 tests/support/snapshot_protocol.py "$CARGO_TARGET_DIR/debug/geox-worker"
     python3 fixtures/first-run/acceptance.py "$cli"
+    python3 scripts/test-real-examples.py "$cli"
     python3 scripts/test_affected.py "$cli"
     python3 benchmarks/test_first_run.py "$cli"
     python3 evals/agents/score.py "$cli" --smoke

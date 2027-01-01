@@ -1,0 +1,22 @@
+[project]
+name = "weather-real"
+language = "0.1"
+
+[datasets.weather]
+path = "weather.csv"
+format = "csv"
+
+[datasets.weather.schema]
+city = "String"
+longitude = "Float64"
+latitude = "Float64"
+time = "Timestamp<UTC,ms>"
+temperature_tenths_c = "Int64"
+
+[policy]
+read_roots = ["."]
+write_roots = ["out"]
+network = false
+max_input_bytes = 1048576
+max_output_rows = 1000
+timeout_ms = 10000

@@ -1,0 +1,17 @@
+[
+  {"day":"2024-07-03T00:00:00.000Z","cell":"842e605ffffffff","hot_samples":11},
+  {"day":"2024-07-03T00:00:00.000Z","cell":"842e611ffffffff","hot_samples":9},
+  {"day":"2024-07-03T00:00:00.000Z","cell":"842f5a3ffffffff","hot_samples":5},
+  {"day":"2024-07-04T00:00:00.000Z","cell":"842e605ffffffff","hot_samples":10},
+  {"day":"2024-07-04T00:00:00.000Z","cell":"842e611ffffffff","hot_samples":12},
+  {"day":"2024-07-04T00:00:00.000Z","cell":"842f5a3ffffffff","hot_samples":10},
+  {"day":"2024-07-05T00:00:00.000Z","cell":"842e605ffffffff","hot_samples":14},
+  {"day":"2024-07-05T00:00:00.000Z","cell":"842e611ffffffff","hot_samples":13},
+  {"day":"2024-07-05T00:00:00.000Z","cell":"842f5a3ffffffff","hot_samples":10},
+  {"day":"2024-07-06T00:00:00.000Z","cell":"842e605ffffffff","hot_samples":14},
+  {"day":"2024-07-06T00:00:00.000Z","cell":"842e611ffffffff","hot_samples":13},
+  {"day":"2024-07-06T00:00:00.000Z","cell":"842f5a3ffffffff","hot_samples":8},
+  {"day":"2024-07-07T00:00:00.000Z","cell":"842e605ffffffff","hot_samples":17},
+  {"day":"2024-07-07T00:00:00.000Z","cell":"842e611ffffffff","hot_samples":14},
+  {"day":"2024-07-07T00:00:00.000Z","cell":"842f5a3ffffffff","hot_samples":11}
+]

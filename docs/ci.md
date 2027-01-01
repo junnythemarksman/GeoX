@@ -11,7 +11,7 @@ kernel version when investigating a runner image change.
 
 | Job | Required checks |
 | --- | --- |
-| `test` | Rust formatting, Clippy with warnings denied, locked workspace build and full tests including incremental parity, H3 vectors and the production sandbox. Installer refusals, protocol and sealed-copy tests, first-run acceptance, [affected-preview parity](../spec/incremental.md#first-run-preview-tests), benchmark harness tests, spatial and isolation probe unit tests, [evaluation tests and scripted controls](../evals/agents/README.md). |
+| `test` | Rust formatting, Clippy with warnings denied, locked workspace build and full tests including incremental parity, H3 vectors and the production sandbox. Installer refusals, protocol and sealed-copy tests, first-run acceptance, [open-data examples](../scripts/test-real-examples.py), [affected-preview parity](../spec/incremental.md#first-run-preview-tests), benchmark harness tests, spatial and isolation probe unit tests, [evaluation tests and scripted controls](../evals/agents/README.md). |
 | `install` | Fresh [release installation](install-linux.md) with GEOS, bundled skill and offline docs, CSV and Parquet quickstart, installed JSON schemas and sample reports. [UTC](../fixtures/mobility-utc/README.md) and [spatial](../fixtures/spatial-alpha/README.md) conformance against the installed pair, including PROJ, GEOS, vector formats, joins and polygon area. |
 
 ## Repeat on a prepared host
@@ -40,6 +40,18 @@ library if using a separate cache.
 PATH="$venv/bin:$PATH" scripts/ci-linux.sh test
 PATH="$venv/bin:$PATH" scripts/ci-linux.sh install
 ```
+
+To check just the five open-data examples, run
+`python3 scripts/test-real-examples.py target/debug/geox` from the repository
+root with the matching worker beside the CLI. The runner uses Python 3.10+
+and its standard library. It copies the bundled snapshots to temporary
+directories and checks all eight programs and nine outputs. It verifies
+hashes, counts, reference results and the reported network policy, then
+compares each complete preview with its published rows. Row order matters
+only for programs with a final sort. Existing outputs are left alone.
+It uses the saved H3 results and skips the optional H3 C comparison.
+GDAL, PyArrow and mpmath are only needed to rebuild the Natural Earth
+references for these examples.
 
 The [runner](../scripts/ci-linux.sh) uses temporary build and installation
 directories, verifies DuckDB and the compiler version, clears worker overrides,

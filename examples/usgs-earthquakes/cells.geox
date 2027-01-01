@@ -1,0 +1,4 @@
+from earthquakes
+|> derive cell = h3(point(lon: longitude, lat: latitude), resolution: 2)
+|> summarize events = count() by cell
+|> sort cell

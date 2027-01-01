@@ -1,0 +1,3 @@
+from states
+|> derive area_m2 = spherical_area(shape)
+|> select state, area_m2

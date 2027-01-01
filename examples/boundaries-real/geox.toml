@@ -1,0 +1,19 @@
+[project]
+name = "new-england-boundaries"
+language = "0.1"
+
+[datasets.states]
+path = "states.parquet"
+format = "parquet"
+
+[datasets.states.schema]
+state = "String"
+shape = "MultiPolygon<OGC:CRS84>"
+
+[policy]
+read_roots = ["states.parquet"]
+write_roots = ["out"]
+network = false
+max_input_bytes = 65536
+max_output_rows = 6
+timeout_ms = 10000

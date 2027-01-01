@@ -1,0 +1,16 @@
+[
+  {"ATCOCode": "9400ZZGLBRI", "CommonName": "Bridge Street SPT Subway Station", "station": {"lat": 55.85191619732, "lon": -4.2587702279}, "distance_m": 1219.0819051716435},
+  {"ATCOCode": "9400ZZGLCES", "CommonName": "Cessnock SPT Subway Station", "station": {"lat": 55.85208517602, "lon": -4.29431320651}, "distance_m": 2801.479543884201},
+  {"ATCOCode": "9400ZZGLCOW", "CommonName": "Cowcaddens SPT Subway Station", "station": {"lat": 55.86807229659, "lon": -4.25993211474}, "distance_m": 745.3714793844764},
+  {"ATCOCode": "9400ZZGLGOV", "CommonName": "Govan SPT Subway Station", "station": {"lat": 55.8622596831, "lon": -4.31060695954}, "distance_m": 3569.50073477352},
+  {"ATCOCode": "9400ZZGLHIL", "CommonName": "Hillhead SPT Subway Station", "station": {"lat": 55.87522699462, "lon": -4.29340831336}, "distance_m": 2871.4135490662065},
+  {"ATCOCode": "9400ZZGLIBX", "CommonName": "Ibrox SPT Subway Station", "station": {"lat": 55.85459678089, "lon": -4.30467139431}, "distance_m": 3316.630653479063},
+  {"ATCOCode": "9400ZZGLKEB", "CommonName": "Kelvinbridge SPT Subway Station", "station": {"lat": 55.8742974606, "lon": -4.27958927553}, "distance_m": 2098.0836693947754},
+  {"ATCOCode": "9400ZZGLKEL", "CommonName": "Kelvinhall SPT Subway Station", "station": {"lat": 55.8708975779, "lon": -4.30001055254}, "distance_m": 3055.5619968740275},
+  {"ATCOCode": "9400ZZGLKIN", "CommonName": "Kinning Park SPT Subway Station", "station": {"lat": 55.85050849125, "lon": -4.28776573565}, "distance_m": 2522.7318065052586},
+  {"ATCOCode": "9400ZZGLPRT", "CommonName": "Partick SPT Subway Station", "station": {"lat": 55.86983622479, "lon": -4.30869133846}, "distance_m": 3545.7792840837587},
+  {"ATCOCode": "9400ZZGLSHL", "CommonName": "Shields Road SPT Subway Station", "station": {"lat": 55.84993831696, "lon": -4.27538255433}, "distance_m": 1954.3205718971865},
+  {"ATCOCode": "9400ZZGLSTE", "CommonName": "St Enoch SPT Subway Station", "station": {"lat": 55.85726550166, "lon": -4.25524572622}, "distance_m": 588.6967658120333},
+  {"ATCOCode": "9400ZZGLSTG", "CommonName": "St Georges Cross SPT Subway Station", "station": {"lat": 55.8712002241, "lon": -4.2691933216}, "distance_m": 1383.9551779259448},
+  {"ATCOCode": "9400ZZGLWES", "CommonName": "West Street SPT Subway Station", "station": {"lat": 55.84953756907, "lon": -4.265933243}, "distance_m": 1635.6739363148124}
+]

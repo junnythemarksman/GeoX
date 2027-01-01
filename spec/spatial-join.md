@@ -108,7 +108,7 @@ pairs times the cost of the predicate.
 ## Runtime and verification
 
 This Linux x86-64 worker requires trusted system GEOS 3.12.1 with C API
-1.18.1 for joins. Only join jobs add the individual files
+1.18.1 for joins and polygon input. Jobs using either capability add the individual files
 `/lib/x86_64-linux-gnu/libgeos_c.so.1.18.1` and
 `/lib/x86_64-linux-gnu/libgeos.so.3.12.1` to the sandbox read grant.
 The worker loads the C API by absolute path and checks the version and

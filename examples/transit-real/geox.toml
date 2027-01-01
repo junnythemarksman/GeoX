@@ -1,0 +1,22 @@
+[project]
+name = "glasgow-subway"
+language = "0.1"
+
+[datasets.stops]
+path = "glasgow.csv"
+format = "csv"
+
+[datasets.stops.schema]
+ATCOCode = "String"
+CommonName = "String"
+StopType = "String"
+Longitude = "Float64"
+Latitude = "Float64"
+
+[policy]
+read_roots = ["glasgow.csv"]
+write_roots = ["out"]
+network = false
+max_input_bytes = 1048576
+max_output_rows = 1000
+timeout_ms = 10000

@@ -1,0 +1,4 @@
+from places
+|> derive position = web_mercator(point(lon: lon, lat: lat))
+|> spatial_join state = covers(zones_3857(states), position)
+|> summarize place_count = count() by state

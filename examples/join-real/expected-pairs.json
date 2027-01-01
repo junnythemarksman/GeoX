@@ -1,0 +1,318 @@
+[
+  {
+    "place": "Aberdeen",
+    "state": "Washington"
+  },
+  {
+    "place": "Albany",
+    "state": "Oregon"
+  },
+  {
+    "place": "Arcata",
+    "state": "California"
+  },
+  {
+    "place": "Bakersfield",
+    "state": "California"
+  },
+  {
+    "place": "Barstow",
+    "state": "California"
+  },
+  {
+    "place": "Bellingham",
+    "state": "Washington"
+  },
+  {
+    "place": "Bend",
+    "state": "Oregon"
+  },
+  {
+    "place": "Berkeley",
+    "state": "California"
+  },
+  {
+    "place": "Bishop",
+    "state": "California"
+  },
+  {
+    "place": "Bremerton",
+    "state": "Washington"
+  },
+  {
+    "place": "Centralia",
+    "state": "Washington"
+  },
+  {
+    "place": "Chico",
+    "state": "California"
+  },
+  {
+    "place": "Coos Bay",
+    "state": "Oregon"
+  },
+  {
+    "place": "Corvallis",
+    "state": "Oregon"
+  },
+  {
+    "place": "Crescent City",
+    "state": "California"
+  },
+  {
+    "place": "Delano",
+    "state": "California"
+  },
+  {
+    "place": "El Centro",
+    "state": "California"
+  },
+  {
+    "place": "Eugene",
+    "state": "Oregon"
+  },
+  {
+    "place": "Eureka",
+    "state": "California"
+  },
+  {
+    "place": "Everett",
+    "state": "Washington"
+  },
+  {
+    "place": "Fresno",
+    "state": "California"
+  },
+  {
+    "place": "Grants Pass",
+    "state": "Oregon"
+  },
+  {
+    "place": "Irvine",
+    "state": "California"
+  },
+  {
+    "place": "John Day",
+    "state": "Oregon"
+  },
+  {
+    "place": "Kennewick",
+    "state": "Washington"
+  },
+  {
+    "place": "Klamath Falls",
+    "state": "Oregon"
+  },
+  {
+    "place": "La Grande",
+    "state": "Oregon"
+  },
+  {
+    "place": "Lancaster",
+    "state": "California"
+  },
+  {
+    "place": "Long Beach",
+    "state": "California"
+  },
+  {
+    "place": "Longview",
+    "state": "Washington"
+  },
+  {
+    "place": "Los Angeles",
+    "state": "California"
+  },
+  {
+    "place": "Medford",
+    "state": "Oregon"
+  },
+  {
+    "place": "Merced",
+    "state": "California"
+  },
+  {
+    "place": "Modesto",
+    "state": "California"
+  },
+  {
+    "place": "Mt. Shasta",
+    "state": "California"
+  },
+  {
+    "place": "National City",
+    "state": "California"
+  },
+  {
+    "place": "Needles",
+    "state": "California"
+  },
+  {
+    "place": "Oakland",
+    "state": "California"
+  },
+  {
+    "place": "Oceanside",
+    "state": "California"
+  },
+  {
+    "place": "Olympia",
+    "state": "Washington"
+  },
+  {
+    "place": "Ontario",
+    "state": "Oregon"
+  },
+  {
+    "place": "Palm Springs",
+    "state": "California"
+  },
+  {
+    "place": "Pasadena",
+    "state": "California"
+  },
+  {
+    "place": "Paso Robles",
+    "state": "California"
+  },
+  {
+    "place": "Pendleton",
+    "state": "Oregon"
+  },
+  {
+    "place": "Portland",
+    "state": "Oregon"
+  },
+  {
+    "place": "Redding",
+    "state": "California"
+  },
+  {
+    "place": "Richland",
+    "state": "Washington"
+  },
+  {
+    "place": "Riverside",
+    "state": "California"
+  },
+  {
+    "place": "Roseburg",
+    "state": "Oregon"
+  },
+  {
+    "place": "Sacramento",
+    "state": "California"
+  },
+  {
+    "place": "Salem",
+    "state": "Oregon"
+  },
+  {
+    "place": "Salinas",
+    "state": "California"
+  },
+  {
+    "place": "San Bernardino",
+    "state": "California"
+  },
+  {
+    "place": "San Diego",
+    "state": "California"
+  },
+  {
+    "place": "San Francisco",
+    "state": "California"
+  },
+  {
+    "place": "San Jose",
+    "state": "California"
+  },
+  {
+    "place": "San Luis Obispo",
+    "state": "California"
+  },
+  {
+    "place": "San Mateo",
+    "state": "California"
+  },
+  {
+    "place": "Santa Barbara",
+    "state": "California"
+  },
+  {
+    "place": "Santa Cruz",
+    "state": "California"
+  },
+  {
+    "place": "Santa Maria",
+    "state": "California"
+  },
+  {
+    "place": "Santa Rosa",
+    "state": "California"
+  },
+  {
+    "place": "Seattle",
+    "state": "Washington"
+  },
+  {
+    "place": "Spokane",
+    "state": "Washington"
+  },
+  {
+    "place": "Springfield",
+    "state": "Oregon"
+  },
+  {
+    "place": "Stockton",
+    "state": "California"
+  },
+  {
+    "place": "Tacoma",
+    "state": "Washington"
+  },
+  {
+    "place": "Tillamook",
+    "state": "Oregon"
+  },
+  {
+    "place": "Tulare",
+    "state": "California"
+  },
+  {
+    "place": "Ukiah",
+    "state": "California"
+  },
+  {
+    "place": "Vallejo",
+    "state": "California"
+  },
+  {
+    "place": "Vancouver",
+    "state": "Washington"
+  },
+  {
+    "place": "Victorville",
+    "state": "California"
+  },
+  {
+    "place": "Visalia",
+    "state": "California"
+  },
+  {
+    "place": "Walla Walla",
+    "state": "Washington"
+  },
+  {
+    "place": "Wenatchee",
+    "state": "Washington"
+  },
+  {
+    "place": "Yakima",
+    "state": "Washington"
+  },
+  {
+    "place": "Yuba City",
+    "state": "California"
+  }
+]

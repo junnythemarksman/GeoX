@@ -1,0 +1,6 @@
+from weather
+|> filter temperature_tenths_c >= 300
+|> derive day = utc_window(time, hours: 24)
+|> derive cell = h3(point(lon: longitude, lat: latitude), resolution: 4)
+|> summarize hot_samples = count() by day, cell
+|> sort day, cell

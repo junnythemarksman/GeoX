@@ -19,6 +19,25 @@ available for a prepared host; a fresh-machine release test is still needed.
 
 GeoX is a working name that has not been cleared. The language, types and commands can change. The project is licensed under [Apache-2.0](LICENSE); third-party dependency, data and distribution rights remain under review.
 
+## Real-data examples
+
+These examples include small, attributed snapshots, reproducible GeoX
+programs and independently checked results. They run locally with a matching
+CLI and worker; each guide documents its source, assumptions and limitations.
+
+| Example | Workflow | Result from the saved snapshot |
+| --- | --- | --- |
+| [USGS earthquakes](examples/usgs-earthquakes/README.md) | H3 cells and UTC daily counts | 133 events across 80 cells and 30 days in January 2024 |
+| [Japanese weather](examples/weather-real/README.md), by [Open-Meteo](https://open-meteo.com/) | Daily counts of modeled temperatures at or above 30 °C | 171 of 504 hourly estimates qualified during 1–7 July 2024 UTC |
+| [Glasgow Subway stations](examples/transit-real/README.md) | Spherical distances from Buchanan Street | St Enoch is the closest of 14 other stations, at about 589 m |
+| [New England boundaries](examples/boundaries-real/README.md) | GeoParquet polygon areas and GeoJSON export | Six generalized state outlines measured |
+| [Pacific Coast places and states](examples/join-real/README.md) | Projected point-in-polygon spatial join | 79 of 82 map points matched; three coastal points were unmatched |
+
+The [real-data findings](docs/real-data-findings.md) describe the limitations
+encountered and possible follow-up work.
+After building GeoX, run all five examples and compare their results with
+`python3 scripts/test-real-examples.py target/debug/geox`.
+
 ## Example
 
 This [program](fixtures/first-run/main.geox) counts GPS events by H3 cell at resolution 2. The coordinates are longitude and latitude in degrees (OGC:CRS84).

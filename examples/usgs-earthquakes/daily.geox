@@ -1,0 +1,4 @@
+from earthquakes
+|> derive day = utc_window(time, hours: 24)
+|> summarize events = count() by day
+|> sort day

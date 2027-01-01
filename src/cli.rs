@@ -235,7 +235,14 @@ fn help() -> Success {
          \x20     No files are written. The rows can contain sensitive data.\n\
          \x20 run <file> --output <path>\n\
          \x20     Run the same checks and execute the program with DuckDB under\n\
-         \x20     the policy in geox.toml. Write the JSON array to a new filename.\n\
+         \x20     the policy in geox.toml. The default output is a JSON array.\n\
+         \x20     File extensions select vector formats regardless of case.\n\
+         \x20       .geojson writes a GeoJSON FeatureCollection in OGC:CRS84.\n\
+         \x20       .parquet and .geoparquet write GeoParquet in OGC:CRS84 or\n\
+         \x20       EPSG:3857. Attributes may be Bool, Int64, Float64, String,\n\
+         \x20       UTC timestamps or H3 cells.\n\
+         \x20     Both formats require exactly one non-null Point, Polygon or\n\
+         \x20     MultiPolygon column and exclude H3 boundaries.\n\
          \x20     GeoX refuses to replace existing files or symbolic links.\n\
          \x20     With --json, report counts and a versioned run manifest.\n\
          \x20     GEOX_WORKER can hold the absolute path of the worker program,\n\

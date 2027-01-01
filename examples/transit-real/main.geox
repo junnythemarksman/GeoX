@@ -1,0 +1,6 @@
+from stops
+|> filter StopType == "MET" and ATCOCode != "9400ZZGLBUC"
+|> derive buchanan = point(lon: -4.25340522299, lat: 55.86245803082)
+|> derive station = point(lon: Longitude, lat: Latitude)
+|> derive distance_m = great_circle_distance(buchanan, station)
+|> select ATCOCode, CommonName, station, distance_m

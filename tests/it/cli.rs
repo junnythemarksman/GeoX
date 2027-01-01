@@ -85,6 +85,16 @@ fn help_lists_every_command() {
     ] {
         assert!(implemented.contains(usage), "{usage}");
     }
+    for format in [
+        "JSON array",
+        ".geojson",
+        "GeoJSON FeatureCollection",
+        ".parquet",
+        ".geoparquet",
+        "GeoParquet",
+    ] {
+        assert!(implemented.contains(format), "{format}");
+    }
     for command in UNIMPLEMENTED {
         assert!(planned.contains(command), "{command}");
     }
