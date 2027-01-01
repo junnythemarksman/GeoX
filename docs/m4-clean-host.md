@@ -1,5 +1,39 @@
 # M4 Linux installation evidence
 
+## Ubuntu 24.04 Hyper-V verification
+
+On 2027-01-01 both local Linux CI jobs passed at clean commit
+`6018099b2f13263227740b4e5b76c29cc9592962` on Ubuntu 24.04.5 LTS
+x86-64, kernel `7.0.0-56-generic`, with ext4. The guest used Rust 1.95.0,
+DuckDB 2.0.1, Python 3.12.3, PyArrow 23.0.0, GEOS 3.12.1 and PROJ 9.4.0.
+[Hosted CI](https://github.com/junnythemarksman/GeoX/actions/runs/53136279645)
+also passed both jobs at this revision.
+
+- `scripts/ci-linux.sh test` passed 351 Rust tests, 14 affected-test
+  checks, open-data fixtures, CSV checks and the agent evaluation smoke test.
+  All 23 Python evaluator tests passed in a separate environment, including
+  the five skipped by the standard job.
+- `scripts/ci-linux.sh install` passed UTC and Parquet checks, 12 resource
+  cases and independent GEOS and PROJ comparisons. All 4,132 projections
+  matched PROJ within the specified tolerance.
+- A separate H3 C build reproduced the saved reference vectors. All 80 USGS
+  cell counts matched. The fixture reconciled 133 events across 30 UTC days.
+- The persistent GEOS installation passed all 54 checksum checks, version
+  and H3 help checks, and first-run acceptance with a fresh home directory.
+
+The first `scripts/test-clean-host.sh` attempt stopped when AppArmor denied
+Bubblewrap 0.9.0 permission to set up the UID map. A temporary in-memory
+profile allowed user namespaces for `/usr/bin/bwrap`. The offline build and
+isolated core runtime both passed on retry. The input manifest digest was
+`9ab5a54c7b303b8e002d12889ca1f97ef4014802535e6e4498aa7190b515d11f`.
+After removal, the loaded profile names and modes matched their original
+digest. The system-wide user namespace restriction stayed enabled throughout.
+
+The guest had no existing checkout, Cargo home or rustup home at the
+standard paths. Guest freshness, image provenance, VM generation and host
+version were unconfirmed. The isolation result depends on the temporary
+permission. Full logs remain on the guest.
+
 ## Fresh hosted VMs
 
 [GitHub Actions run 53112955626](https://github.com/junnythemarksman/GeoX/actions/runs/53112955626)

@@ -7,6 +7,11 @@ defines the M4 gate.
 
 ## Work in progress
 
+- On 2027-01-01 both Linux jobs passed on Ubuntu 24.04.5 Hyper-V and
+  GitHub Actions at `6018099`. The [guest verification record](m4-clean-host.md#ubuntu-2404-hyper-v-verification)
+  covers the installed quickstart, independent H3 comparison, optional
+  evaluator tests and the temporary AppArmor permission needed for the
+  isolated retry. Guest freshness remains unconfirmed.
 - On 2027-01-01 both Linux CI jobs passed locally on the later working tree
   based on `0c1b48f`. The test job included 351 Rust tests, 14 affected-test
   tests, the open-data fixtures and CSV edge oracles. The install job checked
