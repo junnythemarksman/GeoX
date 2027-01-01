@@ -87,19 +87,23 @@ snapshot and exercise the conversion limits and timestamp checks.
 
 ## Why use integer tenths?
 
-GeoX 0.1 leaves [Float64 comparison semantics open](../../spec/plan.md#unspecified-points).
-A filter such as `temperature_c >= 30.0` on a Float64 column would pass type
-checking and fail at execution even with finite values. The same limitation
-can be reproduced on the existing latitude column.
+The example originally used integer tenths because Float64 comparisons were
+unspecified in IR v4. GeoX now defines [non-null Float64 comparisons](../../spec/types.md#float64-comparisons),
+so the existing latitude column can be compared directly:
 
 ```sh
-probe=$(mktemp --suffix=.geox)
-printf 'from weather\n|> filter latitude >= 35.0\n' > "$probe"
-../../target/debug/geox check "$probe" --json
-../../target/debug/geox plan "$probe" --json
-../../target/debug/geox preview "$probe" --limit 1 --json
+(
+  set -eu
+  probe=$(mktemp --suffix=.geox)
+  trap 'rm -f "$probe"' EXIT
+  printf 'from weather\n|> filter latitude >= 35.0\n' > "$probe"
+  ../../target/debug/geox check "$probe" --json
+  ../../target/debug/geox plan "$probe" --json
+  ../../target/debug/geox preview "$probe" --limit 1 --json
+)
 ```
 
-The plan flags `nan_comparison` and the preview exits 3 with `GX-RUN-005`.
-The main pipeline compares integer tenths with 300. A future planner could
-surface these execution blockers directly in the check output.
+The preview validates the full input and reports 336 matching rows. The main
+pipeline retains integer tenths to represent the source's decimal values
+exactly; binary64 cannot exactly represent every decimal tenth. Nullable
+comparisons, Float64 arithmetic, grouping and sorting have separate limits.

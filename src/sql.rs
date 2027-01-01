@@ -422,8 +422,21 @@ impl Expressions<'_> {
                     CompareOp::Gt => ">",
                     CompareOp::GtEq => ">=",
                 };
-                let left = self.scalar(left);
-                format!("({left} {operator} {})", self.scalar(right))
+                let a = self.scalar(left);
+                let b = self.scalar(right);
+                if left.ty == Type::Float64 {
+                    // DuckDB orders NaN above infinity and equates it to itself.
+                    // Guard the comparison itself, so even under NOT or in a
+                    // projected Bool only != holds for unordered operands.
+                    // Each operand is compiled once, reusing bound parameters.
+                    let unordered = matches!(comparison, CompareOp::NotEq);
+                    format!(
+                        "(CASE WHEN isnan({a}) OR isnan({b}) THEN {unordered} \
+                         ELSE {a} {operator} {b} END)"
+                    )
+                } else {
+                    format!("({a} {operator} {b})")
+                }
             }
             ExprKind::And { operands } => self.joined(operands, " AND "),
             ExprKind::Or { operands } => self.joined(operands, " OR "),

@@ -45,6 +45,11 @@ encountered and possible follow-up work.
 After building GeoX, run all five examples and compare their results with
 `python3 scripts/test-real-examples.py target/debug/geox`.
 
+For measured comparisons, see the [weather workload benchmark](benchmarks/compare_geospatial.md)
+and [programming-mistake experiment](evals/agents/programming.md). They show
+both strengths and limitations for the tested cases; neither establishes
+general speed or productivity superiority.
+
 ## Example
 
 This [program](fixtures/first-run/main.geox) counts GPS events by H3 cell at resolution 2. The coordinates are longitude and latitude in degrees (OGC:CRS84).

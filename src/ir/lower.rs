@@ -17,7 +17,7 @@ use super::{
 use crate::diagnostics::{Code, Diagnostic, Location, Span};
 use crate::manifest::{Format, Manifest, LANGUAGE_VERSION};
 use crate::registry::{BuiltinId, ParamType, WEB_MERCATOR_MAX_LATITUDE};
-use crate::semantics::{self as typed, CompareOp, FieldId, Program, Type};
+use crate::semantics::{self as typed, FieldId, Program, Type};
 
 /// The limit for the output fields of all nodes together. Each one counts as
 /// [`FIELD_SIZE`] and the bytes of its name. Without a limit a small program
@@ -175,19 +175,29 @@ impl Lowerer<'_> {
     }
 
     fn sort(&mut self, keys: &[typed::SortKey], open: &mut BTreeSet<Unspecified>) -> Operation {
+        // The checker requires distinct, visible keys. If they cover the
+        // whole row and equal keys have identical representations, even a
+        // preview ending inside a run of duplicates has a unique prefix.
+        let mut whole_row = keys.len() == self.row.len();
         for key in keys {
             let key = self.output(key.field);
             if key.nullable {
                 open.insert(Unspecified::NullPlacement);
             }
-            match key.ty {
-                Type::Float64 => open.insert(Unspecified::NanComparison),
-                Type::String | Type::Bool => open.insert(Unspecified::ValueOrder),
-                _ => false,
-            };
+            if key.ty == Type::Float64 {
+                open.insert(Unspecified::NanComparison);
+            }
+            whole_row &= !key.nullable
+                && matches!(
+                    key.ty,
+                    Type::Bool | Type::Int64 | Type::String | Type::Timestamp | Type::H3Cell(_)
+                );
         }
-        let sorted: HashSet<FieldId> = keys.iter().map(|key| key.field).collect();
-        if !self.unique.as_ref().is_some_and(|u| u.is_subset(&sorted)) {
+        let covers_group = self.unique.as_ref().is_some_and(|group| {
+            let sorted: HashSet<_> = keys.iter().map(|key| key.field).collect();
+            group.is_subset(&sorted)
+        });
+        if !whole_row && !covers_group {
             open.insert(Unspecified::SortTies);
         }
         Operation::Sort {
@@ -405,14 +415,6 @@ fn note_unspecified(expr: &typed::Expr, open: &mut BTreeSet<Unspecified>) {
         }
         typed::ExprKind::Arithmetic { .. } => {
             open.insert(Unspecified::FloatNonFinite);
-        }
-        typed::ExprKind::Compare { left, op, .. } => {
-            let ordered = !matches!(op, CompareOp::Eq | CompareOp::NotEq);
-            match left.ty.ty {
-                Type::Float64 => open.insert(Unspecified::NanComparison),
-                Type::String | Type::Bool if ordered => open.insert(Unspecified::ValueOrder),
-                _ => false,
-            };
         }
         _ => {}
     }

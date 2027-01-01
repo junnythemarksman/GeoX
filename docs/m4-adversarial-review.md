@@ -68,3 +68,40 @@ Peak resident memory, decompression costs and whole-job CPU use were
 unmeasured. The [worker limits](worker-lockdown.md) still apply. This
 evidence covers one prepared host and provides no hostile multi-user
 isolation guarantee.
+
+## Compressed input and preview limits
+
+On 2027-01-01 the [resource checks](../scripts/test-resource-limits.py)
+passed six cases on WSL2 Linux x86-64 with a matching debug pair from
+the working tree based on `a264201f6a3a99164a343cef5e4ca8225c29d51c`.
+Use the [install CI Python environment](ci.md#repeat-on-a-prepared-host)
+with PyArrow 23.0.0 and both binaries built as above.
+
+```sh
+python3 scripts/test-resource-limits.py "${CARGO_TARGET_DIR:-target}/debug/geox"
+```
+
+Each synthetic Zstandard-compressed Parquet file contained 256 strings
+across four row groups. The manifest requested exactly the file length.
+Repeated field names appear in the preview records but are absent from
+the worker's row arrays. This lets the test distinguish the two independent
+[preview ceilings](../spec/preview.md#sampling-and-validation).
+
+| Case | File bytes | Outcome | User + system CPU (s) | Largest process RSS (KiB) |
+|---|---:|---|---:|---:|
+| Preview exactly 4 MiB of compact JSON records | 1,695 | Complete | 0.639 | 74,052 |
+| Preview one byte more | 1,689 | `GX-RUN-004`, `max_preview_bytes` | 0.382 | 74,024 |
+| Preview with worker reply over 4 MiB | 1,712 | `GX-RUN-004`, `max_reply_bytes` | 0.252 | 74,296 |
+| Run with 255 rows allowed | 1,689 | `GX-RUN-003` | 0.107 | 74,068 |
+| Preview one row with 255 rows allowed | 1,689 | `GX-RUN-003` | 0.104 | 73,924 |
+| Run with 256 rows allowed | 1,689 | Published | 0.622 | 73,984 |
+
+Both successes matched all records and counts. Each failure exited 6,
+left the output directory empty and omitted result fields and the synthetic
+marker from stdout. The [measurement harness](../benchmarks/weather.py)
+discards stderr. Linux `wait4` includes CPU time for the CLI and its reaped
+worker. RSS is the maximum for a single process and can include inherited
+memory before exec. Fixture generation ran separately. These single samples
+do not measure simultaneous peak memory, isolate decompression costs or
+establish a resource budget. Whole-job enforcement and independent review
+remain open.

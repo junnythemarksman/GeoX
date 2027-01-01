@@ -24,12 +24,11 @@ def main():
     groups = rows("out/result.json")
     if any(type(row["place_count"]) is not int for row in groups):
         raise ValueError("Expected integer place counts")
-    if sorted(groups, key=lambda row: row["state"]) != rows("expected.json"):
+    if groups != rows("expected.json"):
         raise ValueError("State totals differ from the OGR reference")
 
     pairs = rows("out/pairs.json")
-    ordered = sorted(pairs, key=lambda row: (row["place"], row["state"]))
-    if ordered != rows("expected-pairs.json"):
+    if pairs != rows("expected-pairs.json"):
         raise ValueError("Place and state pairs differ from the OGR reference")
 
     with (ROOT / "places.csv").open(encoding="utf-8", newline="") as file:

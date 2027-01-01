@@ -1,5 +1,5 @@
 //! The logical IR: the typed operations of one program in execution order. It
-//! is described in spec/plan.md, and spec/schemas/ir-v4.json gives its JSON
+//! is described in spec/plan.md, and spec/schemas/ir-v5.json gives its JSON
 //! form, which is what the types here serialize to.
 //!
 //! The IR states what a program means and nothing about how a backend runs it.
@@ -20,7 +20,7 @@ pub use lower::{lower, MAX_OUTPUT_SIZE};
 
 /// Version of the JSON form and of the semantic hash. Any change to either one
 /// needs a new version.
-pub const IR_VERSION: u32 = 4;
+pub const IR_VERSION: u32 = 5;
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Ir {
@@ -266,15 +266,13 @@ pub enum Unspecified {
     /// What Float64 arithmetic does when the result is not finite, which
     /// includes division by zero.
     FloatNonFinite,
-    /// How NaN compares, groups and sorts.
+    /// How NaN groups and sorts.
     NanComparison,
-    /// Which of two String or two Bool values is smaller.
-    ValueOrder,
     /// Whether rows with a null key form a group.
     NullGroupKey,
     /// Whether nulls sort first or last.
     NullPlacement,
-    /// The order of rows with equal sort keys.
+    /// The order of distinguishable rows with equal sort keys.
     SortTies,
     /// Whether the rows keep the order of an earlier sort.
     OrderAfterSort,
@@ -287,7 +285,6 @@ impl Unspecified {
             Self::IntegerOverflow => "integer_overflow",
             Self::FloatNonFinite => "float_non_finite",
             Self::NanComparison => "nan_comparison",
-            Self::ValueOrder => "value_order",
             Self::NullGroupKey => "null_group_key",
             Self::NullPlacement => "null_placement",
             Self::SortTies => "sort_ties",

@@ -92,12 +92,12 @@ class InstallTest(unittest.TestCase):
         installer = runpy.run_path(str(INSTALLER))
         share = INSTALLER.parents[1]
         path = installer["SKILL"]
-        versions = dict(compiler="0.1.0-dev", language="0.1", diagnostics=1, ir=4)
+        versions = dict(compiler="0.1.0-dev", language="0.1", diagnostics=1, ir=5)
         skill = dict(schema_version=1, path=path, markdown=(share / path).read_text(),
                      compiler=versions["compiler"], language=versions["language"])
         installer["verify_skill"](share, versions, skill)
         with self.assertRaisesRegex(RuntimeError, "installed skill"):
-            installer["verify_skill"](share, dict(versions, ir=5), skill)
+            installer["verify_skill"](share, dict(versions, ir=4), skill)
 
 
 if __name__ == "__main__":

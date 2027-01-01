@@ -45,8 +45,13 @@ if [[ $1 == test ]]; then
     python3 tests/support/snapshot_protocol.py "$CARGO_TARGET_DIR/debug/geox-worker"
     python3 fixtures/first-run/acceptance.py "$cli"
     python3 scripts/test-real-examples.py "$cli"
+    python3 scripts/test-real-utc.py "$cli"
+    python3 scripts/test-real-spatial-edges.py "$cli"
+    python3 scripts/test-float-oracle.py "$cli"
+    python3 scripts/test-order-oracle.py "$cli"
     python3 scripts/test_affected.py "$cli"
     python3 benchmarks/test_first_run.py "$cli"
+    python3 benchmarks/test_weather.py "$cli"
     python3 evals/agents/score.py "$cli" --smoke
 else
     python3 -c 'import pyarrow; assert pyarrow.__version__ == "23.0.0", "expected PyArrow 23.0.0"'
@@ -56,6 +61,10 @@ else
     python3 scripts/ci-schemas.py "$work/installed"
     python3 fixtures/mobility-utc/verify.py
     python3 fixtures/mobility-utc/acceptance.py "$cli"
+    python3 scripts/test-real-utc.py "$cli" --parquet
+    python3 scripts/test-float-oracle.py "$cli" --parquet
+    python3 scripts/test-order-oracle.py "$cli" --parquet
+    python3 scripts/test-resource-limits.py "$cli"
     python3 fixtures/spatial-alpha/verify.py --system --geox "$cli" | tee "$work/reference.log"
     # The standalone reference runner allows unavailable system comparisons.
     if ! grep -q '^PROJ .* passed\.$' "$work/reference.log" ||

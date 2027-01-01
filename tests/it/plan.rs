@@ -1,5 +1,5 @@
 //! The logical IR, its semantic hash and `geox plan`, against spec/plan.md and
-//! spec/schemas/ir-v4.json.
+//! spec/schemas/ir-v5.json.
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -64,10 +64,10 @@ fn plan(directory: &Path, args: &[&str]) -> (Option<i32>, Value) {
 // The JSON form.
 
 fn schema() -> Value {
-    serde_json::from_str(include_str!("../../spec/schemas/ir-v4.json")).unwrap()
+    serde_json::from_str(include_str!("../../spec/schemas/ir-v5.json")).unwrap()
 }
 
-/// Checks `value` against the JSON Schema keywords that ir-v4.json uses. Any
+/// Checks `value` against the JSON Schema keywords that ir-v5.json uses. Any
 /// other keyword panics.
 pub(super) fn validate(root: &Value, rule: &Value, value: &Value) -> Result<(), String> {
     let rule = rule.as_object().unwrap();
@@ -480,9 +480,15 @@ fn open_semantics_are_listed_and_not_chosen() {
         ("derive x = -in", &["null_operand", "integer_overflow"]),
         ("derive x = f / 0.0", &["float_non_finite"]),
         ("derive x = -f", &[]),
-        ("filter f == 1", &["nan_comparison"]),
-        ("filter s < \"a\"", &["value_order"]),
-        ("filter b > false", &["value_order"]),
+        ("filter f == 1", &[]),
+        ("derive x = not (f < -f or f != 0.0)", &[]),
+        ("filter fn >= 1", &["null_operand"]),
+        ("filter is_present(fn) and fn < 1", &["null_operand"]),
+        ("filter is_present(fn) |> filter fn < 1", &[]),
+        ("filter f / 2 >= 1", &["float_non_finite"]),
+        ("filter s < \"a\"", &[]),
+        ("filter b > false", &[]),
+        ("filter sn >= \"a\"", &["null_operand"]),
         ("filter s == \"a\"", &[]),
         // Nested operators count too.
         ("filter not (is_present(i + 1))", &["integer_overflow"]),
@@ -492,13 +498,16 @@ fn open_semantics_are_listed_and_not_chosen() {
         ("sort i", &["sort_ties"]),
         ("sort in desc", &["null_placement", "sort_ties"]),
         ("sort f", &["nan_comparison", "sort_ties"]),
-        ("sort sn", &["value_order", "null_placement", "sort_ties"]),
+        ("sort sn", &["null_placement", "sort_ties"]),
+        ("select s, b, i |> sort i desc, s, b", &[]),
+        ("select s, b, i |> sort i, b", &["sort_ties"]),
+        ("select sn |> sort sn", &["null_placement", "sort_ties"]),
+        ("filter is_present(sn) |> select sn |> sort sn", &[]),
+        ("select f |> sort f", &["nan_comparison", "sort_ties"]),
         ("filter is_present(in) |> sort in", &["sort_ties"]),
         // The group keys tell the rows apart, unless their grouping is open.
-        (
-            "summarize n = count() by i, b |> sort n, b, i",
-            &["value_order"],
-        ),
+        ("summarize n = count() by i, b |> sort n, b, i", &[]),
+        ("summarize n = count() by s, b |> sort b, s", &[]),
         ("summarize n = count() by i, b |> sort i", &["sort_ties"]),
         (
             "summarize n = count() by in |> sort in",
@@ -526,15 +535,18 @@ fn open_semantics_are_listed_and_not_chosen() {
 
 // The semantic hash.
 
-/// The value was computed from the JSON output by a separate Python program
+/// These values were computed from the JSON output by a separate Python program
 /// that follows the steps of spec/plan.md. A change needs a new `ir_version`.
+/// IR v4 before specifying Float64 comparisons (in test order):
+/// sha256:ce6b0bd89b0c87e25385372374393346af49821d4ee45ea7f3936897309f22a1
+/// sha256:fbbccffc404d6192165d30cf572d136ac2902c9d70fd0b380c5db8a7c93d8b3c
 #[test]
 fn the_hash_follows_its_definition() {
     let directory = project_without_data("plan-golden");
     let (_, report) = plan(&directory, &["main.geox"]);
     assert_eq!(
         report["plan"]["semantic_hash"],
-        "sha256:ce6b0bd89b0c87e25385372374393346af49821d4ee45ea7f3936897309f22a1"
+        "sha256:959c30beb4e5793bb18b35377adedf68318b75843f663506809484b8647ffe86"
     );
 
     let manifest = manifest("plan-golden-scalars", &manifest_text(SCHEMA));
@@ -542,7 +554,7 @@ fn the_hash_follows_its_definition() {
                   |> derive x = i - 9223372036854775807";
     assert_eq!(
         ir(&manifest, source).semantic_hash(),
-        "sha256:fbbccffc404d6192165d30cf572d136ac2902c9d70fd0b380c5db8a7c93d8b3c"
+        "sha256:ed4ebcb0b03da6aca8632778ccad542a6826d46a595c2050ed4ea7513d92003c"
     );
 }
 
@@ -901,7 +913,7 @@ fn projection_tracks_the_latitude_check_separately_from_point_construction() {
     );
     assert_valid(&program);
     let ir = serde_json::to_value(program).unwrap();
-    assert_eq!(ir["ir_version"], 4);
+    assert_eq!(ir["ir_version"], 5);
     let nodes = &ir["nodes"];
     let latitude = json!({"min": -85.0511287798066, "max": 85.0511287798066});
     for index in [2, 4] {

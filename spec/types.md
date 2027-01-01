@@ -56,6 +56,58 @@ A name refers to a field of the current stage. Names match exactly.
 
 The result can be null when any operand can be null. A `filter` takes a Bool that may be null and keeps only the rows where it is true. Fields after `by` and `sort` can have any type except Point, Polygon, MultiPolygon or H3Boundary.
 
+### Float64 comparisons
+
+Two non-null Float64 values compare by their IEEE 754 binary64 values, with
+no tolerance. Both signs of zero compare equal. Negative infinity precedes
+every finite number and positive infinity follows every finite number.
+Each infinity equals itself.
+
+If either operand is NaN, only `!=` is true. The other five comparisons are
+false, even for two NaNs. Consequently `x != x` detects NaN and
+`not (x < y)` can differ from `x >= y`. These rules apply in both `derive`
+and `filter`, including nested expressions.
+
+NaN and infinities are present values. For a nullable field, use a separate
+presence filter before comparing it, for example
+`from readings |> filter is_present(x) |> filter x >= 30.0`. Otherwise
+`null_operand` still blocks execution. Float64 arithmetic, grouping and
+sorting retain their [existing limits](plan.md#unspecified-points).
+Coordinates passed to `point` and numbers in JSON results must still be finite.
+
+### String and Bool order
+
+For non-null values, the six comparisons, grouping and sorting use the same
+equality and order. Strings compare lexicographically as unsigned UTF-8 bytes.
+The first different byte decides. A proper prefix sorts before its extension,
+so the empty string comes first. Every byte counts, including an embedded
+zero. Locale, case folding and Unicode normalization play no part.
+For example, `"A"` precedes `"a"`, and `"é"` (U+0065 U+0301) differs from
+`"é"` (U+00E9). For Bool, `false` precedes `true`.
+
+### Deterministic sorting
+
+`sort` compares keys from left to right. Each direction applies to one key
+and defaults to ascending. Descending reverses that key's order. A sort
+must pass one of two static checks.
+
+- It includes all the `by` fields of the most recent executable
+  `summarize`, identified by field ID. These fields distinguish the groups.
+  For example, `summarize n = count() by state |> sort n desc, state`
+  breaks equal counts by ascending state.
+- It includes **every visible field** and all are non-null `Bool`, `Int64`,
+  `String`, `Timestamp<UTC,ms>` or `H3Cell<R>`. For example,
+  `select place, state |> sort state, place` can retain duplicate rows.
+  Equal keys imply identical records, including at a preview cutoff.
+
+GeoX keeps every occurrence of a duplicate. It assumes no source order or
+uniqueness of input fields. An incomplete key can therefore give
+`sort_ties` even on a file whose values happen to be unique. Nullable
+and Float64 keys still prevent execution. A later sort replaces the
+earlier order and a new `summarize` discards it. Each sort must pass
+independently. A `filter`, `derive`, `select` or `spatial_join` immediately
+after a sort still has [unspecified behavior](plan.md#unspecified-points).
+
 ## Functions
 
 | Call | Arguments | Result |

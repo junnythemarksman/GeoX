@@ -173,7 +173,7 @@ def verify(cli, root):
                    "expected.json", "expected-pairs.json", "verify.py")
     for source, filename, groups in [("main.geox", "result.json", 3), ("pairs.geox", "pairs.json", 79)]:
         exercise(cli, work, source, "places.csv", [filename], inputs=82, filtered=0,
-                 groups=groups, zones="states.csv")
+                 groups=groups, ordered=True, zones="states.csv")
     reference(work, "verify.py")
 
     work = project(root, "transit-real", "main.geox", "glasgow.csv", "expected.json", "verify.py")

@@ -11,26 +11,27 @@ programs and verifies nine outputs, including input hashes, counts, plan
 identity, preview results and the bundled references. Separate one-off
 checks exercised one-row partial previews, existing-output preservation,
 duplicate events, unmatched and multiply matched points, invalid coordinates,
-truncated polygon WKB and timestamp precision. Those checks used modified
-copies of the snapshots; they are not a general proof for arbitrary data.
+truncated polygon WKB and timestamp precision. Repeatable
+[UTC](../scripts/test-real-utc.py) and [spatial](../scripts/test-real-spatial-edges.py)
+edge suites now cover those cases with modified copies of the snapshots.
+They are not a general proof for arbitrary data.
 
 ## Useful improvements to consider
 
-1. **Define finite floating-point comparison semantics.** The
+1. **Float64 comparison support.** The
    [weather example](../examples/weather-real/README.md#why-use-integer-tenths)
-   found that a `Float64` filter can pass `check` yet fail with `GX-RUN-005`,
-   even when its input values are finite. The plan correctly flags the
-   documented `nan_comparison` unknown. An explicit finite-value contract
-   and validation, or earlier diagnostics explaining the execution blocker,
-   could make real measurements easier to use. The example instead converts
-   exact decimal tenths to integers and rejects values requiring rounding.
-2. **Make useful ordering easier to express.** The Glasgow distance and
-   Natural Earth examples cannot use some desired sorts because String
-   ordering is unspecified or the planner cannot rule out ties. Sorting the
-   typed distance and area values triggers the tie limitation. Their
-   verifiers compare results by keys instead. Consider explicit ordering
-   semantics and a checked unique tie-breaker, with deterministic failure
-   for duplicates.
+   exposed the former IR v4 limitation where a `Float64` filter failed with
+   `GX-RUN-005`. IR v5 now defines non-null IEEE comparisons, including NaN,
+   infinities and signed zero. The example retains exact integer tenths;
+   nullable comparisons, Float64 arithmetic, grouping and sorting still have
+   separate limitations.
+2. **Make useful ordering easier to express.** String comparisons and sorts
+   now use bytewise UTF-8 order, and the Pacific Coast join can sort its state
+   totals and complete place/state pairs. Sorts that the planner cannot prove
+   deterministic, including the Glasgow distance and state-area rankings,
+   still fail rather than choose an order for ties. A future checked unique
+   tie-breaker could broaden that support, with deterministic failure for
+   duplicates.
 3. **Reduce external vector preparation.** The
    [state-area](../examples/boundaries-real/README.md) and
    [spatial-join](../examples/join-real/README.md) examples use GDAL and

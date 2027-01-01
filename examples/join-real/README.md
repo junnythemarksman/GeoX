@@ -50,9 +50,10 @@ The summary returns three groups. The [inner join](../../spec/spatial-join.md)
 uses `covers`, which includes boundaries. No point lands exactly on a
 boundary, so `within(position, zones_3857(states))` gives the same pairs here.
 
-Row order is unspecified. [verify.py](verify.py) checks the bundled input
-hashes and compares every pair and group with the independent reference
-regardless of order. The place names are unique in this extract, so the
+Both programs use bytewise UTF-8 string ordering: the summary sorts by
+state, and the pair output sorts by place and state. [verify.py](verify.py)
+checks the bundled input hashes and compares the ordered results with the
+independent reference. The place names are unique in this extract, so the
 script can use them to identify the three unmatched points.
 
 ```sh

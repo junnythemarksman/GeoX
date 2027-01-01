@@ -965,17 +965,35 @@ fn a_failed_run_exits_with_the_code_of_its_diagnostic() {
 #[test]
 fn an_unspecified_program_is_not_run() {
     let directory = first_run("run-unspecified");
-    let source = "from pings\n|> sort lon\n";
-    fs::write(directory.join("main.geox"), source).unwrap();
     let worker = worker(&directory, MUST_NOT_START);
-    let (status, report) = geox_run(&directory, worker.as_os_str(), &FIRST_RUN);
-    assert_eq!(status, Some(3), "{report}");
-    let error = &report["diagnostics"][0];
-    assert_eq!(error["code"], "GX-RUN-005");
-    let start = source.find("|> sort").unwrap() as u64;
-    assert!(error["span"]["start"].as_u64().unwrap() >= start);
-    let names = error["actual"]["unspecified"].as_array().unwrap();
-    assert!(names.contains(&json!("null_placement")), "{names:?}");
+    for (stages, expected) in [
+        (
+            "sort lon",
+            json!(["nan_comparison", "null_placement", "sort_ties"]),
+        ),
+        (
+            "filter is_present(lon) and lon >= 0",
+            json!(["null_operand"]),
+        ),
+        (
+            "filter is_present(lon) |> filter lon / 2 >= 0",
+            json!(["float_non_finite"]),
+        ),
+        (
+            "filter is_present(lon) |> summarize n = count() by lon",
+            json!(["nan_comparison"]),
+        ),
+    ] {
+        let source = format!("from pings\n|> {stages}\n");
+        fs::write(directory.join("main.geox"), &source).unwrap();
+        let (status, report) = geox_run(&directory, worker.as_os_str(), &FIRST_RUN);
+        assert_eq!(status, Some(3), "{report}");
+        let error = &report["diagnostics"][0];
+        assert_eq!(error["code"], "GX-RUN-005");
+        let start = source.rfind("|>").unwrap() as u64;
+        assert!(error["span"]["start"].as_u64().unwrap() >= start);
+        assert_eq!(error["actual"]["unspecified"], expected, "{stages}");
+    }
 }
 
 #[test]
@@ -996,6 +1014,25 @@ fn preview_requires_one_positive_limit_and_never_accepts_a_destination() {
     ] {
         assert_failure(&[&["preview", "--json"], args].concat(), 2, "GX-CLI-001");
     }
+}
+
+#[test]
+fn an_incomplete_order_is_refused_even_for_a_one_row_preview() {
+    let directory = first_run("preview-ties");
+    let worker = worker(&directory, MUST_NOT_START);
+    fs::write(
+        directory.join("main.geox"),
+        "from pings |> derive label = \"a\" |> derive b = true |> select label, b |> sort label",
+    )
+    .unwrap();
+    let (status, report) = preview(&directory, &worker, "1");
+    assert_eq!(status, 3, "{report}");
+    assert_eq!(report["diagnostics"][0]["code"], "GX-RUN-005");
+    assert_eq!(
+        report["diagnostics"][0]["actual"]["unspecified"],
+        json!(["sort_ties"])
+    );
+    assert!(report.get("preview").is_none());
 }
 
 fn preview(directory: &Path, worker: &Path, limit: &str) -> (i32, Value) {

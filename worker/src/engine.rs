@@ -48,6 +48,9 @@ impl Engine {
         let database = Database::open(&[
             // The launcher's seccomp policy permits no new tasks.
             ("threads", "1"),
+            // One bytewise UTF-8 order for comparisons, GROUP BY and ORDER BY.
+            // The job cannot override it once lock_down succeeds.
+            ("default_collation", "binary"),
             ("autoinstall_known_extensions", "false"),
             ("autoload_known_extensions", "false"),
             ("allow_community_extensions", "false"),

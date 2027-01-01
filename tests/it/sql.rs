@@ -112,9 +112,9 @@ fn refuses_every_open_point() {
         ("derive x = i - 1", &[U::IntegerOverflow]),
         ("derive x = f * 2.0", &[U::FloatNonFinite]),
         ("derive x = f / f", &[U::FloatNonFinite]),
-        ("filter f == 0.0", &[U::NanComparison]),
+        ("filter fn == 0.0", &[U::NullOperand]),
         ("summarize n = count() by f", &[U::NanComparison]),
-        ("filter s < \"a\"", &[U::ValueOrder]),
+        ("filter sn < \"a\"", &[U::NullOperand]),
         ("summarize n = count() by sn", &[U::NullGroupKey]),
         ("sort in", &[U::NullPlacement, U::SortTies]),
         ("sort i", &[U::SortTies]),
@@ -217,6 +217,23 @@ fn literals_have_their_exact_type() {
             assert_eq!(actual.to_bits(), expected.to_bits());
         }
         assert_eq!(query.parameters, [parameter]);
+    }
+}
+
+#[test]
+fn float_comparisons_reuse_typed_parameters_in_all_queries() {
+    let query = query(
+        "sql-unordered",
+        "from d |> filter not (f >= 1) |> derive x = -f != f |> summarize n = count() by x",
+    );
+    assert_eq!(query.parameters, [Parameter::Float64(1.0)]);
+    for sql in [query.sql, query.processed_sql, query.groups_sql.unwrap()] {
+        assert!(relation(&sql, "n2").contains(
+            "WHERE (NOT (CASE WHEN isnan(f3) OR isnan(CAST($1 AS DOUBLE)) THEN false \
+             ELSE f3 >= CAST($1 AS DOUBLE) END))"
+        ));
+        assert!(relation(&sql, "n3")
+            .contains("(CASE WHEN isnan((-f3)) OR isnan(f3) THEN true ELSE (-f3) <> f3 END)"));
     }
 }
 
@@ -333,6 +350,34 @@ fn the_last_sort_orders_the_result() {
     );
     assert!(query.sql.ends_with(" AS r ORDER BY r.f9 DESC, r.f2 ASC"));
     assert_eq!(query.sql.matches("ORDER BY").count(), 1);
+}
+
+#[test]
+fn a_complete_tuple_needs_no_hidden_key_or_deduplication() {
+    let source = "from d |> select s, i, b |> sort b desc, s, i desc";
+    let query = query("sql-full-tuple", source);
+    assert!(query
+        .sql
+        .ends_with(" AS r ORDER BY r.f1 DESC, r.f4 ASC, r.f2 DESC"));
+    assert!(!query.sql.contains("DISTINCT"));
+    assert!(!query.sql.contains("GROUP BY"));
+    assert_eq!(query.groups_sql, None);
+}
+
+#[test]
+fn no_later_stage_can_hide_an_unproved_order() {
+    use Unspecified::{OrderAfterSort, SortTies};
+    for (index, (stages, expected)) in [
+        ("select s, b |> sort s |> sort b, s", SortTies),
+        ("select s, b |> sort s, b |> sort b", SortTies),
+        ("sort b |> summarize n = count() by b |> sort b", SortTies),
+        ("select s |> sort s |> filter s > \"a\"", OrderAfterSort),
+        ("summarize n = count() by s |> select n |> derive s = n |> sort s", SortTies),
+        ("derive p = point(0, 0) |> derive d = great_circle_distance(p, p) |> select d |> sort d", SortTies),
+    ].into_iter().enumerate() {
+        let plan = lowered(&format!("sql-ties-{index}"), &format!("from d |> {stages}"));
+        assert_eq!(compile(&plan).unwrap_err().unspecified, [expected], "{stages}");
+    }
 }
 
 #[test]

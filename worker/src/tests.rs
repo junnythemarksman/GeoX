@@ -1,9 +1,11 @@
 //! Tests on the real DuckDB library.
 
 mod distance;
+mod float_comparison;
 mod geoparquet;
 mod hierarchy;
 mod lockdown;
+mod ordering;
 mod probe;
 mod staging;
 
@@ -146,12 +148,16 @@ fn first_run(input: &str) -> Job {
 
 fn compile_pings(source: &str) -> Job {
     let mut job = first_run("pings.csv");
-    let manifest = geox::manifest::load(Path::new(&fixture("geox.toml"))).unwrap();
+    job.query = compile_query(Path::new(&fixture("geox.toml")), source);
+    job
+}
+
+fn compile_query(path: &Path, source: &str) -> Query {
+    let manifest = geox::manifest::load(path).unwrap();
     let program = geox::syntax::parser::parse(source, "main.geox").unwrap();
     let program = geox::semantics::check(&program, &manifest, "main.geox").unwrap();
     let ir = geox::ir::lower(&program, &manifest, "main.geox").unwrap();
-    job.query = geox::sql::compile(&ir).unwrap();
-    job
+    geox::sql::compile(&ir).unwrap()
 }
 
 /// Model the descriptor handoff for these in-process tests. The worker still
@@ -509,6 +515,8 @@ fn the_lockdown_refuses_files_extensions_and_settings() {
         format!("ATTACH '{}'", folder.path("new.db")),
         format!("LOAD '{}'", folder.path("some.duckdb_extension")),
         "SET memory_limit = '4GB'".to_owned(),
+        "SET default_collation = 'nocase'".to_owned(),
+        "RESET default_collation".to_owned(),
         "SET enable_external_access = true".to_owned(),
         "RESET disabled_filesystems".to_owned(),
         "SET lock_configuration = false".to_owned(),

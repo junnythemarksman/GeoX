@@ -7,6 +7,30 @@ defines the M4 gate.
 
 ## Work in progress
 
+- On 2027-01-01 both Linux CI jobs passed locally on the current working
+  tree after the changes below. The test job included 349 Rust tests, all
+  five open-data examples, CSV edge oracles and ten affected-test parity
+  tests. The install job exercised the release binaries, Parquet oracles,
+  six compressed-input limit cases and independent PROJ/GEOS checks. The
+  Rust source aggregate, computed as described below, was
+  `40b136f22c08cb3379f5cf0dd363eec6742aa164f77a4d65fc12e01b3c82a46c`.
+  This prepared WSL2 host is not a fresh user-managed machine and the
+  working tree is not an immutable release candidate.
+- The current working tree adds IR v5 non-null Float64 comparisons, proven
+  deterministic ordering for additional scalar keys, and a bounded H3
+  cache. Independent CSV and Parquet oracles exercise floating-point and
+  ordering edge cases. The [cache experiment](../benchmarks/h3-cache.md)
+  reports a workload-specific improvement, not general throughput.
+- [Affected tests](../spec/incremental.md#ordered-open-data-tests) now cover
+  three ordered USGS and weather CSV programs as well as first-run previews.
+  Preparation, upstream data checks, Parquet, spatial edge suites and
+  release-wide incremental parity remain outside that selection matrix.
+- The [compressed-input and preview limit checks](m4-adversarial-review.md#compressed-input-and-preview-limits)
+  exercise real workers with small Parquet inputs that expand to larger
+  outputs. They do not establish whole-job resource bounds.
+- A [runtime comparison](../benchmarks/compare_geospatial.md) and a
+  [programming-mistake experiment](../evals/agents/programming.md) document
+  their baselines and limits. Actual held-out author trials remain open.
 - [Incremental static checks](../spec/incremental.md) provide a bounded,
   process-local Rust API with parity fixtures. An affected-test runner now
   selects among eight first-run preview cases and is compared with clean

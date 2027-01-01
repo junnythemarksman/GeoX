@@ -1,4 +1,4 @@
-"""Compare the first-run preview selector with independent clean executions."""
+"""Compare both test selectors with independent clean executions."""
 
 import json
 import os
@@ -14,10 +14,16 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import affected
 
 ALL = set(affected.CASES)
+REAL = set(affected.REAL_CASES)
+CELLS = "usgs-earthquakes/cells.geox"
+DAILY = "usgs-earthquakes/daily.geox"
+WEATHER = "weather-real/main.geox"
 CLI = None
 
 
-class Affected(unittest.TestCase):
+class Comparison(unittest.TestCase):
+    real = False
+
     def setUp(self):
         if CLI is None:
             self.skipTest("pass the matching built CLI to scripts/test_affected.py")
@@ -25,24 +31,32 @@ class Affected(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
         self.fixtures = self.root / "fixtures"
-        shutil.copytree(affected.FIXTURES, self.fixtures)
-        self.session = affected.Session(CLI, self.fixtures)
+        source = affected.EXAMPLES if self.real else affected.FIXTURES
+        cases = affected.REAL_CASES if self.real else affected.CASES
+        for name, data in affected.snapshot(source, cases).items():
+            path = self.fixtures / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+        self.session = affected.Session(CLI, self.fixtures, real=self.real)
 
     def compare(self, selected, reason=None, failures=()):
         actual = self.session.check()
-        clean = affected.Session(self.session.cli, self.fixtures, cache=False).check()
+        clean = affected.Session(self.session.cli, self.fixtures, cache=False, real=self.real).check()
         for report in (actual, clean):
-            self.assertEqual(set(report["cases"]), ALL)
+            self.assertEqual(set(report["cases"]), REAL if self.real else ALL)
             self.assertEqual(report["ok"], not failures, report)
             self.assertEqual({k for k, v in report["cases"].items() if not v["ok"]},
                              set(failures), report)
         self.assertEqual({k for k, v in actual["cases"].items() if v["ran"]}, selected)
         for name, case in actual["cases"].items():
             self.assertEqual(case.get("error"), clean["cases"][name].get("error"))
-            self.assertEqual(case["reasons"], [reason] if name in selected else [], name)
+            why = reason.get(name) if isinstance(reason, dict) else reason
+            self.assertEqual(case["reasons"], [why] if name in selected else [], name)
             self.assertTrue(clean["cases"][name]["ran"])
             self.assertEqual(clean["cases"][name]["reasons"], ["disabled"])
 
+
+class Affected(Comparison):
     def test_data_expected_failure_retry_and_repair(self):
         self.compare(ALL, "no_previous_pass")
         self.compare(set())
@@ -162,6 +176,89 @@ class Affected(unittest.TestCase):
         first, second = map(json.loads, proc.stdout.splitlines())
         self.assertTrue(all(v["ran"] for v in first["cases"].values()))
         self.assertFalse(any(v["ran"] for v in second["cases"].values()))
+
+
+class RealExamples(Comparison):
+    real = True
+
+    def test_shared_data_source_expectations_and_no_overwrite(self):
+        self.assertEqual(REAL, {CELLS, DAILY, WEATHER})
+        previous = self.fixtures / "weather-real/out/result.json"
+        previous.parent.mkdir()
+        previous.write_bytes(b"existing user data")
+        inode = previous.stat().st_ino
+        self.compare(REAL, "no_previous_pass")
+        self.compare(set())
+        source = self.fixtures / DAILY
+        source.write_bytes(b"# edited\n" + source.read_bytes())
+        self.compare({DAILY}, DAILY)
+
+        # Same size and timestamp. Both use the input, but only one uses latitude.
+        name = "usgs-earthquakes/earthquakes.csv"
+        data = self.fixtures / name
+        original, info = data.read_bytes(), data.stat()
+        data.write_bytes(original.replace(b"37.4933", b"97.4933", 1))
+        os.utime(data, ns=(info.st_atime_ns, info.st_mtime_ns))
+        self.compare({CELLS, DAILY}, name, {CELLS})
+        self.compare({CELLS}, "no_previous_pass", {CELLS})
+        data.write_bytes(original)
+        self.compare({CELLS, DAILY}, {CELLS: "no_previous_pass", DAILY: name})
+
+        name = "weather-real/expected.json"
+        expected = self.fixtures / name
+        original = expected.read_bytes()
+        expected.write_bytes(original.replace(b'"hot_samples":11', b'"hot_samples":11.0', 1))
+        self.compare({WEATHER}, name, {WEATHER})
+        expected.write_bytes(original)
+        self.compare({WEATHER}, "no_previous_pass")
+        self.assertEqual((previous.stat().st_ino, previous.read_bytes()), (inode, b"existing user data"))
+
+    def test_manifest_policy_binding_and_unknown_build(self):
+        self.compare(REAL, "no_previous_pass")
+        name = "usgs-earthquakes/geox.toml"
+        manifest = self.fixtures / name
+        original = manifest.read_bytes()
+        manifest.write_bytes(original.replace(b'write_roots = ["out"]', b'write_roots = ["other"]'))
+        self.compare({CELLS, DAILY}, name, {CELLS, DAILY})
+        for changed in (original.replace(b"earthquakes.csv", b"other.csv"),
+                        original.replace(b"Float64", br"\u0050olygon<OGC:CRS84>"),
+                        b"[datasets"):
+            manifest.write_bytes(changed)
+            self.compare({CELLS, DAILY}, "no_previous_pass", {CELLS, DAILY})
+        manifest.write_bytes(original)
+        self.compare({CELLS, DAILY}, "no_previous_pass")
+        with patch.object(affected, "LOADER", self.root / "absent"):
+            self.compare(REAL, "unknown_build")
+        self.compare(REAL, "no_previous_pass")
+        # The running Python code cannot be refreshed by changing a cache key.
+        edited = self.root / "affected.py"
+        edited.write_bytes(Path(affected.__file__).read_bytes() + b"\n")
+        with patch.object(affected, "__file__", str(edited)):
+            with self.assertRaisesRegex(ValueError, "restart"):
+                self.session.check()
+        self.assertFalse(self.session.passed)
+
+    def test_missing_and_invalid_inputs_clear_previous_passes(self):
+        self.compare(REAL, "no_previous_pass")
+        source = self.fixtures / WEATHER
+        moved = self.root / source.name
+        source.rename(moved)
+        clean = affected.Session(CLI, self.fixtures, cache=False, real=True)
+        for invalid in ("missing", "link", "fifo", "oversize"):
+            with self.subTest(invalid=invalid):
+                if invalid == "link":
+                    source.symlink_to(moved)
+                elif invalid == "fifo":
+                    os.mkfifo(source)
+                elif invalid == "oversize":
+                    source.write_bytes(b" " * (1024 * 1024 + 1))
+                for session in (self.session, clean):
+                    with self.assertRaisesRegex(ValueError, WEATHER):
+                        session.check()
+                    self.assertFalse(session.passed)
+                source.unlink(missing_ok=True)
+        moved.rename(source)
+        self.compare(REAL, "no_previous_pass")
 
 
 if __name__ == "__main__":

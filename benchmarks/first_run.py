@@ -59,7 +59,7 @@ def workflow(cli, project, sample):
     # Discover the example before the project exists. Compare to this checkout
     # before using any discovered text as source.
     versions = invoke("version", "--version")["versions"]
-    require(versions["language"] == "0.1" and versions["ir"] == 4
+    require(versions["language"] == "0.1" and versions["ir"] == 5
             and versions["diagnostics"] == 1
             and re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-[a-z0-9.-]+)?", versions["compiler"]),
             "version_mismatch")

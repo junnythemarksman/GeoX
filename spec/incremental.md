@@ -123,6 +123,48 @@ change in host behavior.
 Run `python3 scripts/test_affected.py target/debug/geox` to compare selected
 rounds with clean executions, including edits preserving size and mtime,
 broken expectations, retries, repairs and invalidation of shared inputs.
-Coverage is limited to this preview matrix. Continue running the full
-[acceptance suite](../fixtures/first-run/README.md#running-the-cases) and
+
+## Ordered open-data tests
+
+Use `--real` to select a separate matrix of three ordered CSV programs.
+The watch controls, `--no-cache`, build identification and stable host
+requirements above also apply here.
+
+```sh
+python3 scripts/affected.py target/debug/geox --real --watch
+```
+
+Each case is named by its source path relative to `examples/`. On every
+round the runner reads the exact bytes of these dependencies. It checks
+the same runner, binaries, libraries and pins as for first-run previews.
+
+| Case | Shared inputs in the example directory | Expected records | Input / filtered / output |
+|---|---|---|---|
+| `usgs-earthquakes/cells.geox` | `geox.toml`, `earthquakes.csv` | `expected-cells.json` | 133 / 0 / 80 |
+| `usgs-earthquakes/daily.geox` | `geox.toml`, `earthquakes.csv` | `expected-daily.json` | 133 / 0 / 30 |
+| `weather-real/main.geox` | `geox.toml`, `weather.csv` | `expected.json` | 504 / 333 / 15 |
+
+A query or expected-record edit reruns just that case. Every byte of a
+manifest (including policy) or CSV affects every case in its directory,
+including changes to unused columns. Missing, linked, non-regular or
+oversized fixture files fail the whole round and clear previous passes.
+The runner rejects a case outside this profile, including other dataset
+bindings, a network request, a schema field other than non-null `String`,
+`Float64`, `Int64` or `Timestamp<UTC,ms>`, or `spatial_join` anywhere in
+the source. A failed case retries even without further edits.
+
+Each selected case uses its own new temporary directory containing only
+the captured source, manifest, CSV and an empty `out/`. It checks the
+complete ordered preview against the expected records and counts, runs
+to JSON, checks the published records, counts, offline grant and source,
+input and output hashes, then requires `GX-RUN-006` on a second publication
+to the same path with the original file intact. The runner never reads
+or writes the examples' own output directories.
+
+These checks start at the checked-in CSV. They do not run preparation
+or reference scripts, verify upstream snapshots or cover Parquet and
+spatial edge suites. The same `scripts/test_affected.py` command compares
+both matrices with clean rounds. Continue running the full
+[acceptance suite](../fixtures/first-run/README.md#running-the-cases),
+[open-data suites](../scripts/test-real-examples.py) and
 [CI jobs](../docs/ci.md) independently for release verification.

@@ -13,6 +13,8 @@ use libduckdb_sys as ffi;
 
 use crate::fault::COORDINATE_MARK;
 
+#[cfg(test)]
+mod h3_cache_tests;
 mod hierarchy;
 pub(crate) mod spatial;
 
@@ -101,6 +103,48 @@ pub fn degrees(value: f64, max: f64) -> Result<f64, String> {
     }
 }
 
+/// A direct-mapped cache local to one DuckDB input chunk. A hit must match
+/// both coordinates bit for bit (including the sign of zero) and the resolution.
+/// Collisions only evict a result. Never cache a failed domain check.
+const CELL_SLOTS: usize = 64;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct CellKey {
+    lat: u64,
+    lon: u64,
+    resolution: i32,
+}
+
+impl CellKey {
+    fn slot(self) -> usize {
+        // Rotate the axes differently to keep equal coordinates from cancelling.
+        // Multiplicative hashing uses the high bits of the product.
+        let bits = self.lat.rotate_left(17) ^ self.lon.rotate_left(29) ^ self.resolution as u64;
+        (bits.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> (64 - CELL_SLOTS.ilog2())) as usize
+    }
+}
+
+struct CellCache([Option<(CellKey, u64)>; CELL_SLOTS]);
+
+impl CellCache {
+    fn get(&mut self, lat: f64, lon: f64, resolution: i32) -> Result<u64, String> {
+        let key = CellKey {
+            lat: lat.to_bits(),
+            lon: lon.to_bits(),
+            resolution,
+        };
+        let slot = &mut self.0[key.slot()];
+        if let Some((saved, value)) = *slot {
+            if saved == key {
+                return Ok(value);
+            }
+        }
+        let value = cell(lat, lon, resolution)?;
+        *slot = Some((key, value));
+        Ok(value)
+    }
+}
+
 unsafe extern "C" fn h3_chunk(
     info: ffi::duckdb_function_info,
     input: ffi::duckdb_data_chunk,
@@ -117,9 +161,10 @@ unsafe extern "C" fn h3_chunk(
                 Output::<u64>::new(input, output),
             )
         };
+        let mut cache = CellCache([None; CELL_SLOTS]);
         for row in 0..output.rows {
             let cell = match (lat.get(row), lon.get(row), resolution.get(row)) {
-                (Some(lat), Some(lon), Some(resolution)) => Some(cell(lat, lon, resolution)?),
+                (Some(lat), Some(lon), Some(resolution)) => Some(cache.get(lat, lon, resolution)?),
                 _ => None,
             };
             output.set(row, cell);

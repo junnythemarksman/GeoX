@@ -21,7 +21,7 @@ geox docs show count --json
 ```
 
 This guide targets compiler `0.1.0-dev`, language `0.1`, diagnostics version
-`1` and IR version `4`. The `skill` object (schema version 1) contains the compiler and language
+`1` and IR version `5`. The `skill` object (schema version 1) contains the compiler and language
 versions. Read the embedded `skill.markdown` directly. The source path in
 `skill.path` is relative to the repository and may be absent on this machine.
 On a version change, use the matching guide and recheck signatures and examples.
@@ -57,6 +57,12 @@ from pings
 arguments because a swap can pass range checks. Choose a compile-time H3 resolution
 from 0 through 15 based on the task. Duplicate events count separately. A unique
 visitor or visit count needs additional semantics.
+
+For a nullable Float64 measurement, first use `filter is_present(x)`, then
+compare it in a later stage. NaN is present and unordered. Only `!=` is true
+when either operand is NaN. Infinities compare in numeric order and both
+zeros compare equal. Output numbers must be finite. Float64 grouping and
+sorting remain unspecified.
 
 For map display, `web_mercator(position)` explicitly projects a geographic
 point to `Point<EPSG:3857>` with `x` and `y` in projected metres. Latitude must

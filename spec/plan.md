@@ -2,7 +2,17 @@
 
 `geox plan <file>` runs the same static checks as `geox check` and prints the logical plan of the program. It needs the `geox.toml` in the current directory and never opens the data, so the data file can be absent. A program that fails a check gives the errors of `geox check` and no plan.
 
-With `--json` the report has a `plan` field. The [IR version 4 schema](schemas/ir-v4.json) defines its shape. Version 4 adds explicit geometry metadata, polygon area and UTC window operations. The version enters the semantic hash, so even unchanged programs have new hashes. The [version 3](schemas/ir-v3.json), [version 2](schemas/ir-v2.json) and [version 1](schemas/ir-v1.json) schemas describe older plans. A plan approves nothing and gives no estimates.
+With `--json` the report has a `plan` field. The [IR version 5 schema](schemas/ir-v5.json) defines its shape. A plan approves nothing and gives no estimates.
+
+Version 5 defines [non-null Float64 comparisons](types.md#float64-comparisons),
+[String and Bool order](types.md#string-and-bool-order) and
+[sorting complete rows](types.md#deterministic-sorting). It removes `value_order`.
+Only Float64 grouping and sorting still list `nan_comparison`. The IR version
+enters the semantic hash, so even unchanged programs have new hashes.
+Consumers must reject unknown versions and regenerate plans before comparing
+hashes across this change. The [version 4](schemas/ir-v4.json),
+[version 3](schemas/ir-v3.json), [version 2](schemas/ir-v2.json) and
+[version 1](schemas/ir-v1.json) schemas describe older plans.
 
 | Field | Content |
 |---|---|
@@ -58,12 +68,11 @@ The language does not define every result yet. A node lists each open point that
 | `null_operand` | What does an operator return for a null operand? | The result of an operator can be null. |
 | `integer_overflow` | What happens when a result does not fit Int64? | A run computes Int64 arithmetic. |
 | `float_non_finite` | What does a division by zero or another result that is not finite give? | A run computes `+`, `-`, `*` or `/` on Float64 values. |
-| `nan_comparison` | How does NaN compare, group and sort? | A comparison, a `by` field or a sort key is Float64. |
-| `value_order` | Which String or Bool value is smaller? | Such values are ordered. |
+| `nan_comparison` | How does NaN group and sort? | A `by` field or a sort key is Float64. |
 | `null_group_key` | Do rows with a null key form a group? | A `by` field can be null. |
 | `null_placement` | Do nulls sort first or last? | A sort key can be null. |
-| `sort_ties` | In which order do rows with equal sort keys come? | The sort keys may not tell all rows apart. |
-| `order_after_sort` | Do the rows keep the order of an earlier sort? | A `filter`, `derive` or `select` follows a `sort`. |
+| `sort_ties` | How are distinguishable rows with equal sort keys ordered? | The keys cover neither a proven group key nor a [supported complete row](types.md#deterministic-sorting). |
+| `order_after_sort` | Do the rows keep the order of an earlier sort? | A `filter`, `derive`, `select` or `spatial_join` follows a `sort`. |
 
 The rows of a program without a `sort` have no order. That is a rule and not an open point.
 

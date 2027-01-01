@@ -39,7 +39,7 @@ def main(prefix):
         for verb, term in (("search", "resolution"), ("show", "h3")):
             validators["docs-v1"].validate(report("docs", verb, term)["docs"])
         plan = report("plan", "main.geox")["plan"]
-        validators["ir-v4"].validate(plan["ir"])
+        validators["ir-v5"].validate(plan["ir"])
         preview = report("preview", "main.geox", "--limit", "1")
         validators["preview-v2"].validate(preview["preview"])
         run = report("run", "main.geox", "--output", "out/result.json")

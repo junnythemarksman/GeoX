@@ -66,7 +66,7 @@ def exercise(binary, axis):
         invoke("check")
         plan = invoke("plan")["plan"]
         schema = plan["ir"]["nodes"][-1]["output"]
-        require(plan["ir"]["ir_version"] == 4, "projected IR version")
+        require(plan["ir"]["ir_version"] == 5, "projected IR version")
         projection = plan["ir"]["nodes"][2]["value"]
         require(projection["function"] == "web_mercator", "projection operator")
         require(projection["args"][0]["runtime_latitude_range"]

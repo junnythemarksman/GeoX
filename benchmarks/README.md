@@ -1,5 +1,15 @@
 # First-run benchmark (GX-020)
 
+For broader evidence, see the [weather scaling benchmark](weather.md), the
+[three-way runtime comparison](compare_geospatial.md), and the
+[paired programming-mistake experiment](../evals/agents/programming.md).
+The [H3 cache experiment](h3-cache.md) compares the optimized worker with
+an otherwise identical build on repeated and distinct coordinates.
+In that selected set, GeoX caught a missing coordinate projection during
+static checking, while the tested Python program returned incorrect counts.
+Both implementations also returned incorrect results for other edits. This
+is evidence about particular checks, not a productivity or superiority claim.
+
 This measures one verified workflow on the [three-row synthetic CSV](../fixtures/first-run/README.md).
 The five default samples are raw observations. They establish no p95, speed
 comparison or performance claim.

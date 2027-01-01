@@ -1,0 +1,289 @@
+{
+  "version": 1,
+  "kind": "paired_scripted_edits",
+  "cases_sha256": "f26ae30511d4565698b83947e159e5791415215636477146556f3f8a3314deed",
+  "sha256": {
+    "geox": "01d736bc447d3053e89ad1eea0d0b5d15f3e18aed268a93408252e9d7b0fde16",
+    "geox-worker": "7e5e80dc134df4fe5a1ef2cc1bd34d39222d0c331874e8d57cb47ae637cf248d",
+    "prompts.json": "22b7979390aa38fed7f04a4c1c2eaa6264b73b29dc9ed994978aebd0f2bc7b30",
+    "h3-reference.json": "bc0214e8231f8b9c65286007019c8581c7e4958e3c92b2a4427ccd98b3561ff0",
+    "controls.py": "688a412c6588e8cb0b1225b19e90b4caa540df9c85c4115ff01e3a1ed3c21977",
+    "corpus.py": "36697712654fcb1efa0b6f44be6603e678c95ef1b0adadbcf4174c2510ccd864",
+    "trial.py": "4a7484751fe563973a8e48cdfaeea1be6e5c9567eec89921d9d695428d073a06",
+    "score.py": "82cc6c53e40f75fb4d689a154b9b7b01698feaee45c6b31e6e81889b4b2225ac",
+    "programming.py": "463f7be3bbd34f1097cf442fac9f507bc53f3c27a969cda57367568d5581371e"
+  },
+  "versions": {
+    "python": "3.12.3",
+    "h3": {
+      "c": "4.5.0",
+      "python": "4.5.1"
+    },
+    "pyproj": "3.6.1",
+    "proj": "9.3.0",
+    "shapely": "2.1.1",
+    "geos": "3.13.1",
+    "geox": {
+      "compiler": "0.1.0-dev",
+      "diagnostics": 1,
+      "ir": 4,
+      "language": "0.1"
+    }
+  },
+  "controls_per_arm": 5,
+  "edits_per_arm": 13,
+  "geox_static_rejections": 5,
+  "edits": {
+    "geox": {
+      "silent_wrong": 7,
+      "rejected": 6
+    },
+    "python": {
+      "silent_wrong": 8,
+      "rejected": 5
+    }
+  },
+  "results": [
+    {
+      "task": "regions",
+      "edit": null,
+      "geox_check_errors": [],
+      "geox": [
+        "pass"
+      ],
+      "python": [
+        "pass"
+      ]
+    },
+    {
+      "task": "regions",
+      "edit": "direct_coarse",
+      "geox_check_errors": [],
+      "geox": [
+        "silent_wrong"
+      ],
+      "python": [
+        "silent_wrong"
+      ]
+    },
+    {
+      "task": "regions",
+      "edit": "finer_parent",
+      "geox_check_errors": [
+        "GX-TYPE-001"
+      ],
+      "geox": [
+        "rejected"
+      ],
+      "python": [
+        "rejected"
+      ]
+    },
+    {
+      "task": "regions",
+      "edit": "missing_lat_guard",
+      "geox_check_errors": [
+        "GX-TYPE-002"
+      ],
+      "geox": [
+        "rejected"
+      ],
+      "python": [
+        "rejected"
+      ]
+    },
+    {
+      "task": "strict",
+      "edit": null,
+      "geox_check_errors": [],
+      "geox": [
+        "pass",
+        "pass",
+        "pass",
+        "pass",
+        "pass"
+      ],
+      "python": [
+        "pass",
+        "pass",
+        "pass",
+        "pass",
+        "pass"
+      ]
+    },
+    {
+      "task": "strict",
+      "edit": "swap_xy",
+      "geox_check_errors": [],
+      "geox": [
+        "rejected",
+        "pass",
+        "pass",
+        "pass",
+        "pass"
+      ],
+      "python": [
+        "rejected",
+        "pass",
+        "pass",
+        "pass",
+        "pass"
+      ]
+    },
+    {
+      "task": "strict",
+      "edit": "bad_resolution",
+      "geox_check_errors": [
+        "GX-TYPE-001"
+      ],
+      "geox": [
+        "rejected",
+        "rejected",
+        "rejected",
+        "rejected",
+        "rejected"
+      ],
+      "python": [
+        "rejected",
+        "rejected",
+        "rejected",
+        "rejected",
+        "rejected"
+      ]
+    },
+    {
+      "task": "strict",
+      "edit": "wrong_resolution",
+      "geox_check_errors": [],
+      "geox": [
+        "silent_wrong",
+        "pass",
+        "pass",
+        "pass",
+        "pass"
+      ],
+      "python": [
+        "silent_wrong",
+        "pass",
+        "pass",
+        "pass",
+        "pass"
+      ]
+    },
+    {
+      "task": "lengths",
+      "edit": null,
+      "geox_check_errors": [],
+      "geox": [
+        "pass"
+      ],
+      "python": [
+        "pass"
+      ]
+    },
+    {
+      "task": "lengths",
+      "edit": "exclusive",
+      "geox_check_errors": [],
+      "geox": [
+        "silent_wrong"
+      ],
+      "python": [
+        "silent_wrong"
+      ]
+    },
+    {
+      "task": "lengths",
+      "edit": "scale",
+      "geox_check_errors": [],
+      "geox": [
+        "silent_wrong"
+      ],
+      "python": [
+        "silent_wrong"
+      ]
+    },
+    {
+      "task": "blocks",
+      "edit": null,
+      "geox_check_errors": [],
+      "geox": [
+        "pass"
+      ],
+      "python": [
+        "pass"
+      ]
+    },
+    {
+      "task": "blocks",
+      "edit": "wrong_width",
+      "geox_check_errors": [],
+      "geox": [
+        "silent_wrong"
+      ],
+      "python": [
+        "silent_wrong"
+      ]
+    },
+    {
+      "task": "blocks",
+      "edit": "zero_width",
+      "geox_check_errors": [
+        "GX-TYPE-001"
+      ],
+      "geox": [
+        "rejected"
+      ],
+      "python": [
+        "rejected"
+      ]
+    },
+    {
+      "task": "zones",
+      "edit": null,
+      "geox_check_errors": [],
+      "geox": [
+        "pass"
+      ],
+      "python": [
+        "pass"
+      ]
+    },
+    {
+      "task": "zones",
+      "edit": "degrees_as_metres",
+      "geox_check_errors": [
+        "GX-TYPE-003",
+        "GX-BIND-001"
+      ],
+      "geox": [
+        "rejected"
+      ],
+      "python": [
+        "silent_wrong"
+      ]
+    },
+    {
+      "task": "zones",
+      "edit": "exclude_edge",
+      "geox_check_errors": [],
+      "geox": [
+        "silent_wrong"
+      ],
+      "python": [
+        "silent_wrong"
+      ]
+    },
+    {
+      "task": "zones",
+      "edit": "swap_axes",
+      "geox_check_errors": [],
+      "geox": [
+        "silent_wrong"
+      ],
+      "python": [
+        "silent_wrong"
+      ]
+    }
+  ]
+}
