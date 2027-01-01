@@ -44,8 +44,37 @@ generalization to unseen task families. Do not use an existing pilot seed.
   Ollama installation, `systemctl show -p User --value ollama` and
   `ps -eo user,pid,args | grep '[o]llama'` can help identify the service
   and runner accounts. Check the actual processes; an empty systemd `User`
-  setting can mean root. From the guest checkout, set the following values
-  after identifying the account:
+  setting can mean root. Set the checkout path and service user below
+  after identifying the account.
+
+  To check the actual runner before going offline, preload the chosen local
+  model with an empty request. Run this from the guest checkout after setting
+  `MODEL` to the installed tag. This records the service version and model
+  digest in terminal output and starts no trial tasks. Keep the output
+  privately. Inspect the process list while the model is loaded.
+
+  ```sh
+  ( set -eu
+    : "${MODEL:?Set MODEL to the installed local tag}"
+    cd evals/agents
+    python3 -B - "$MODEL" <<'PYTHON'
+import sys
+from collect_ollama import OPTIONS, api, local_digest
+
+model = sys.argv[1]
+print(api("/api/version")["version"], model, local_digest(model))
+reply = api("/api/generate", {
+    "model": model, "prompt": "", "stream": False, "keep_alive": "5m",
+    "options": {"num_ctx": OPTIONS["num_ctx"]},
+})
+if reply.get("done_reason") != "load":
+    raise SystemExit("Could not confirm model preload")
+PYTHON
+    ps -C ollama,llama-server -o user,pid,ppid,args
+  )
+  ```
+
+  Confirm the service and runner identities before running these checks.
 
   ```sh
   export AUTHOR_REPO="$PWD"
