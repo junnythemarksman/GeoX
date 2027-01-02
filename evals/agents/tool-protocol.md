@@ -90,7 +90,63 @@ digest externally. It binds sampled bytes, answers, schedule, protocol,
 Python version and evaluator, CLI and worker hashes. Rehearse before collection.
 If anything changes, prepare a fresh trial and preserve the failed one.
 
-## Collect one independent session at a time
+## Collect 180 independent sessions in one batch
+
+[The batch runner](astra_batch.py) automates the schedule below. Running
+it with live credentials sends synthetic prompts and feedback to the OpenAI
+API and can incur charges for every turn. The trusted controller, evaluator
+and adapter share a process with access to the private trial and credentials.
+Only the adapter makes API calls. It launches each broker through the pinned
+isolation launcher with an empty environment. The broker receives one
+projected packet. Neither fixtures nor answers are model inputs.
+
+After the live launcher test and operator review described below, write a
+private JSON log (mode `0600`) with the following required fields. Include
+the date, host, runtime, actual test evidence, authorization, build revisions
+and limitations in additional fields. Independently record its SHA-256.
+
+| Field | Value |
+| --- | --- |
+| `trial_sha256` | Committed held-out trial digest |
+| `adapter_sha256`, `launcher_sha256`, `batch_sha256` | Reviewed SHA-256 of `astra_adapter.py`, `isolate_broker.py`, `astra_batch.py` respectively |
+| `isolation_verified` | Boolean true, an operator attestation after review |
+
+The log binds the operator's statement. Neither a hash nor this flag proves
+isolation. The API alias does not pin an immutable model snapshot. Document
+the observed version and any uncertainty. Use the frozen trial's Python
+version, a non-root account, trusted local storage and an exclusive private
+trial directory. Configure the credential privately for this process.
+With `root`, `builds` and `trial` from held-out preparation, set `log` and
+`log_digest` to the reviewed evidence path and its recorded digest.
+
+```sh
+batch=(/usr/bin/python3 -I -B evals/agents/astra_batch.py "$root" "${builds[@]}"
+  --trial-sha256 "$trial" --isolation-log "$log" --isolation-log-sha256 "$log_digest")
+"${batch[@]}"
+receipts="$root/astra-batch/receipts"
+```
+
+The runner creates `astra-batch/` once, with private `inputs`, `audit`,
+`staging`, `attempts`, `outcomes` and flat `receipts` directories. It records
+each attempt durably before launch. Model failures such as a denied tool
+stay in the results. Infrastructure failures stop collection. Preserve every
+file. After investigating a recorded infrastructure halt, explicitly run
+`"${batch[@]}" --resume` to continue **only never-attempted entries**.
+The previous failure remains in the denominator. Resume requires an intact
+prefix with matching evidence for every attempted session. An unresolved
+attempt, changed pins or an existing freeze blocks continuation. Never remove
+markers or copy a trial to repeat attempts. If recovery is impossible,
+preserve the partial trial and follow the freeze procedure below for available
+receipts. Missing sessions remain missing. Collection and freezing take
+the same nonblocking file lock. No automatic grading occurs.
+
+Review adapter audits and `outcomes` before reporting usage. Where a provider
+reported tokens for a generation the broker did not accept, `rejected_usage`
+records them separately. A null value means no such measurement was captured.
+Billing may include additional charges. The broker score excludes those
+unaccepted responses and cannot establish the invoice amount.
+
+## Single-session transport and isolation requirements
 
 The trusted operator follows the randomized `trial.json` schedule privately.
 Each key identifies a packet and its assigned build. Start a fresh model

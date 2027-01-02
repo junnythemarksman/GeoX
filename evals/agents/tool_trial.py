@@ -1,6 +1,7 @@
 """Private evaluator for the paired GeoX tool protocol. No model access."""
 
 import argparse
+import fcntl
 import hashlib
 import json
 import platform
@@ -121,6 +122,16 @@ def scripted(cli, pkt, task):
 
 
 def freeze(root, trial, receipts):
+    # Use the same lock as the paid batch and recheck the verified trial
+    # under that lock. An active collection may have only a partial prefix.
+    with (root / "trial.json").open("rb") as guard:
+        fcntl.flock(guard, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if guard.read() != broker.encode(trial) + b"\n":
+            raise ValueError("trial changed before freeze")
+        return _snapshot(root, trial, receipts)
+
+
+def _snapshot(root, trial, receipts):
     # Snapshot every capture before grading any of them. Missing sessions stay missing.
     expected = {key + ".json" for key in trial["schedule"]}
     if not {p.name for p in receipts.iterdir()} <= expected:
