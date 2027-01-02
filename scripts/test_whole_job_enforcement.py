@@ -5,17 +5,34 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import check_whole_job_enforcement as probe
 
+SLICE = "geoxoom" + "a" * 32 + ".slice"
+OWNED = probe.Slice(SLICE, "mine", Path("/synthetic") / SLICE, "1" * 32, 1, 2)
+MOUNT = "125 116 0:25 / /sys/fs/cgroup rw,nosuid shared:23 - cgroup2 cgroup2 rw,nsdelegate\n"
+
 
 class EnforcementTests(unittest.TestCase):
     def test_live_requires_opt_in(self):
-        result = subprocess.run(["/usr/bin/python3", "-I", "-B", probe.__file__],
-                                capture_output=True)
-        self.assertEqual(result.returncode, 2)
+        for argv in [[], ["--l"], ["--li"], ["--liv"], ["--live=true"]]:
+            with self.subTest(args=argv), patch.object(probe.sys, "stderr"), \
+                    self.assertRaises(SystemExit) as error:
+                probe.parse_args(argv)
+            self.assertEqual(error.exception.code, 2)
+        self.assertTrue(probe.parse_args(["--live"]).live)
+
+    def test_hierarchical_mount_required(self):
+        probe.check_mount(MOUNT)
+        for mount in ["", MOUNT * 2, MOUNT.replace("cgroup2", "tmpfs"),
+                      MOUNT.replace("nsdelegate", "memory_localevents"),
+                      MOUNT.replace("nosuid", "memory_localevents")]:
+            with patch.object(Path, "read_text", return_value=mount), \
+                    patch.object(probe, "create_slice") as create, self.assertRaises(RuntimeError):
+                probe.launch("memory")
+            create.assert_not_called()
 
     def test_controls_and_membership(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -55,32 +72,121 @@ class EnforcementTests(unittest.TestCase):
         probe.confirm_removed(Path(directory))
 
     def test_failed_probe_attempts_cleanup_despite_client_exit(self):
-        with patch.object(subprocess, "Popen") as popen, patch.object(
-                probe, "stop", side_effect=RuntimeError("identity")) as stop, patch.object(
-                probe, "line", side_effect=RuntimeError("original")), patch.object(probe.sys, "stderr"):
+        with patch.object(Path, "read_text", return_value=MOUNT), \
+                patch.object(probe, "create_slice", return_value=OWNED), patch.object(probe, "require_empty"), \
+                patch.object(probe, "stop_slice") as stop_slice, patch.object(subprocess, "Popen") as popen, \
+                patch.object(probe, "stop", side_effect=RuntimeError("identity")) as stop, \
+                patch.object(probe, "line", side_effect=InterruptedError("hangup")), patch.object(probe.sys, "stderr"):
             client = popen.return_value.__enter__.return_value
             client.poll.return_value = 1
-            with self.assertRaisesRegex(RuntimeError, "original"):
+            with self.assertRaisesRegex(InterruptedError, "hangup"):
                 probe.launch("memory")
             stop.assert_called_once()
+            stop_slice.assert_called_once_with(OWNED)
             client.kill.assert_not_called()
 
-    def test_memory_requires_local_oom_and_kill_deltas(self):
-        group = MagicMock()
-        events = (group / "memory.events.local").open.return_value.__enter__.return_value
-        initial = "max 1\noom 1\noom_kill 1"
-        final = "max 2\noom 2\noom_kill 2"
-        with patch.object(probe.select, "poll") as poll:
-            poll.return_value.poll.return_value = [1]
-            events.read.side_effect = [initial, final]
-            self.assertEqual(probe.observe_memory(group, MagicMock()),
-                             {"max": 1, "oom": 1, "oom_kill": 1})
-            for key in ("max", "oom", "oom_kill"):
-                events.read.side_effect = [initial, final.replace(key + " 2", key + " 1")]
-                poll.return_value.poll.side_effect = [[1]]
-                with patch.object(probe.time, "monotonic", side_effect=[0, 1, 7]), self.assertRaisesRegex(
-                        RuntimeError, "missing local"):
-                    probe.observe_memory(group, MagicMock())
+    def test_preexisting_or_unverified_slice_never_stopped(self):
+        for replies in [[subprocess.CalledProcessError(1, "StartTransientUnit")],
+                        [None, InterruptedError()]]:
+            with patch.object(Path, "read_text", return_value=MOUNT), patch.object(probe.sys, "stderr"), \
+                    patch.object(subprocess, "run", side_effect=replies) as run, \
+                    patch.object(probe, "launch_service") as service, patch.object(probe, "stop_slice") as stop, \
+                    self.assertRaises((subprocess.CalledProcessError, InterruptedError)):
+                probe.launch("memory")
+            self.assertIn("StartTransientUnit", run.call_args_list[0].args[0])
+            self.assertIn("fail", run.call_args_list[0].args[0])
+            service.assert_not_called()
+            stop.assert_not_called()
+
+    def test_replaced_slice_not_stopped_during_failure_cleanup(self):
+        with patch.object(Path, "read_text", return_value=MOUNT), patch.object(probe.sys, "stderr"), \
+                patch.object(probe, "create_slice", return_value=OWNED), patch.object(probe, "require_empty"), \
+                patch.object(probe, "launch_service", side_effect=RuntimeError("primary")), \
+                patch.object(probe, "inspect_slice", return_value=OWNED._replace(inode=99)), \
+                patch.object(subprocess, "run") as run, self.assertRaisesRegex(RuntimeError, "primary"):
+            probe.launch("memory")
+        run.assert_not_called()
+
+    def test_memory_slice_counters_survive_target_removal(self):
+        initial = "".join(f"{k} 0\n" for k in probe.OOM_EVENTS)
+        final = "".join(f"{k} 1\n" for k in probe.OOM_EVENTS)
+        with tempfile.TemporaryDirectory() as directory:
+            parent = Path(directory)
+            group = parent / "target.service"
+            group.mkdir()
+            for path in (parent, group):
+                (path / "memory.events.local").write_text(initial)
+                (path / "memory.events").write_text(initial)
+            (parent / "memory.max").write_text("max")
+            (parent / "memory.oom.group").write_text("0")
+            owned = OWNED._replace(group=parent)
+            with patch.object(probe, "inspect_slice", return_value=owned):
+                identity = probe.start_memory(group, owned)
+                (parent / "memory.events").write_text(final)
+                with self.assertRaisesRegex(RuntimeError, "nonzero"):
+                    probe.start_memory(group, owned)
+                (parent / "other.service").mkdir()
+                with self.assertRaisesRegex(RuntimeError, "membership"):
+                    probe.start_memory(group, owned)
+                (parent / "other.service").rmdir()
+            (parent / "cgroup.events").write_text("populated 0\n")
+            with self.assertRaisesRegex(RuntimeError, "not empty"):
+                probe.finish_memory(parent, identity)
+            group.rename(parent / "old")
+            with self.assertRaisesRegex(RuntimeError, "replaced"):
+                probe.finish_memory(parent, (parent / "old").stat())
+            for file in (parent / "old").iterdir():
+                file.unlink()
+            (parent / "old").rmdir()
+            self.assertEqual(probe.finish_memory(parent, identity), dict.fromkeys(probe.OOM_EVENTS, 1))
+            for key in probe.OOM_EVENTS:
+                for value in ["", f"{key} 0\n"]:
+                    (parent / "memory.events").write_text(final.replace(f"{key} 1\n", value))
+                    with self.assertRaises(RuntimeError):
+                        probe.finish_memory(parent, identity)
+            (parent / "memory.events").write_text(final)
+            (parent / "memory.events.local").write_text(final)
+            with self.assertRaisesRegex(RuntimeError, "local"):
+                probe.finish_memory(parent, identity)
+
+    def test_stop_only_verified_empty_slice(self):
+        props = (f"ControlGroup=/user.slice/{SLICE}\nDescription=mine\nId={SLICE}\nTransient=yes\n"
+                 f"ActiveState=active\nInvocationID={OWNED.invocation}\nStopWhenUnneeded=no\n")
+        with tempfile.TemporaryDirectory() as directory, patch.object(probe, "ROOT", Path(directory)), \
+                patch.object(subprocess, "run") as run, patch.object(probe, "confirm_removed") as removed:
+            group = Path(directory) / "user.slice" / SLICE
+            group.mkdir(parents=True)
+            run.return_value.stdout = props
+            owned = probe.inspect_slice(SLICE, "mine")
+            for key in ["Description=", "Transient=", "ControlGroup=/user.slice/", "StopWhenUnneeded="]:
+                run.return_value.stdout = props.replace(key, key + "other")
+                with self.assertRaises(RuntimeError):
+                    probe.stop_slice(owned)
+            run.return_value.stdout = props
+            for changed in [owned._replace(invocation="2" * 32), owned._replace(inode=0), owned._replace(device=-1)]:
+                with self.assertRaisesRegex(RuntimeError, "replaced"):
+                    probe.stop_slice(changed)
+            (group / "cgroup.events").write_text("populated 1")
+            with self.assertRaises(RuntimeError):
+                probe.stop_slice(owned)
+            self.assertTrue(all("show" in call.args[0] for call in run.call_args_list))
+            removed.assert_not_called()
+            (group / "cgroup.events").write_text("populated 0")
+            probe.stop_slice(owned)
+            self.assertEqual(run.call_args.args[0], [*probe.CONTROL, "stop", SLICE])
+            removed.assert_called_once_with(group)
+
+    def test_private_slice_preserves_group_kill(self):
+        command = probe.command("memory", "probe.service", "mine", SLICE)
+        self.assertIn("--slice=" + SLICE, command)
+        self.assertIn("OOMPolicy=kill", command)
+        self.assertIn("MemoryMax=96M", command)
+        with patch.object(Path, "read_text", return_value=MOUNT), \
+                patch.object(probe, "create_slice", return_value=OWNED), patch.object(probe, "require_empty"), \
+                patch.object(probe, "launch_service", return_value={}), \
+                patch.object(probe, "stop_slice", side_effect=RuntimeError("cleanup")), \
+                self.assertRaisesRegex(RuntimeError, "cleanup"):
+            probe.launch("memory")
 
     def test_service_results(self):
         for case, code, result, status in [

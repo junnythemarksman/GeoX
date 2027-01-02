@@ -1,13 +1,64 @@
 # M4 whole-job resource review
 
-This review covers the trusted-local Linux x86-64 profile. The individual
-controls below are not a whole-job resource budget. On 2027-01-02 the owner
-decided that verified whole-job memory, CPU and disk limits are required
-before preview. Those limits are not yet implemented and verified; the
-public preview gate remains open. This project does not claim protection
-against hostile multi-user resource exhaustion.
+**The public preview gate remains open.** On 2027-01-02 the owner required
+verified whole-job memory, CPU and disk limits before preview. The trusted-local
+Linux x86-64 profile places the observer and workload under a
+shared service limit. The external client still falls outside that limit.
+The whole-job requirement remains unverified. This project does not claim
+protection against hostile multi-user resource exhaustion.
 
-## Control boundaries
+## Installed execution
+
+The [default private installation](install-linux.md) routes `geox run` and
+`geox preview` through the [bounded supervisor](../scripts/geox_bounded.py).
+Unavailable controls cause refusal without an unbounded retry. The Cargo-built
+CLI, the private engine under `libexec/geox` and the explicit
+`--developer-unbounded` installation bypass this supervisor.
+
+Each invocation requests a fresh user service with `Delegate=cpu memory pids`
+and `DelegateSubgroup=observer`. The target is systemd 255 on Ubuntu 24.04.
+The observer must find itself under the expected service in the user's
+`app.slice`, read back the limits and establish the delegated subtree. The
+caller and service must share a mount namespace and agree on the project
+directory's device and inode. Equal pathnames alone cannot establish that
+they see the same mounts or write permissions.
+
+| Scope | Memory maximum | Swap | CPU quota per 100 ms | Task maximum | Group OOM setting |
+| --- | ---: | ---: | ---: | ---: | --- |
+| Parent service, including observer and workload | 512 MiB | 0 | 100 ms | 64 | `memory.oom.group=0` |
+| Workload subgroup | 448 MiB | 0 | 100 ms | 56 | `memory.oom.group=1` |
+
+The parent caps both subgroups together. The lower workload ceiling leaves
+room for the observer to inspect a failed workload. It does not guarantee
+observer survival. The internal CLI has a 40-second deadline within a
+42-second workload wait. The manager sets a 45-second service runtime
+limit and a two-second stop timeout with `KillMode=control-group`.
+
+The observer checks the dedicated ext4 volume before and after execution.
+The installed profile limits the device to 1 GiB. A helper starts inside
+the service cap, joins the workload subgroup and verifies membership before
+executing Bubblewrap. The internal CLI and worker inherit this placement.
+The sandbox mounts the project read-only for preview and writable for run,
+retaining GeoX's fresh-name publication checks. The observer checks for
+remaining processes and uses the workload's `cgroup.kill` if needed.
+Survivors invalidate the reply. The observer samples memory, CPU and task
+counters before removing the workload subgroup. The normal CLI report does not
+preserve these final counters as independent evidence of an OOM kill.
+
+The observer validates the framed JSON result and renders text inside the
+parent cap. The external `bin/geox` client checks installation prerequisites,
+pins the project directory, submits the service, receives up to 8 MiB of report data
+and checks service removal before forwarding the report. That client,
+`systemd-run`, `systemctl`, the service manager, caller-side redirection,
+host logs and backing-store overhead are outside the service budget. The
+client's 55-second service wait and five-second report delivery timeout
+cover separate phases. Cleanup can add time and uninterruptible kernel
+waits may exceed a deadline. Exit 125 can follow publication or a partial
+report write. Discard the report and check the destination before retrying.
+
+## Internal CLI and worker controls
+
+These controls apply to the engine independently of the installed supervisor.
 
 | Resource | Current control | Whole-job limitation |
 | --- | --- | --- |
@@ -18,10 +69,9 @@ against hostile multi-user resource exhaustion.
 
 Worker launch, sealed copies, cancellation and other security boundaries are
 specified in [worker lockdown](worker-lockdown.md) and [run](../spec/run.md).
-The worker reads cgroup metadata but GeoX does not create or configure a
-whole-job cgroup. The host may impose its own limits; that does not make them
-GeoX guarantees. Treat program sources, data, host and binaries as trusted,
-and run only authorized work on stable inputs.
+The worker reads cgroup metadata. The internal CLI alone does not set up the
+delegated service described above. Treat program sources, data, host and
+binaries as trusted, and run only authorized work on stable inputs.
 
 ## Host evidence
 
@@ -76,7 +126,7 @@ exercise a GeoX job at the storage boundary, validate every write path,
 inspect worker cgroup membership or prove cleanup after failure. They are not
 an implemented or verified production supervisor.
 
-The opt-in [cgroup enforcement probe](../scripts/check_whole_job_enforcement.py)
+An earlier version of the opt-in [cgroup enforcement probe](../scripts/check_whole_job_enforcement.py)
 was independently rerun on the host outside the managed sandbox. It placed
 two synthetic processes in each disposable service and verified control
 readbacks. The CPU case observed 20 throttled periods; the memory case
@@ -106,6 +156,27 @@ mocked tests only; actual forced-stop cleanup, throttling, OOM and durable
 output behavior are outside this harness. The independent
 [unit tests](../scripts/test_whole_job.py) require neither systemd nor mounts.
 
+## Earlier guest evidence
+
+The [Ubuntu guest investigation](evidence/m4-guest-bounded-0031c65.md)
+exercised preview, durable publication, no-overwrite, storage exhaustion
+and cancellation on a disposable loop-backed volume under temporarily
+modified guest settings. A [targeted follow-up](evidence/m4-guest-bounded-followup-0031c65.md)
+covered one real CLI memory termination, one join and one interruption after
+publication. A [private installation at `3d032e5`](evidence/m4-bounded-entry-3d032e5.md)
+exercised the installed entry point, including a full-volume attempt and
+cancellation.
+
+At [`89691f6`](evidence/m4-bounded-entry-89691f6.md), the prepared Ubuntu
+guest exercised JSON and text previews, first-run publication, no-overwrite,
+off-volume refusal and a 79-row join. A blocked report pipe returned 125
+after about 5.24 seconds with the already-published output intact. Pausing
+the internal CLI during an active worker led to exit 125 after about 40.2
+seconds with no new output or observed residual service cgroup. The guest
+used a 256 MiB loop-backed ext4 volume and modified user-namespace and
+crash-handler settings. These observations predate the delegated service
+at `0a028cf` and establish no outcome for that revision.
+
 ## Remaining release work
 
 Before claiming aggregate containment, independently test each job in a fresh,
@@ -119,16 +190,14 @@ relevant stages. Record platform and cgroup configuration and test the final
 candidate. Do not create or alter host-wide cgroups merely to complete this
 review.
 
-A possible test setup is a delegated service or disposable writable cgroup
-subtree with a separate supervisor. Before starting GeoX, the launcher must
-enter the new job group and verify membership and limit readbacks; moving an
-already running CLI can invalidate assumptions about its sandbox setup. The
-supervisor should retain the group long enough to read `memory.peak`,
-`memory.events`, `cpu.stat` and `pids.events`, then terminate remaining
-members and verify that it is empty. Missing controls, counters or cleanup
-are inconclusive. This is an untested proposal, not a supported deployment
-recipe. A service wrapper's client process is not sufficient evidence that
-its detached job was measured or terminated.
+Verify both the delegated service and its workload subgroup on the release
+candidate. Record `memory.peak`, `memory.events`, `memory.events.local`,
+`cpu.stat` and `pids.events` while the groups exist. Correlate status and
+counter changes with observed membership, empty groups and final removal.
+Missing controls, counters or cleanup are inconclusive. Account separately
+for the external client and its subprocesses when evaluating the full
+command. Observing the client alone cannot establish that a detached job
+was measured or terminated.
 
 For the delegated-parent approach, the following command performs a
 read-only eligibility check:
@@ -160,27 +229,12 @@ does not provision storage or establish enforcement. Its
 [unit tests](../scripts/test_volume_preflight.py) use synthetic observations;
 no eligible dedicated volume was available for a positive WSL host test.
 
-An [experimental bounded supervisor](../scripts/geox_bounded.py) combines
-the volume check with a limited user service and mount namespace. It passes
-GeoX's own output path to the CLI so normal fresh-name publication remains
-in effect. The prototype requires a dedicated ext4 volume, matching trusted
-binaries, a non-piped host core-dump configuration and stable trusted host
-provisioning. It fails closed when these checks cannot be established.
-Its [synthetic unit tests](../scripts/test_geox_bounded.py) passed. A later
-[Ubuntu guest investigation](evidence/m4-guest-bounded-0031c65.md) exercised
-preview, durable publication, no-overwrite, storage exhaustion and
-cancellation on a disposable loop-backed volume under temporarily modified
-guest settings. A [targeted follow-up](evidence/m4-guest-bounded-followup-0031c65.md)
-covered one real CLI memory termination, one join and one interruption after
-publication. The default private installation now routes `geox run` and
-`geox preview` through this supervisor and refuses unavailable controls;
-the Cargo-built developer CLI and explicitly unbounded developer install
-do not. The installed entry point and its changes have not yet been verified
-on a dedicated volume. Its service uses fixed memory, swap, CPU-bandwidth,
-task and elapsed-time limits; the outer launcher, caller-side report
-redirection, service manager and backing-store overhead are outside that
-boundary. The limited guest checks do not establish production enforcement
-or satisfy the M4 requirement.
+The installed observer runs the volume checks under the service budget.
+It requires matching trusted binaries and a host core-dump configuration
+without a pipe or socket handler. The [supervisor tests](../scripts/test_geox_bounded.py)
+and [entry point tests](../scripts/test_geox_preview_entry.py) exercise
+synthetic cases offline. Successful execution and cleanup on a provisioned
+volume still require independent release-candidate verification.
 
 The owner requires verified whole-job limits for preview. Cgroup controls do
 not themselves supply a cumulative disk-space quota: the final design must

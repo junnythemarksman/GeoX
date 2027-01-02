@@ -16,11 +16,23 @@ Python 3.11 or newer, curl, tar, gzip, sed and GNU coreutils. Use Linux 6.3 or n
 with Landlock ABI 3, seccomp, procfs, cgroup v2 and a filesystem supporting
 `O_TMPFILE` for test output. See [worker requirements](worker-lockdown.md).
 The optional join check requires the system [GEOS runtime](../spec/spatial-join.md#runtime-and-verification).
-The bounded preview entry point also needs Python 3, Bubblewrap and a working
-user systemd service. Execution requires a separately provisioned, dedicated
-ext4 project filesystem with a device no larger than 1 GiB, and a non-piped
-host core-dump configuration. The source checkout's whole-job review records
-the experimental boundary and its unresolved tests.
+
+The provisional bounded entry point also requires the following
+for `run` and `preview`.
+
+- Use `/usr/bin/python3`, Bubblewrap with working unprivileged user namespaces
+  and a user systemd manager that supports `DelegateSubgroup=observer`.
+  The target is Ubuntu 24.04 with systemd 255. The manager must delegate
+  the cgroup v2 CPU, memory and PID controllers under the user's `app.slice`.
+  The observer needs writable subgroup controls and `cgroup.kill`, plus
+  readable peak and event counters.
+- Run from the project mount root in **the same mount namespace as the
+  user service**. A matching pathname or directory inode alone is insufficient.
+  Provision a dedicated, writable ext4 filesystem with an internal journal
+  on a device of at most 1 GiB. Keep the volume stable and exclusive, with
+  no nested or aliased mounts.
+- Use a host core-dump configuration without a pipe or socket handler.
+  The installer does not provision storage or change host settings.
 
 ```sh
 rustup show active-toolchain
@@ -59,16 +71,24 @@ entry point and is outside the proposed preview workflow. This is a
 trusted-local profile, not a hostile-user security boundary. The profile is
 still under review and is not an approved public release.
 
-The bounded profile uses a fixed 512 MiB service memory limit, zero swap,
-one-CPU bandwidth, 64 tasks and a 45-second service lifetime. Its project
-device must be at most 1 GiB. Source and output names must be relative to
-the project root and cannot contain `..`. The installed matching worker is
-used; `GEOX_WORKER` cannot select another worker for bounded execution.
-These are live-capacity and CPU-bandwidth limits, not cumulative I/O or CPU
-budgets.
-The bundled agent skill describes the internal CLI's worker selection and
-reporting contract; use this installation guide's bounded-entry differences
-when executing its examples through `bin/geox`.
+Each bounded job uses one service with two subgroups. The observer checks
+the project volume, starts the workload and validates the reply. The workload
+contains Bubblewrap, the internal CLI and its worker.
+
+| Scope | Memory maximum | Task maximum | Swap | CPU bandwidth |
+| --- | ---: | ---: | ---: | --- |
+| Parent service including both subgroups | 512 MiB | 64 | 0 | One CPU |
+| Workload within that parent | 448 MiB | 56 | 0 | One CPU |
+
+The workload counts toward the parent limits. The service runtime limit is
+45 seconds. CPU bandwidth limits the rate of consumption. The project device
+limit bounds live capacity. Neither sets a cumulative usage budget.
+
+Source and output names must be relative to the project root and cannot
+contain `..`. Bounded execution uses the installed worker and ignores
+`GEOX_WORKER`. The bundled agent skill describes the internal CLI's worker
+selection and reporting contract. Follow this installation guide when
+executing its examples through `bin/geox`.
 
 For compiler development only, the explicit `--developer-unbounded` option
 installs the previous unsupervised command layout. It is not the bounded
@@ -115,16 +135,21 @@ without requiring the source checkout.
 
 To run a bounded job, provision and verify the supported project volume,
 place the project at its mount root, and invoke `bin/geox` from that root.
-If the supervisor exits 125, execution or cleanup is unconfirmed; inspect
-the output destination before retrying because publication may have completed.
-On this failure the entry point reports on stderr and may emit no JSON object
-or only a partial report, even when `--json` was requested; discard partial
-reports. Report delivery has a five-second limit, so a slow or blocked reader
+If the supervisor exits 125, execution, cleanup or report delivery is
+unconfirmed. Discard any report and inspect the output destination before
+retrying because publication may have completed. The entry point attempts
+to warn on stderr. Even with `--json` the report can be missing or incomplete.
+Report delivery has a five-second limit, so a slow or blocked reader
 can cause this outcome after publication. The launcher refuses to start a
 bounded job if its alarm timer is already in use or blocked. Uninterruptible
-kernel waits may exceed the deadline. The outer launcher, service manager
-and any caller-side redirected report are outside the service's resource
-limits. The current implementation is not yet release-approved.
+kernel waits may exceed the deadline.
+
+The outer `bin/geox` client checks the installation, pins the project
+directory, submits the request and forwards the bounded reply after service
+removal. It runs **outside the 512 MiB service limit**, as do the systemd
+clients and manager. Caller-side report redirection, host logs and backing
+storage overhead also fall outside the service budget. Whole-job verification
+remains open and the public preview has not been approved.
 
 The installed `share/geox` directory contains `LICENSE`, `versions.json`, the Rust
 toolchain pin and Cargo lockfile, skill, contracts, schemas and synthetic

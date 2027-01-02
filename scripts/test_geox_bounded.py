@@ -5,12 +5,14 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import geox_bounded as job
+import volume_preflight
 
 TABLE = """1 0 0:1 / / ro - tmpfs none rw
 2 1 0:2 / /proc ro - proc none rw
@@ -18,8 +20,9 @@ TABLE = """1 0 0:1 / / ro - tmpfs none rw
 4 1 7:1 / /work rw,nodev,nosuid - ext4 /dev/loop1 rw
 5 1 0:6 /null /dev/null rw,nosuid - devtmpfs none rw
 """
-UNIT = "geox-bounded-test.service"
-GROUP = "/user.slice/" + UNIT
+TOKEN = "a" * 32
+UNIT = f"geox-bounded-{TOKEN}.service"
+GROUP = "/" + str(job.service_group(UNIT).relative_to(job.ROOT))
 PROPERTIES = f"Description=own\nControlGroup={GROUP}\n".encode()
 
 
@@ -83,16 +86,35 @@ class Bounded(unittest.TestCase):
             job.check_core()
 
     def test_controls_and_events(self):
-        files = {**job.CONTROLS, "cgroup.procs": str(job.os.getpid()),
-                 "cgroup": "0::" + GROUP, "memory.events": "oom 0\noom_kill 0",
-                 "cpu.stat": "usage_usec 123", "pids.events": "max 0", "memory.peak": "12"}
-        with patch.object(Path, "read_text", lambda path: files[path.name]), \
+        events = "max 0\noom 0\noom_kill 0\noom_group_kill 0"
+        parent = job.service_group(UNIT)
+        files = {Path("/proc/self/cgroup"): f"0::{GROUP}/workload\n",
+                 parent / "cgroup.controllers": "cpu memory pids", parent / "cgroup.procs": "",
+                 parent / "observer/cgroup.procs": str(os.getpid()),
+                 parent / "workload/cgroup.procs": str(os.getpid())}
+        for group, limits in [(parent, job.PARENT), (parent / "workload", job.WORKLOAD)]:
+            data = {**limits, "memory.events": events, "memory.events.local": events,
+                    "cpu.stat": "usage_usec 123", "pids.events": "max 0", "memory.peak": "12"}
+            files.update({group / key: value for key, value in data.items()})
+        with patch.object(Path, "read_text", lambda path: files[path]), \
                 patch.object(job.resource, "getrlimit", return_value=(0, 0)):
             self.assertEqual(job.verify_service(UNIT), GROUP)
+            with self.assertRaises(ValueError):
+                job.verify_service(UNIT, observer=True)
+            with patch.dict(files, {Path("/proc/self/cgroup"): f"0::{GROUP}/observer\n"}):
+                self.assertEqual(job.verify_service(UNIT, observer=True), GROUP)
+                with self.assertRaises(ValueError):
+                    job.verify_service(UNIT)
             for key, val in [("memory.max", "max"), ("cpu.max", "max 100000"),
                              ("pids.events", "max 1"), ("memory.events", "oom 0\noom_kill 1"),
-                             ("cpu.stat", ""), ("cgroup.procs", "0"), ("cgroup", "0::/../" + UNIT),
-                             ("cgroup", "0::/another.service"), ("memory.peak", "0")]:
+                             ("cpu.stat", ""), ("memory.peak", "0"), ("memory.oom.group", "2"),
+                             ("memory.events.local", events.replace("oom_group_kill 0", "oom_group_kill 1"))]:
+                for group in [parent, parent / "workload"]:
+                    with patch.dict(files, {group / key: val}), self.assertRaises(ValueError):
+                        job.verify_service(UNIT)
+            for key, val in [(parent / "cgroup.procs", "3"), (parent / "cgroup.controllers", "cpu"),
+                             (parent / "workload/cgroup.procs", "0"),
+                             (Path("/proc/self/cgroup"), f"0::/unrelated/{UNIT}/workload\n")]:
                 with patch.dict(files, {key: val}), self.assertRaises(ValueError):
                     job.verify_service(UNIT)
 
@@ -109,15 +131,41 @@ class Bounded(unittest.TestCase):
         self.assertEqual(job.unpack(raw, UNIT), (job.ROOT / GROUP[1:], 5, b"{}\n"))
         for data in [raw[:-1], raw + b"extra", raw.replace(b"5 ", b"8 "), b"", raw.replace(b"{}", b"\n}"),
                      raw.replace(b"json", b"text"), raw.replace(b"json", b"other"),
-                     raw.replace(b"/user.slice", b"//user.slice"), raw.replace(b"test", b"no"),
+                     raw.replace(b"/user.slice", b"//user.slice"), raw.replace(TOKEN.encode(), b"no"),
+                     raw.replace(b"app.slice", b"other.slice"), raw.replace(b"/user", b"/" + b"x" * 4096),
                      raw.replace(b"/user.slice", b"/user.slice/."), raw.replace(b"/user", b"/u\rser")]:
             with self.assertRaises(ValueError):
                 job.unpack(data, UNIT)
 
+    def observer_reply(self, frame, *, actual=None, volumes=None):
+        identity = [2, 3, 4, 5]
+        cmd = job.command(self.opts, UNIT, "own", identity, job.arguments(self.opts))
+        with patch.object(job.os, "fstat", return_value=SimpleNamespace(st_mode=job.stat.S_IFIFO)), \
+                patch.object(job, "directory_identity", return_value=actual or identity), \
+                patch.object(job, "check_core"), patch.object(job, "check_install"), \
+                patch.object(job, "verify_service", return_value=GROUP), \
+                patch.object(job.os, "open", return_value=999), patch.object(job.os, "close") as close, \
+                patch.object(volume_preflight, "inspect_volume", side_effect=volumes or [{}, {}]) as inspect, \
+                patch.object(job, "run_workload", return_value=frame) as workload, \
+                patch.object(job, "write_report") as output:
+            try:
+                job.observe(*cmd[cmd.index("--observer") + 1:])
+            except BaseException:
+                output.assert_not_called()
+                if actual is not None:
+                    inspect.assert_not_called()
+                    workload.assert_not_called()
+                raise
+        close.assert_called_once_with(999)
+        self.assertEqual(inspect.call_count, 2)
+        workload.assert_called_once()
+        output.assert_called_once()
+        return output.call_args.args[0]
+
     def service_reply(self, report, status=0):
         args = job.arguments(self.opts)
-        cmd = job.command(self.opts, UNIT, "own", {}, args)
-        self.assertEqual(cmd[-7:], [UNIT, "{}", self.opts.report_format, *args])
+        cmd = job.workload_command(self.opts, UNIT, {}, args)
+        self.assertEqual(cmd[-6:], [UNIT, "{}", *args])
         raw = json.dumps(report).encode() + b"\n"
         with patch.object(job, "capture", return_value=(status, raw)) as cli, \
                 patch.object(job.os, "fstat", return_value=SimpleNamespace(st_mode=job.stat.S_IFIFO)), \
@@ -125,16 +173,16 @@ class Bounded(unittest.TestCase):
                 patch.object(job, "verify_service", return_value=GROUP), \
                 patch.object(job, "write_report") as output:
             try:
-                job.inside(*cmd[-7:])
+                job.inside(*cmd[-6:])
             except BaseException:
                 output.assert_not_called()
                 raise
         cli.assert_called_once_with(["/tools/geox", *args, "--json"], 40, job.LIMIT)
         output.assert_called_once()
-        frame = output.call_args.args[0]
+        frame = self.observer_reply(output.call_args.args[0])
         # The management process should only forward bytes after checking
         # framing and teardown. It must never deserialize the reply.
-        with patch.object(job.secrets, "token_hex", side_effect=["test", "marker"]), \
+        with patch.object(job.secrets, "token_hex", side_effect=[TOKEN, "marker"]), \
                 patch.object(job, "capture", return_value=(0, frame)), \
                 patch.object(job, "confirm_removed") as removed, \
                 patch.object(json, "loads", side_effect=AssertionError):
@@ -180,6 +228,127 @@ class Bounded(unittest.TestCase):
         with patch.object(job, "LIMIT", 512), self.assertRaises(ValueError):
             self.service_reply(dict(schema_version=1, ok=True, diagnostics=[],
                                     counts=counts, run=dict(counts=counts)))
+
+    def test_observer_rejects_changed_mount_namespace_or_identity_before_work(self):
+        for index in range(4):
+            changed = [2, 3, 4, 5]
+            changed[index] += 10
+            with self.subTest(index=index), self.assertRaises(ValueError):
+                self.observer_reply(b"", actual=changed)
+
+    def test_observer_rejects_missing_volume_and_bad_frames(self):
+        valid = json.dumps(dict(schema_version=1, ok=True, diagnostics=[], counts={},
+                                run=dict(counts={}))).encode() + b"\n"
+        frame = GROUP.encode() + f"\n0 json {len(valid)}\n".encode() + valid
+        for raw in (frame[:-1], frame + b"more", frame.replace(b"0 json", b"1 json"),
+                    frame.replace(b"json", b"text"), frame.replace(b"true", b"null"),
+                    GROUP.encode() + b"\n0 json 3\n{}\n"):
+            with self.subTest(raw=raw), self.assertRaises(ValueError):
+                self.observer_reply(raw)
+        for volumes in [[OSError("missing")], [{}, OSError("lost")], [{}, dict(device="other")]]:
+            with self.subTest(volumes=volumes), self.assertRaises((OSError, ValueError)):
+                self.observer_reply(frame, volumes=volumes)
+
+    def test_workload_retained_and_checked_on_failure(self):
+        # A real private temporary directory models the cgroup tree. Only
+        # the virtual controller files and process execution are simulated.
+        events = dict(max=0, oom=0, oom_kill=0, oom_group_kill=0)
+        fresh = dict(peak=0, cpu=0, pids=0, memory=events, local=events)
+        success = dict(fresh, peak=100, cpu=20)
+        parent_stats = dict(success, peak=123, cpu=25)
+        for issue in ("none", "late_exit", "survivor", "timeout", "failed", "oom", "pids",
+                      "zero_cpu", "lost_peak"):
+            with self.subTest(issue=issue), tempfile.TemporaryDirectory() as directory:
+                parent = Path(directory)
+                (parent / "observer").mkdir()
+                leaf = parent / "workload"
+                final = success.copy()
+                if issue == "oom":
+                    final["local"] = dict(events, oom_group_kill=1)
+                if issue == "pids":
+                    final["pids"] = 1
+                if issue == "zero_cpu":
+                    final["cpu"] = 0
+                if issue == "lost_peak":
+                    final["peak"] = 0
+                samples = iter([fresh, final, parent_stats])
+                files = {parent / "cgroup.subtree_control": "", leaf / "cgroup.procs": ""}
+
+                def write(path, value):
+                    files[path] = value.replace("+", "")
+
+                def sample(group):
+                    self.assertTrue(leaf.exists())
+                    return next(samples)
+
+                delayed = issue in ("late_exit", "survivor", "timeout", "failed")
+                polls = [dict(populated=0), dict(populated=int(delayed)), dict(populated=0)]
+                clock = [0, 0.26, 0.27] if issue == "survivor" else [0, 0.01]
+                with patch.object(job, "service_group", return_value=parent), \
+                        patch.object(job, "verify_service"), \
+                        patch.object(job.time, "monotonic", side_effect=clock), \
+                        patch.object(job.time, "sleep") as sleep, \
+                        patch.object(Path, "read_text", lambda p: files[p]), \
+                        patch.object(Path, "write_text", write), \
+                        patch.object(job, "sample", side_effect=sample) as reads, \
+                        patch.object(job, "counters", side_effect=polls), \
+                        patch.object(job.os, "open", return_value=91) as opened, \
+                        patch.object(job.os, "write", return_value=1) as kill, \
+                        patch.object(job.os, "close") as closed, \
+                        patch.object(job, "capture", return_value=(0, b"reply")) as capture:
+                    files.update({parent / key: value for key, value in job.PARENT.items()})
+                    if issue == "timeout":
+                        capture.side_effect = TimeoutError()
+                    if issue == "failed":
+                        capture.return_value = (1, b"")
+                    if issue in ("none", "late_exit"):
+                        self.assertEqual(job.run_workload(UNIT, ["fake"]), b"reply")
+                    else:
+                        with self.assertRaises((TimeoutError, ValueError)):
+                            job.run_workload(UNIT, ["fake"])
+                    opened.assert_called_once_with(leaf / "cgroup.kill", os.O_WRONLY | os.O_NOFOLLOW)
+                    closed.assert_called_once_with(91)
+                    self.assertEqual([c.args[0] for c in reads.call_args_list], [leaf, leaf, parent])
+                    if issue in ("survivor", "timeout", "failed"):
+                        kill.assert_called_once_with(91, b"1")
+                    else:
+                        kill.assert_not_called()
+                    if issue == "late_exit":
+                        sleep.assert_called_once()
+                    else:
+                        sleep.assert_not_called()
+                    self.assertFalse(leaf.exists())
+
+    def test_only_a_fresh_delegation_is_usable(self):
+        with tempfile.TemporaryDirectory() as directory:
+            parent = Path(directory)
+            (parent / "observer").mkdir()
+            (parent / "workload").mkdir()
+            (parent / "cgroup.subtree_control").write_text("")
+            with patch.object(job, "service_group", return_value=parent), \
+                    patch.object(job, "verify_service"), patch.object(job, "capture") as capture, \
+                    self.assertRaises(ValueError):
+                job.run_workload(UNIT, ["fake"])
+            capture.assert_not_called()
+            self.assertTrue((parent / "workload").is_dir())
+            self.assertEqual((parent / "cgroup.subtree_control").read_text(), "")
+
+    def test_leaf_cleanup_deadline_and_missing_population(self):
+        for values in ({}, {"populated": 1}, {"populated": 2}):
+            with self.subTest(values=values), patch.object(job, "counters", return_value=values), \
+                    patch.object(job.os, "write", return_value=1) as kill, \
+                    patch.object(job.time, "monotonic", side_effect=[0, 2]), self.assertRaises(ValueError):
+                job.drain_leaf(Path("/fake"), 91)
+            self.assertEqual(kill.call_count, int(values.get("populated") == 1))
+
+    def test_leaf_grace_still_demands_empty_membership_and_termination_evidence(self):
+        for data, procs in [([1, 1, 0], "123\n"), ([1, 1, None], "")]:
+            with self.subTest(data=data), \
+                    patch.object(job, "counters", side_effect=[dict(populated=v) for v in data]), \
+                    patch.object(job.os, "write") as kill, patch.object(Path, "read_text", return_value=procs), \
+                    patch.object(job.time, "sleep"), self.assertRaises(ValueError):
+                job.drain_leaf(Path("/fake"), 91, completed=True)
+            kill.assert_not_called()
 
     def test_cli_report_envelope(self):
         counts = dict(output=1)
@@ -230,7 +399,7 @@ class Bounded(unittest.TestCase):
 
     def test_stop_without_valid_group_is_unconfirmed(self):
         for props in [b"Description=own\n", PROPERTIES + b"ControlGroup=/other\n",
-                      PROPERTIES.replace(b"test", b"other"), PROPERTIES.replace(b"user.slice", b"..")]:
+                      PROPERTIES.replace(TOKEN.encode(), b"other"), PROPERTIES.replace(b"user.slice", b"..")]:
             with self.subTest(props=props), \
                     patch.object(job, "capture", side_effect=[(0, props), (0, b"")]) as capture, \
                     patch.object(job, "confirm_removed") as confirm, self.assertRaises(ValueError):
@@ -242,7 +411,7 @@ class Bounded(unittest.TestCase):
         for stop_status, stat_error in [(1, None), (0, None), (0, FileNotFoundError), (0, PermissionError)]:
             props = PROPERTIES.replace(b"own", b"GeoX bounded marker")
             with self.subTest(stop=stop_status, stat=stat_error), \
-                    patch.object(job.secrets, "token_hex", side_effect=["test", "marker"]), \
+                    patch.object(job.secrets, "token_hex", side_effect=[TOKEN, "marker"]), \
                     patch.object(job, "capture", side_effect=[TimeoutError, (0, props), (stop_status, b"")]), \
                     patch.object(Path, "stat", side_effect=stat_error), patch.object(job.time, "sleep"), \
                     patch.object(job, "command"), patch.object(job, "warn") as warning, \
@@ -252,13 +421,25 @@ class Bounded(unittest.TestCase):
 
     def test_cleanup_after_fault_no_fallback(self):
         for fault in [TimeoutError(), KeyboardInterrupt(), (1, b""), (0, b"partial")]:
-            with patch.object(job.secrets, "token_hex", side_effect=["test", "marker"]), \
+            with patch.object(job.secrets, "token_hex", side_effect=[TOKEN, "marker"]), \
                     patch.object(job, "capture", side_effect=[fault]) as capture, \
                     patch.object(job, "stop") as stop, \
                     self.assertRaises((TimeoutError, KeyboardInterrupt, ValueError)):
                 job.supervise(self.opts, {}, job.arguments(self.opts))
             self.assertEqual(capture.call_count, 1)
             stop.assert_called_once_with(UNIT, "GeoX bounded marker")
+
+    def test_collected_failed_service_is_confirmed_without_misleading_warning(self):
+        with patch.object(job.secrets, "token_hex", side_effect=[TOKEN, "marker"]), \
+                patch.object(job, "capture", return_value=(1, b"")) as capture, \
+                patch.object(job, "stop", side_effect=ValueError("unloaded")) as stop, \
+                patch.object(job, "confirm_removed") as removed, patch.object(job, "warn") as warning, \
+                self.assertRaises(ValueError):
+            job.supervise(self.opts, {}, job.arguments(self.opts))
+        capture.assert_called_once()
+        stop.assert_called_once_with(UNIT, "GeoX bounded marker")
+        removed.assert_called_once_with(job.service_group(UNIT))
+        warning.assert_not_called()
 
     def test_job_must_be_removed(self):
         with patch.object(Path, "stat"), patch.object(job.time, "sleep"), \
@@ -377,7 +558,7 @@ sys.exit(result)
                     patch.object(job, "check_core"), patch.object(job, "workspace"), \
                     patch.object(job, "verify_service", return_value=GROUP), \
                     patch.object(job, "capture") as cli, self.assertRaises(ValueError):
-                job.inside(UNIT, "{}", "json", *job.arguments(self.opts))
+                job.inside(UNIT, "{}", *job.arguments(self.opts))
             cli.assert_not_called()
 
     def test_arguments_and_namespace(self):
@@ -386,9 +567,17 @@ sys.exit(result)
                 self.opts.mode, self.opts.output, self.opts.limit = mode, None, 1
             args = job.arguments(self.opts)
             cmd = job.command(self.opts, UNIT, "own", {}, args)
-            self.assertEqual(cmd[cmd.index("/work") - 2],
+            work = job.workload_command(self.opts, UNIT, {}, args)
+            self.assertEqual(work[work.index("/work") - 2],
                              "--bind" if mode == "run" else "--ro-bind")
-            self.assertEqual(cmd.count("/dev/null"), 2)
+            self.assertEqual(work.count("/dev/null"), 2)
+            self.assertEqual(work[5], job.service_group(UNIT) / "workload")
+            self.assertNotIn("/usr/bin/systemd-run", work)
+            self.assertIn("Delegate=cpu memory pids", cmd)
+            self.assertIn("DelegateSubgroup=observer", cmd)
+            self.assertIn("OOMPolicy=continue", cmd)
+            self.assertIn("RuntimeMaxSec=45s", cmd)
+            self.assertIn("MemoryMax=512M", cmd)
             self.assertIn("LimitCORE=0", cmd)
             self.assertIn("KillMode=control-group", cmd)
             self.assertIn("--expand-environment=no", cmd)

@@ -3,24 +3,30 @@
 Run with --live on a disposable host with spare memory. Deliberately triggers
 one limited service OOM and terminates synthetic processes. No GeoX binaries,
 project data, storage quotas or production launcher are exercised.
+The memory test uses busctl to create a fresh user slice to retain kernel
+counters after its only service disappears. It requires memory.events
+propagation, the oom_group_kill counter and a retained slice until cleanup.
 """
 
 import argparse
 import json
 import os
 from pathlib import Path
+import re
 import secrets
 import select
 import signal
 import subprocess
 import sys
 import time
+from typing import NamedTuple
 
 ROOT = Path("/sys/fs/cgroup")
 CASES = ("cpu", "memory", "timeout", "stop")
 LIMITS = {"memory.max": str(96 << 20), "memory.swap.max": "0",
           "memory.oom.group": "1", "cpu.max": "20000 100000", "pids.max": "8"}
 CONTROL = ["/usr/bin/systemctl", "--user", "--no-ask-password"]
+OOM_EVENTS = ("max", "oom", "oom_kill", "oom_group_kill")
 
 
 def require(condition, reason):
@@ -82,10 +88,11 @@ def stop(unit, marker):
     subprocess.run([*CONTROL, "stop", unit], capture_output=True, check=True, timeout=5)
 
 
-def command(case, unit, marker):
+def command(case, unit, marker, slice_name=None):
     runtime = 3 if case == "timeout" else 12
     return [
         "/usr/bin/systemd-run", "--user", "--wait", "--pipe", "--collect", "--expand-environment=no",
+        *(["--slice=" + slice_name] if slice_name else []),
         "--service-type=exec", "--unit=" + unit, "--description=" + marker,
         "-p", "MemoryMax=96M", "-p", "MemorySwapMax=0", "-p", "OOMPolicy=kill",
         "-p", "TasksMax=8", "-p", "CPUQuota=20%", "-p", "CPUQuotaPeriodSec=100ms",
@@ -122,24 +129,96 @@ def throttle(before, after):
     return delta
 
 
-def observe_memory(group, stream):
-    # The cgroup can disappear immediately after the kill. Missing evidence
-    # fails the probe even if systemd observed an OOM victim in this unit.
-    with (group / "memory.events.local").open() as events:
-        watcher = select.poll()
-        watcher.register(events, select.POLLPRI)
-        before = counters(events.read())
-        stream.write(b"G")
-        deadline = time.monotonic() + 6
-        while time.monotonic() < deadline:
-            if not watcher.poll(1000):
-                continue
-            events.seek(0)
-            after = counters(events.read())
-            delta = {k: after[k] - before[k] for k in ("max", "oom", "oom_kill")}
-            if min(delta.values()) > 0:
-                return delta
-    raise RuntimeError("missing local OOM evidence")
+def check_mount(records):
+    matches = [fields for fields in map(str.split, records.splitlines()) if fields[4:5] == [str(ROOT)]]
+    require(len(matches) == 1, "missing or stacked cgroup mount")
+    fields = matches[0]
+    require(len(fields) >= 10 and fields[3] == "/" and fields[-4:-2] == ["-", "cgroup2"]
+            and "memory_localevents" not in fields[5].split(",") + fields[-1].split(","),
+            "hierarchical memory events required")
+
+
+class Slice(NamedTuple):
+    name: str
+    marker: str
+    group: Path
+    invocation: str
+    device: int
+    inode: int
+
+
+def inspect_slice(name, marker):
+    require(re.fullmatch(r"geoxoom[0-9a-f]{32}\.slice", name), "unexpected slice name")
+    fields = "ControlGroup,Description,Id,Transient,ActiveState,InvocationID,StopWhenUnneeded"
+    result = subprocess.run([*CONTROL, "show", "--property=" + fields, name],
+                            capture_output=True, text=True, check=True, timeout=3)
+    lines = result.stdout.splitlines()
+    props = dict(line.split("=", 1) for line in lines)
+    require(len(lines) == len(props) and set(props) == set(fields.split(",")), "invalid slice properties")
+    path = Path(props["ControlGroup"])
+    require(path.anchor == "/" and ".." not in path.parts and path.name == name
+            and props["Id"] == name and props["Description"] == marker and props["Transient"] == "yes"
+            and props["ActiveState"] == "active" and props["StopWhenUnneeded"] == "no"
+            and re.fullmatch(r"[0-9a-f]{32}", props["InvocationID"]),
+            "unconfirmed temporary slice")
+    group = ROOT / path.relative_to("/")
+    info = group.stat()
+    return Slice(name, marker, group, props["InvocationID"], info.st_dev, info.st_ino)
+
+
+def create_slice(name):
+    # StartTransientUnit rejects existing units. Implicit creation through
+    # systemd-run --slice alone could reuse someone else's empty slice.
+    marker = "GeoX memory probe " + secrets.token_hex(16)
+    subprocess.run([
+        "/usr/bin/busctl", "--user", "call", "org.freedesktop.systemd1", "/org/freedesktop/systemd1",
+        "org.freedesktop.systemd1.Manager", "StartTransientUnit", "ssa(sv)a(sa(sv))", name, "fail",
+        "2", "Description", "s", marker, "MemoryAccounting", "b", "true", "0",
+    ], capture_output=True, check=True, timeout=3)
+    return inspect_slice(name, marker)
+
+
+def require_empty(group):
+    require(counters((group / "cgroup.events").read_text()).get("populated") == 0
+            and not any(entry.is_dir() for entry in group.iterdir()), "slice is not empty")
+
+
+def stop_slice(owned):
+    # A systemd stop on a populated slice would also stop its dependents.
+    require(inspect_slice(owned.name, owned.marker) == owned, "slice replaced")
+    require_empty(owned.group)
+    subprocess.run([*CONTROL, "stop", owned.name], capture_output=True, check=True, timeout=5)
+    confirm_removed(owned.group)
+
+
+def slice_events(group):
+    local = counters((group / "memory.events.local").read_text())
+    total = counters((group / "memory.events").read_text())
+    require(all(local.get(k) == 0 and k in total for k in OOM_EVENTS),
+            "missing counters or local slice pressure")
+    return {k: total[k] for k in OOM_EVENTS}
+
+
+def start_memory(group, owned):
+    require(inspect_slice(owned.name, owned.marker) == owned, "slice replaced")
+    parent = owned.group
+    require(parent == group.parent and {p for p in parent.iterdir() if p.is_dir()} == {group}
+            and not any(p.is_dir() for p in group.iterdir()), "unexpected slice membership")
+    require((parent / "memory.max").read_text().strip() == "max"
+            and (parent / "memory.oom.group").read_text().strip() == "0", "unexpected slice limit")
+    require(not any(slice_events(parent).values()) and not any(slice_events(group).values()),
+            "nonzero initial memory events")
+    return parent.stat()
+
+
+def finish_memory(parent, identity):
+    # The service's files may already give ENODEV. The kernel increments
+    # hierarchical counters directly on the parent at each event.
+    require(os.path.samestat(parent.stat(), identity), "slice replaced")
+    require_empty(parent)
+    delta = slice_events(parent)
+    require(min(delta.values()) > 0, "missing hierarchical group OOM evidence")
+    return delta
 
 
 def confirm_removed(group):
@@ -153,11 +232,35 @@ def confirm_removed(group):
 
 
 def launch(case):
-    unit = f"geox-enforcement-{secrets.token_hex(16)}.service"
+    token = secrets.token_hex(16)
+    unit = f"geox-enforcement-{token}.service"
     marker = "GeoX enforcement " + secrets.token_hex(16)
+    if case != "memory":
+        return launch_service(case, unit, marker)
+    check_mount(Path("/proc/self/mountinfo").read_text())
+    name = f"geoxoom{token}.slice"
+    owned = None
+    try:
+        owned = create_slice(name)
+        require_empty(owned.group)
+        report = launch_service(case, unit, marker, owned)
+    except BaseException:
+        if owned is None:
+            print(f"Could not confirm ownership of {name}", file=sys.stderr)
+            raise
+        try:
+            stop_slice(owned)
+        except (RuntimeError, OSError, subprocess.SubprocessError, KeyError, ValueError):
+            print(f"Could not confirm removal of {name}", file=sys.stderr)
+        raise
+    stop_slice(owned)
+    return dict(report, slice_removed=True)
+
+
+def launch_service(case, unit, marker, owned=None):
     report = dict(case=case, controls=LIMITS)
     started = time.monotonic()
-    with subprocess.Popen(command(case, unit, marker), stdin=subprocess.PIPE,
+    with subprocess.Popen(command(case, unit, marker, owned.name if owned else None), stdin=subprocess.PIPE,
                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0,
                           env=dict(os.environ, LC_ALL="C", SYSTEMD_COLORS="0")) as client:
         try:
@@ -166,10 +269,10 @@ def launch(case):
             require(group_of(child, unit) == group, "child escaped service")
             verify(group, {parent, child})
             if case == "memory":
-                report["memory_events_local"] = observe_memory(group, client.stdin)
-            else:
+                identity = start_memory(group, owned)
+            elif case == "cpu":
                 before = counters((group / "cpu.stat").read_text())
-                client.stdin.write(b"G")
+            client.stdin.write(b"G")
             if case == "cpu":
                 require(line(client.stdout) == [b"done"], "missing CPU probe")
                 report["cpu"] = throttle(before, counters((group / "cpu.stat").read_text()))
@@ -184,6 +287,8 @@ def launch(case):
                 require(3 <= elapsed <= 8, "unexpected timeout duration")
             report["elapsed_seconds"] = round(elapsed, 3)
             confirm_removed(group)
+            if case == "memory":
+                report["memory_events_slice"] = finish_memory(group.parent, identity)
             return dict(report, cgroup_removed=True)
         except BaseException:
             # The local client can exit while its service remains active.
@@ -204,18 +309,23 @@ def interrupted(_signal, _frame):
     raise InterruptedError
 
 
-if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
+def parse_args(argv):
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     modes = parser.add_mutually_exclusive_group(required=True)
     modes.add_argument("--live", action="store_true")
     modes.add_argument("--inside", nargs=2, help=argparse.SUPPRESS)
-    args = parser.parse_args()
+    return parser.parse_args(argv)
+
+
+if __name__ == "__main__":
+    args = parse_args(sys.argv[1:])
     if args.inside:
         job, name = args.inside
         require(job in CASES and name.startswith("geox-enforcement-"), "unknown service")
         workload(job, name)
     else:
         signal.signal(signal.SIGTERM, interrupted)
+        signal.signal(signal.SIGHUP, interrupted)
         for job in CASES:
             try:
                 print(json.dumps(launch(job), sort_keys=True), flush=True)

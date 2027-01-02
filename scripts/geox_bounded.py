@@ -378,7 +378,7 @@ def unpack(raw, unit, report_format="json"):
     return group, int(match[1]), data
 
 
-def drain_leaf(leaf, kill_fd):
+def drain_leaf(leaf, kill_fd, *, completed=False):
     # The only descriptor used to kill descendants identifies the exclusive
     # leaf we created. A surviving member invalidates even a complete reply.
     def populated():
@@ -387,6 +387,14 @@ def drain_leaf(leaf, kill_fd):
         return value
 
     survivors = populated()
+    if survivors and completed:
+        # Pipe EOF and waitpid can precede the kernel's last cgroup exit
+        # update. Retain the leaf and its limits during a short grace period.
+        # Never delay forced cleanup after a failed capture.
+        deadline = time.monotonic() + 0.25
+        while survivors and time.monotonic() < deadline:
+            time.sleep(0.005)
+            survivors = populated()
     if survivors:
         require(os.write(kill_fd, b"1") == 1)
         deadline = time.monotonic() + 1
@@ -416,11 +424,13 @@ def run_workload(unit, invocation):
         require(counters(leaf / "cgroup.events").get("populated") == 0)
         kill_fd = os.open(leaf / "cgroup.kill", os.O_WRONLY | os.O_NOFOLLOW)
         try:
+            completed = False
             try:
                 status, raw = capture(invocation, 42, LIMIT + 4096)
                 require(status == 0)
+                completed = True
             finally:
-                survivors = drain_leaf(leaf, kill_fd)
+                survivors = drain_leaf(leaf, kill_fd, completed=completed)
                 # Retain the leaf through the final read, including on OOM or
                 # timeout. The parent alone cannot establish a leaf group kill.
                 final, aggregate = sample(leaf), sample(parent)
@@ -503,7 +513,12 @@ def supervise(options, expected, args):
         try:
             stop(unit, marker)
         except (ValueError, RuntimeError, OSError, subprocess.SubprocessError):
-            warn("Service shutdown unconfirmed for " + unit)
+            # --collect may already have unloaded a failed transient unit.
+            # Independently require disappearance from its known hierarchy.
+            try:
+                confirm_removed(service_group(unit))
+            except (ValueError, RuntimeError, OSError):
+                warn("Service shutdown unconfirmed for " + unit)
         raise
 
 
