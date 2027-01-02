@@ -19,6 +19,14 @@ available; fresh Ubuntu 24.04 x86-64 installation evidence is accepted for
 the [tested revision](docs/m4-clean-host.md#installation-reassessment).
 The eventual release candidate still needs its own evidence review.
 
+The default private installer now prepares a bounded preview entry point:
+its `run` and `preview` commands require the resource supervisor and fail
+closed if its prerequisites are unavailable. The Cargo-built developer CLI
+and explicitly unbounded developer installation do not use that supervisor.
+The outer launcher, service manager and caller-side report redirection are
+outside its service limits. The bounded entry point still requires release
+review and verification on a supported project volume.
+
 The bundled agent skill is experimental. Treat generated GeoX programs as
 drafts: review their assumptions, data bindings and requested access, run
 `geox check`, inspect `geox plan`, and validate results against independent
@@ -141,7 +149,13 @@ Add `--json` for machine-readable output.
 | `geox docs search <query>`, `geox docs show <name>` | Search offline builtin documentation or inspect a signature and examples. See the [JSON schema](spec/schemas/docs-v1.json). |
 | `geox agent skill` | Prints the [version-matched guide](skills/geox/SKILL.md) bundled with the compiler. |
 
-Only `preview` and `run` need `geox-worker`. GeoX looks beside the CLI binary or uses the absolute path in `GEOX_WORKER`. On Linux, Ctrl+C cancels execution subject to the [publication and cleanup rules](spec/run.md#cancellation).
+Only `preview` and `run` need `geox-worker`. The developer CLI looks beside
+its binary or uses the absolute path in `GEOX_WORKER`. The bounded installed
+entry point uses its matching private worker and does not honor that override.
+On Linux, Ctrl+C requests cancellation subject to the
+[publication and cleanup rules](spec/run.md#cancellation). The bounded entry
+point can instead return status 125 if completion or cleanup is unconfirmed;
+inspect the destination before retrying.
 
 ### Execution limits
 

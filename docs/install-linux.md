@@ -16,6 +16,11 @@ Python 3.11 or newer, curl, tar, gzip, sed and GNU coreutils. Use Linux 6.3 or n
 with Landlock ABI 3, seccomp, procfs, cgroup v2 and a filesystem supporting
 `O_TMPFILE` for test output. See [worker requirements](worker-lockdown.md).
 The optional join check requires the system [GEOS runtime](../spec/spatial-join.md#runtime-and-verification).
+The bounded preview entry point also needs Python 3, Bubblewrap and a working
+user systemd service. Execution requires a separately provisioned, dedicated
+ext4 project filesystem with a device no larger than 1 GiB, and a non-piped
+host core-dump configuration. The source checkout's whole-job review records
+the experimental boundary and its unresolved tests.
 
 ```sh
 rustup show active-toolchain
@@ -45,6 +50,30 @@ prefix="$HOME/geox-preview"
 python3 scripts/install-linux.py --with-geos "$prefix"
 ```
 
+The default private installation puts the proposed bounded preview entry point at
+`bin/geox`. Its `run` and `preview` commands require the bounded supervisor;
+unavailable controls fail closed without an unbounded retry. Other commands
+use the installed compiler directly. The matching internal CLI and worker
+are under `libexec/geox`; invoking that CLI directly bypasses the bounded
+entry point and is outside the proposed preview workflow. This is a
+trusted-local profile, not a hostile-user security boundary. The profile is
+still under review and is not an approved public release.
+
+The bounded profile uses a fixed 512 MiB service memory limit, zero swap,
+one-CPU bandwidth, 64 tasks and a 45-second service lifetime. Its project
+device must be at most 1 GiB. Source and output names must be relative to
+the project root and cannot contain `..`. The installed matching worker is
+used; `GEOX_WORKER` cannot select another worker for bounded execution.
+These are live-capacity and CPU-bandwidth limits, not cumulative I/O or CPU
+budgets.
+The bundled agent skill describes the internal CLI's worker selection and
+reporting contract; use this installation guide's bounded-entry differences
+when executing its examples through `bin/geox`.
+
+For compiler development only, the explicit `--developer-unbounded` option
+installs the previous unsupervised command layout. It is not the bounded
+preview and must not be used to claim whole-job resource limits.
+
 Omit `--with-geos` to test only the core profile. Polygon inputs and spatial
 joins still require GEOS. The installer copies DuckDB 2.0.1 into `lib`,
 verifies its pinned SHA-256 and builds both programs with Cargo's locked,
@@ -56,14 +85,17 @@ before trying a fresh path.
 
 ## Check the installed toolchain
 
-The installer launches the CLI with a temporary home and a minimal environment.
+The installer launches the internal CLI with a temporary home and a minimal environment.
 It compares the bundled skill with the installed Markdown and checks that
 the guide names the CLI's compiler, language, diagnostics and IR versions.
 It searches and displays the offline H3 reference, checks formatting,
 and requires `GX-RUN-002` with the installed DuckDB copy temporarily absent.
 It then runs the first-run CSV and Parquet acceptance suite, including preview,
 execution, plan hashes, pinned versions and rejection cases. The optional
-GEOS check joins two synthetic events to a projected polygon.
+GEOS check joins two synthetic events to a projected polygon. The default
+installation also checks that its public entry point refuses `run` and
+`preview` on an unverified project directory. These checks do not verify a
+successful bounded run on a dedicated volume.
 
 From the same shell, check the installation and repeat the fixture test
 without requiring the source checkout.
@@ -76,9 +108,20 @@ without requiring the source checkout.
   sha256sum --check --quiet SHA256SUMS
   bin/geox --version --json
   bin/geox docs show h3
-  python3 -I share/geox/fixtures/first-run/acceptance.py "$prefix/bin/geox"
+  # Component verification only: this internal CLI is not bounded.
+  python3 -I share/geox/fixtures/first-run/acceptance.py "$prefix/libexec/geox/geox"
 )
 ```
+
+To run a bounded job, provision and verify the supported project volume,
+place the project at its mount root, and invoke `bin/geox` from that root.
+If the supervisor exits 125, execution or cleanup is unconfirmed; inspect
+the output destination before retrying because publication may have completed.
+On this failure the entry point reports on stderr and may emit no JSON object
+or only a partial report, even when `--json` was requested; discard partial
+reports. The outer launcher, service manager
+and any caller-side redirected report are outside the service's resource
+limits. The current implementation is not yet release-approved.
 
 The installed `share/geox` directory contains `LICENSE`, `versions.json`, the Rust
 toolchain pin and Cargo lockfile, skill, contracts, schemas and synthetic

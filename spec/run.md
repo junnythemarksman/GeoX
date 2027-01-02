@@ -2,6 +2,13 @@
 
 `geox run main.geox --output out/result.json --json` writes the records to a new output file and prints one [diagnostics report](schemas/diagnostics-v1.json) on stdout. A successful report includes `counts` and `run`. The latter is the [version 4 run manifest](schemas/run-v4.json); the [version 3](schemas/run-v3.json), [version 2](schemas/run-v2.json) and [version 1](schemas/run-v1.json) schemas describe earlier reports. Save the report to keep the manifest. GeoX creates no second file. The output name must be absent: an existing file or symbolic link is never replaced.
 
+The default installed bounded entry point adds a supervisor around the
+internal CLI. If supervision or reporting is interrupted or cannot be
+verified, it exits 125 and may emit no JSON or a partial report. Discard
+partial reports and inspect the destination before retrying: the output may
+already have been published. The internal CLI's report and cancellation
+rules below apply when the supervisor returns the completed CLI result.
+
 On Linux, every result format is staged with owner-only permissions (creation
 mode `0600`, previously `0666`). The umask or directory ACL can restrict
 access further. Use a private directory and review permissions before sharing.

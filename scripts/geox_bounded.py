@@ -7,7 +7,8 @@ preview main.geox --limit 1  (or run main.geox --output out/result.json).
 Requires a stable dedicated ext4 device with internal journal, trusted host,
 user systemd, bwrap, scripts, project and matching binaries. Capacity bounds
 live space and CPUQuota limits bandwidth. Caller redirection, system logs,
-management clients and backing-store overhead are outside the job. JSON only.
+management clients and backing-store overhead are outside the job. This
+script returns JSON. Installed callers can request text inside the service.
 Exit 125 means the supervisor could not confirm completion. A complete file
 can survive a failure after linking. Never assume a failed run can be retried.
 No crash durability or hostile multi-user guarantee. Needs live validation.
@@ -39,14 +40,25 @@ def require(ok):
         raise ValueError("bounded job check failed")
 
 
+def warn(message):
+    # stderr may share a closed or full pipe with stdout. Never let a
+    # secondary reporting error mask the incomplete status.
+    try:
+        if select.select([], [2], [], 0)[1]:
+            os.write(2, (message + "\n").encode())
+    except OSError:
+        pass
+
+
 def check_core():
     pattern = Path("/proc/sys/kernel/core_pattern").read_bytes().strip()
     require(pattern and not pattern.startswith((b"|", b"@")))
 
 
 def group_path(name, unit):
-    require(name.startswith("/") and not name.startswith("//") and "\n" not in name
-            and ".." not in Path(name).parts and Path(name).name == unit)
+    path = Path(name)
+    require(path.anchor == "/" and str(path) == name and ".." not in path.parts
+            and not re.search(r"[\x00\r\n]", name) and path.name == unit)
     return ROOT / name[1:]
 
 
@@ -145,27 +157,89 @@ def capture(command, seconds, limit):
             raise
 
 
-def inside(unit, identity, *args):
+def check_report(mode, code, raw):
+    # Parse the CLI envelope under the service limits. Reject ambiguous JSON
+    # and result fields on failure before forwarding any bytes to the caller.
+    def unique(pairs):
+        fields = dict(pairs)
+        require(len(fields) == len(pairs))
+        return fields
+
+    def invalid_constant(_value):
+        raise ValueError("non-finite JSON constant")
+
+    require(0 <= code <= 6 and raw.endswith(b"\n") and raw.count(b"\n") == 1)
+    report = json.loads(raw.decode(), object_pairs_hook=unique, parse_constant=invalid_constant)
+    require(isinstance(report, dict) and report.get("ok") is (code == 0)
+            and type(report.get("schema_version")) is int and report["schema_version"] == 1)
+    diagnostics = report.get("diagnostics")
+    require(isinstance(diagnostics, list) and all(
+        isinstance(item, dict) and item.get("severity") in ("warning", "error") for item in diagnostics))
+    require(any(item["severity"] == "error" for item in diagnostics) == (code != 0))
+    results = {"preview", "run", "rows", "counts"}.intersection(report)
+    if code:
+        require(not results)
+    else:
+        require(results == ({"run", "counts"} if mode == "run" else {"preview"}))
+        require(isinstance(report.get(mode), dict) and isinstance(report[mode].get("counts"), dict))
+        if mode == "run":
+            require(json.dumps(report["counts"], sort_keys=True) ==
+                    json.dumps(report["run"]["counts"], sort_keys=True))
+        else:
+            require(isinstance(report["preview"].get("rows"), list))
+    return report
+
+
+def text_report(args, report):
+    """Render the validated CLI report before it leaves the service."""
+    if not report["ok"]:
+        lines = []
+        for item in report["diagnostics"]:
+            lines.append(f"{item['severity']}[{item['code']}]: {item['message']}")
+            if span := item.get("span"):
+                lines.append(f"  at {span['file']}, bytes {span['start']}..{span['end']}")
+            if hint := item.get("hint"):
+                lines.append(f"  hint: {hint}")
+        return "\n".join(lines) + "\n"
+    mode, source, _, value = args
+    if mode == "preview":
+        preview = report["preview"]
+        label = "Partial" if preview["partial"] else "Complete"
+        order = "sorted" if preview["ordered"] else "order unspecified"
+        rows = json.dumps(preview["rows"], ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+        return (f"{label} preview, showing {preview['returned']} of {preview['counts']['output']} "
+                f"output rows ({order}).\nFirst rows after full validation. No file written.\n{rows}\n")
+    counts = report["counts"]
+    return (f"The result of `{source}` is in `{value}`.\n"
+            f"input rows: {counts['input']}\nfiltered: {counts['filtered']}\n"
+            f"invalid: {counts['invalid']}\nprocessed: {counts['processed']}\n"
+            f"groups: {counts['groups']}\noutput rows: {counts['output']}\n")
+
+
+def inside(unit, identity, report_format, *args):
+    require(report_format in ("json", "text") and len(args) == 4
+            and (args[0], args[2]) in (("run", "--output"), ("preview", "--limit")))
     require(stat.S_ISFIFO(os.fstat(1).st_mode))
     check_core()
     expected = json.loads(identity)
     workspace(expected, args[0])
     group = verify_service(unit)
     code, raw = capture(["/tools/geox", *args, "--json"], 40, LIMIT)
-    require(0 <= code <= 6 and raw.endswith(b"\n") and raw.count(b"\n") == 1)
-    report = json.loads(raw)
-    require(isinstance(report, dict) and report.get("ok") is (code == 0))
-    require(code != 0 or isinstance(report.get(args[0]), dict))
+    report = check_report(args[0], code, raw)
+    if report_format == "text":
+        raw = text_report(args, report).encode()
+    require(0 < len(raw) <= LIMIT)
     require(verify_service(unit) == group)
     workspace(expected, args[0])
-    header = f"{group}\n{code} {len(raw)}\n".encode()
-    sys.stdout.buffer.write(header + raw)
+    header = f"{group}\n{code} {report_format} {len(raw)}\n".encode()
+    write_report(header + raw)
 
 
 def command(options, unit, marker, expected, args):
     script = Path(__file__).resolve()
     cli = options.geox
     library = options.libduckdb
+    require(getattr(options, "report_format", None) in ("json", "text"))
     bind = "--bind" if args[0] == "run" else "--ro-bind"
     return [
         "/usr/bin/systemd-run", "--user", "--service-type=exec", "--wait", "--pipe",
@@ -183,7 +257,8 @@ def command(options, unit, marker, expected, args):
         "--proc", "/proc", "--remount-ro", "/proc",
         "--dev-bind", "/dev/null", "/dev/null",
         bind, options.project, "/work", "--remount-ro", "/", "--chdir", "/work",
-        "--", "/usr/bin/python3", "-I", "-B", "/bounded.py", unit, json.dumps(expected), *args,
+        "--", "/usr/bin/python3", "-I", "-B", "/bounded.py", unit, json.dumps(expected),
+        options.report_format, *args,
     ]
 
 
@@ -200,18 +275,30 @@ def confirm_removed(group):
 
 
 def stop(unit, marker):
-    code, raw = capture([*CONTROL, "show", "--property=Description", "--value", unit], 3, 1024)
-    require(code == 0 and raw == marker.encode() + b"\n")
+    # Read the group while the transient unit is still loaded. A successful
+    # stop alone cannot establish that the cgroup was removed.
+    code, raw = capture([*CONTROL, "show", "--property=Description,ControlGroup", unit], 3, 8192)
+    lines = raw.split(b"\n")
+    descriptions = [line for line in lines if line.startswith(b"Description=")]
+    require(code == 0 and lines[-1] == b"" and descriptions == [b"Description=" + marker.encode()])
+    # Still stop our own unit if systemd cannot report its cgroup yet, but
+    # leave shutdown unconfirmed in that case.
     code, _ = capture([*CONTROL, "stop", unit], 6, 1024)
     require(code == 0)
+    groups = [line.removeprefix(b"ControlGroup=") for line in lines
+              if line.startswith(b"ControlGroup=")]
+    require(len(groups) == 1)
+    confirm_removed(group_path(groups[0].decode(), unit))
 
 
-def unpack(raw, unit):
+def unpack(raw, unit, report_format="json"):
     name, header, data = raw.split(b"\n", 2)
     group = group_path(name.decode(), unit)
-    require(re.fullmatch(rb"[0-6] [1-9][0-9]{0,7}", header))
-    require(int(header[2:]) == len(data) <= LIMIT and data.endswith(b"\n"))
-    return group, int(header[:1]), data
+    match = re.fullmatch(rb"([0-6]) (json|text) ([1-9][0-9]{0,7})", header)
+    require(match and match[2].decode() == report_format)
+    require(int(match[3]) == len(data) <= LIMIT and data.endswith(b"\n"))
+    require(report_format == "text" or data.count(b"\n") == 1)
+    return group, int(match[1]), data
 
 
 def supervise(options, expected, args):
@@ -221,14 +308,14 @@ def supervise(options, expected, args):
     try:
         status, raw = capture(invocation, 55, LIMIT + 4096)
         require(status == 0)
-        group, code, data = unpack(raw, unit)
+        group, code, data = unpack(raw, unit, options.report_format)
         confirm_removed(group)
         return code, data
     except BaseException:
         try:
             stop(unit, marker)
-        except (ValueError, OSError, subprocess.SubprocessError):
-            print("Service shutdown unconfirmed for", unit, file=sys.stderr)
+        except (ValueError, RuntimeError, OSError, subprocess.SubprocessError):
+            warn("Service shutdown unconfirmed for " + unit)
         raise
 
 
@@ -267,8 +354,19 @@ def interrupted(_signum, _frame):
     raise InterruptedError
 
 
+def write_report(data, fd=1):
+    # A buffered write can be retried during interpreter shutdown after an
+    # interruption or EPIPE, blocking again or changing exit 125 to 120.
+    pending = memoryview(data)
+    while pending:
+        written = os.write(fd, pending)
+        require(written > 0)
+        pending = pending[written:]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.set_defaults(report_format="json")
     for name in ("project", "geox", "libduckdb"):
         parser.add_argument("--" + name, required=True, type=Path)
     parser.add_argument("--max-bytes", required=True, type=int)
@@ -281,11 +379,10 @@ def main():
     signal.signal(signal.SIGHUP, interrupted)
     try:
         code, data = launch(options)
-        sys.stdout.buffer.write(data)
-        sys.stdout.buffer.flush()
+        write_report(data)
         return code
     except (KeyboardInterrupt, ValueError, RuntimeError, OSError, subprocess.SubprocessError):
-        print("Bounded job unavailable or incomplete. Check for a committed file.", file=sys.stderr)
+        warn("Bounded job unavailable or incomplete. Check for a committed file.")
         return 125
 
 

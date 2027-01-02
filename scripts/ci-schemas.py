@@ -10,8 +10,9 @@ import tempfile
 from jsonschema import Draft202012Validator
 
 
-def main(prefix):
+def main(prefix, cli=None):
     share = prefix / "share/geox"
+    cli = cli or prefix / "bin/geox"
     validators = {}
     for path in (share / "spec/schemas").glob("*.json"):
         schema = json.loads(path.read_bytes())
@@ -20,7 +21,7 @@ def main(prefix):
 
     def report(*args, status=0):
         process = subprocess.run(
-            [prefix / "bin/geox", *args, "--json"], cwd=project,
+            [cli, *args, "--json"], cwd=project,
             stdout=subprocess.PIPE, timeout=30,
         )
         if process.returncode != status:
@@ -44,8 +45,9 @@ def main(prefix):
         validators["preview-v2"].validate(preview["preview"])
         run = report("run", "main.geox", "--output", "out/result.json")
         validators["run-v4"].validate(run["run"])
-    print("Installed GeoX report schemas passed.")
+    print("Installed GeoX report schemas passed for", cli)
 
 
 if __name__ == "__main__":
-    main(Path(sys.argv[1]).resolve(strict=True))
+    main(Path(sys.argv[1]).resolve(strict=True),
+         Path(sys.argv[2]).resolve(strict=True) if len(sys.argv) > 2 else None)

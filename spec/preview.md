@@ -17,7 +17,11 @@ The worker executes the same query as [a run](run.md). It retains the first outp
 The limit controls display only. GeoX copies the input to a sealed snapshot, hashes it and may scan the snapshot several times. The file size at open is capped at 64 MiB and the worker exchange at 30 seconds, or less when the [manifest policy](manifest.md#policy) requests smaller values. File size does not measure cumulative reads or decompressed data. The engine memory limit is 1 GiB. The worker reply and the encoded array of records each have a separate 4 MiB ceiling. The CLI report adds metadata around that array. The Linux worker sandbox and its limits are described in [worker isolation](../docs/worker-lockdown.md).
 
 On Linux the same [cancellation rules](run.md#cancellation) apply to both commands.
-Canceling a preview during execution returns `GX-RUN-007` and no rows.
+The installed bounded entry point can instead return status 125 with no or a
+partial report when supervision or reporting is unconfirmed; discard any
+partial report in that case.
+When the internal CLI returns a canceled result, it reports `GX-RUN-007`
+and no rows.
 
 ## Reading a preview
 

@@ -25,7 +25,7 @@ FIXTURES = """
 """.split()
 
 
-def build(prefix, library):
+def build(prefix, library, bounded=True):
     if not library.is_file():
         raise RuntimeError(f"expected a regular DuckDB library file at {library}")
     lib = prefix / "lib"
@@ -49,9 +49,19 @@ def build(prefix, library):
              "-p", "geox", "-p", "geox-worker"],
             cwd=ROOT, env=env, check=True,
         )
-        (prefix / "bin").mkdir()
+        binary_dir = prefix / "libexec/geox" if bounded else prefix / "bin"
+        binary_dir.mkdir(parents=True)
         for name in ("geox", "geox-worker"):
-            shutil.copy(Path(target) / TARGET / "release" / name, prefix / "bin" / name)
+            shutil.copy(Path(target) / TARGET / "release" / name, binary_dir / name)
+    if bounded:
+        # The supported entry point always supervises execution commands.
+        # The engine remains private to this trusted-local installation.
+        for name in ("geox_preview_entry.py", "geox_bounded.py", "volume_preflight.py"):
+            shutil.copyfile(ROOT / "scripts" / name, binary_dir / name)
+        entry = binary_dir / "geox_preview_entry.py"
+        entry.chmod(0o755)
+        (prefix / "bin").mkdir()
+        (prefix / "bin/geox").symlink_to("../libexec/geox/geox_preview_entry.py")
 
 
 def install_reference(share):
@@ -82,16 +92,18 @@ def verify_skill(share, versions, skill):
         raise RuntimeError("installed skill does not match the CLI")
 
 
-def smoke(prefix, share, with_geos):
+def smoke(prefix, share, with_geos, bounded=True):
     with tempfile.TemporaryDirectory(prefix="geox-smoke-") as tmp:
         home = Path(tmp)
         env = {"PATH": f"{prefix}/bin:/usr/bin:/bin", "HOME": tmp, "TMPDIR": tmp, "LANG": "C.UTF-8"}
         project = home / "example"
         shutil.copytree(share / "fixtures/first-run", project)
 
+        engine = prefix / ("libexec/geox/geox" if bounded else "bin/geox")
+
         def geox(*args, status=0):
             result = subprocess.run(
-                ["geox", *args, "--json"], cwd=project, env=env, timeout=30,
+                [engine, *args, "--json"], cwd=project, env=env, timeout=30,
                 text=True, stdout=subprocess.PIPE,
             )
             if result.returncode != status:
@@ -118,7 +130,7 @@ def smoke(prefix, share, with_geos):
             hidden.rename(lib)
 
         subprocess.run(
-            [sys.executable, "-I", project / "acceptance.py", prefix / "bin/geox"],
+            [sys.executable, "-I", project / "acceptance.py", engine],
             cwd=home, env=env, check=True,
         )
         if with_geos:
@@ -133,6 +145,30 @@ def smoke(prefix, share, with_geos):
             preview = geox("preview", "join.geox", "--limit", "1")["preview"]
             if preview["rows"] != [{"zone": "NE", "events": 2}]:
                 raise RuntimeError(f"unexpected GEOS join result: {preview}")
+        if bounded:
+            entry = prefix / "bin/geox"
+            subprocess.run(
+                ["/usr/bin/python3", "-I", "-B", "-c",
+                 "import sys; sys.path.insert(0, sys.argv[1]); "
+                 "import geox_preview_entry, geox_bounded, volume_preflight",
+                 prefix / "libexec/geox"],
+                cwd=project, env=env, timeout=30, check=True,
+            )
+            result = subprocess.run([entry, "--version", "--json"], cwd=project,
+                                    env=env, timeout=30, capture_output=True)
+            if result.returncode != 0 or json.loads(result.stdout)["versions"] != versions:
+                raise RuntimeError("bounded entry point does not match the installed engine")
+            # A normal temporary directory has no verified dedicated volume.
+            # Never accept an unbounded fallback during installation.
+            (project / "out").mkdir(exist_ok=True)
+            for command in (["preview", "main.geox", "--limit", "1", "--json"],
+                            ["run", "main.geox", "--output", "out/bounded.json", "--json"]):
+                result = subprocess.run([entry, *command], cwd=project, env=env,
+                                        timeout=30, capture_output=True)
+                expected = b"Bounded job unavailable or incomplete. Check for a committed file.\n"
+                if (result.returncode != 125 or result.stdout or result.stderr != expected
+                        or (project / "out/bounded.json").exists()):
+                    raise RuntimeError("bounded entry point failed to refuse unverified setup")
         (share / "versions.json").write_text(json.dumps(versions, indent=2) + "\n")
 
 
@@ -147,9 +183,11 @@ def checksums(prefix):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("prefix", type=Path, help="new absolute directory under a trusted parent")
     parser.add_argument("--with-geos", action="store_true", help="also require the GEOS join smoke test")
+    parser.add_argument("--developer-unbounded", action="store_true",
+                        help="install the unsupervised developer CLI, not the bounded preview")
     args = parser.parse_args()
     if (platform.system(), platform.machine()) != ("Linux", "x86_64"):
         parser.error("only Linux x86-64 is supported")
@@ -165,12 +203,16 @@ def main():
     prefix = args.prefix.parent.resolve(strict=True) / args.prefix.name
     if any(c in str(prefix) for c in ":$\r\n"):
         parser.error("prefix contains a loader or build directive character")
+    if (not args.developer_unbounded and len(prefix.parts) > 1
+            and prefix.parts[1] in {"work", "tools", "proc", "sys", "dev", "bounded.py"}):
+        parser.error("prefix conflicts with the bounded execution namespace")
     prefix.mkdir(mode=0o700)
     try:
         share = prefix / "share/geox"
-        build(prefix, cache / "libduckdb.so")
+        bounded = not args.developer_unbounded
+        build(prefix, cache / "libduckdb.so", bounded)
         install_reference(share)
-        smoke(prefix, share, args.with_geos)
+        smoke(prefix, share, args.with_geos, bounded)
         checksums(prefix)
     except BaseException:
         shutil.rmtree(prefix)

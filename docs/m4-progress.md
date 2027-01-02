@@ -83,7 +83,24 @@ defines the M4 gate.
   outputs, including the exact 64 MiB publication boundary. Sampled RSS
   and PSS do not establish whole-job resource bounds. The later
   [whole-job review](m4-whole-job-resources.md) records the control boundaries,
-  a repeat of the 14 cases and the unresolved aggregate-enforcement decision.
+  a repeat of the 14 cases and the remaining aggregate-enforcement work.
+- The [Ubuntu guest resource investigation](evidence/m4-guest-bounded-0031c65.md)
+  exercised the experimental supervisor on a disposable loop-backed ext4
+  volume at `0031c65`, including publication, storage exhaustion and
+  cancellation. Some guest protections were temporarily changed; raw ad hoc
+  test reports were not retained as a complete replayable bundle. The tests
+  do not close the resource gate or verify the final candidate.
+- A [guest follow-up](evidence/m4-guest-bounded-followup-0031c65.md) recorded
+  local OOM counters for a real CLI process, a bounded join and one
+  interruption after publication. The memory test used a different OOM
+  policy from the experimental supervisor; production enforcement remains
+  unverified.
+- The default private installer now routes its public `run` and `preview`
+  entry point through the bounded supervisor, with no unbounded fallback.
+  An explicitly requested developer installation retains the previous raw
+  CLI. Internal engine tests and entry-point refusal checks do not establish
+  successful bounded execution on a release candidate. The outer launcher
+  and service manager remain outside the service limits.
 - A [runtime comparison](../benchmarks/compare_geospatial.md) and a
   [programming-mistake experiment](../evals/agents/programming.md) document
   their baselines and limits. The evaluation corpus now covers valid

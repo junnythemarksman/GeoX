@@ -158,7 +158,7 @@ The preflight is advisory and assumes trusted, stable provisioning with an
 internal journal and no concurrent external writers or mount changes. It
 does not provision storage or establish enforcement. Its
 [unit tests](../scripts/test_volume_preflight.py) use synthetic observations;
-no eligible dedicated volume was available for a positive host test.
+no eligible dedicated volume was available for a positive WSL host test.
 
 An [experimental bounded supervisor](../scripts/geox_bounded.py) combines
 the volume check with a limited user service and mount namespace. It passes
@@ -166,13 +166,21 @@ GeoX's own output path to the CLI so normal fresh-name publication remains
 in effect. The prototype requires a dedicated ext4 volume, matching trusted
 binaries, a non-piped host core-dump configuration and stable trusted host
 provisioning. It fails closed when these checks cannot be established.
-Only its [synthetic unit tests](../scripts/test_geox_bounded.py) have run;
-this host's piped crash handler and lack of a suitable dedicated volume
-prevent a real end-to-end run. Normal `geox run` and `geox preview` do not
-invoke this supervisor. Its service uses fixed memory, swap, CPU-bandwidth,
-task and elapsed-time limits; caller-side report redirection, the service
-manager and backing-store overhead are outside that boundary. The prototype
-does not establish durable-volume enforcement or satisfy the M4 requirement.
+Its [synthetic unit tests](../scripts/test_geox_bounded.py) passed. A later
+[Ubuntu guest investigation](evidence/m4-guest-bounded-0031c65.md) exercised
+preview, durable publication, no-overwrite, storage exhaustion and
+cancellation on a disposable loop-backed volume under temporarily modified
+guest settings. A [targeted follow-up](evidence/m4-guest-bounded-followup-0031c65.md)
+covered one real CLI memory termination, one join and one interruption after
+publication. The default private installation now routes `geox run` and
+`geox preview` through this supervisor and refuses unavailable controls;
+the Cargo-built developer CLI and explicitly unbounded developer install
+do not. The installed entry point and its changes have not yet been verified
+on a dedicated volume. Its service uses fixed memory, swap, CPU-bandwidth,
+task and elapsed-time limits; the outer launcher, caller-side report
+redirection, service manager and backing-store overhead are outside that
+boundary. The limited guest checks do not establish production enforcement
+or satisfy the M4 requirement.
 
 The owner requires verified whole-job limits for preview. Cgroup controls do
 not themselves supply a cumulative disk-space quota: the final design must

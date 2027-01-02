@@ -18,7 +18,7 @@ trap 'rm -rf "$work"' EXIT
 mkdir "$work/source" "$work/install"
 # Use working copies of build inputs, including new modules. Avoid local fixture outputs.
 cp -a --parents -t "$work/source" Cargo.toml Cargo.lock LICENSE rust-toolchain.toml \
-    worker/{Cargo.toml,build.rs,src} src scripts/{install-linux.py,setup-duckdb.sh} \
+    worker/{Cargo.toml,build.rs,src} src scripts/{install-linux.py,setup-duckdb.sh,geox_preview_entry.py,geox_bounded.py,volume_preflight.py} \
     skills/geox/SKILL.md spec docs/{install-linux,numerical-area,worker-lockdown}.md \
     fixtures/mobility-utc/main.geox
 git ls-files -z fixtures/first-run | xargs -0 cp -a --parents -t "$work/source"
@@ -74,10 +74,11 @@ for file in /usr/bin/{dash,sha256sum,python3.12} /usr/lib/python3.12 \
     runtime+=(--ro-bind "$file" "$file")
 done
 "${base[@]}" "${runtime[@]}" --ro-bind "$work/install" /install \
+    --symlink python3.12 /usr/bin/python3 \
     --setenv PATH /install/geox/bin:/usr/bin --chdir /install/geox dash -ec '
         sha256sum --check --quiet SHA256SUMS
         geox --version --json
         geox docs show h3
-        python3.12 -I share/geox/fixtures/first-run/acceptance.py /install/geox/bin/geox
+        python3.12 -I share/geox/fixtures/first-run/acceptance.py /install/geox/libexec/geox/geox
     '
-echo "Isolated installation and core runtime passed"
+echo "Isolated installation and internal core runtime passed; bounded execution needs separate verification"

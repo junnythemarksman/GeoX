@@ -46,6 +46,7 @@ if [[ $1 == test ]]; then
     python3 scripts/test_whole_job.py
     python3 scripts/test_whole_job_enforcement.py
     python3 scripts/test_geox_bounded.py
+    python3 scripts/test_geox_preview_entry.py
     python3 -m unittest discover -s evals/agents
     python3 -m unittest discover -s spikes/worker-isolation
     python3 -m unittest discover -s fixtures/spatial-alpha
@@ -64,8 +65,9 @@ else
     python3 -c 'import pyarrow; assert pyarrow.__version__ == "23.0.0", "expected PyArrow 23.0.0"'
     # The installer also runs the bundled first-run suite under a temporary HOME.
     python3 scripts/install-linux.py --with-geos "$work/installed"
-    cli="$work/installed/bin/geox"
-    python3 scripts/ci-schemas.py "$work/installed"
+    # The internal engine tests below do not establish bounded-entry execution.
+    cli="$work/installed/libexec/geox/geox"
+    python3 scripts/ci-schemas.py "$work/installed" "$cli"
     python3 fixtures/mobility-utc/verify.py
     python3 fixtures/mobility-utc/acceptance.py "$cli"
     python3 scripts/test-real-utc.py "$cli" --parquet
