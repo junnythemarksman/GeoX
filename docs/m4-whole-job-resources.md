@@ -177,6 +177,12 @@ used a 256 MiB loop-backed ext4 volume and modified user-namespace and
 crash-handler settings. These observations predate the delegated service
 at `0a028cf` and establish no outcome for that revision.
 
+The [delegated-service follow-up at `96e1370`](evidence/m4-delegated-followup-96e1370.md)
+records a corrected concurrency race, installed-entry checks and controlled
+guest cancellation and worker timeout. Synthetic group-OOM evidence remains
+separate from an actual GeoX group-OOM observation, and the external client
+remains outside the service limit.
+
 ## Remaining release work
 
 Before claiming aggregate containment, independently test each job in a fresh,
