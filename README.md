@@ -1,5 +1,9 @@
 # Locyx
 
+**Locyx** is a coined name inspired by **location**, with an **“yx”** ending
+that evokes spatial coordinates. It reflects the project's focus on working
+with places and spatial data.
+
 Locyx is an experimental declarative language for spatial analysis. People and AI agents can write a pipeline, check it against a declared schema and inspect its typed plan before reading the data. The current CLI runs local CSV and Parquet workflows through DuckDB, including point construction, H3 indexing and hierarchy, event counts and explicit Web Mercator point transforms.
 
 Spatial code can run successfully and still answer the wrong question. Locyx makes choices about coordinate order, missing values and grouping explicit. The example below shows how two GPS events at the same location contribute to a single H3 cell.
