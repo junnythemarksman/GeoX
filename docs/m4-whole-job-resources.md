@@ -183,9 +183,14 @@ at `0a028cf` and establish no outcome for that revision.
 
 The [delegated-service follow-up at `96e1370`](evidence/m4-delegated-followup-96e1370.md)
 records a corrected concurrency race, installed-entry checks and controlled
-guest cancellation and worker timeout. Synthetic group-OOM evidence remains
-separate from an actual GeoX group-OOM observation, and the external client
-remains outside the service limit.
+guest cancellation and worker timeout. Its synthetic group-OOM evidence was
+separate from an actual GeoX group-OOM observation, and at that revision the
+external client remained outside the service limit.
+
+The later [installed trusted-entry review at `691adc2`](evidence/m4-installed-trusted-691adc2.md)
+records a real CLI group OOM, full-volume refusal and additional guest checks.
+Its test fixture exhausted memory during source parsing, not during worker or
+DuckDB execution. The external manager and relay remain outside the service.
 
 ## Remaining release work
 

@@ -19,7 +19,10 @@ defines the M4 gate.
 - The later [opt-in trusted launcher at `36c2bea`](evidence/m4-trusted-launcher-36c2bea.md)
   exercised the client, observer and workload under one service on the guest,
   including a real CLI group OOM and a full-volume case. The default-entry
-  integration is newer and requires its own live verification.
+  integration was separately exercised in the [installed-entry review at
+  `691adc2`](evidence/m4-installed-trusted-691adc2.md), including concurrency,
+  CLI group OOM, cancellation, worker timeout and full-volume checks. These
+  records do not constitute a final release approval.
 - Both offline Linux CI jobs passed on a prepared host from the exact
   `13acc01` source export, before the current resource and rights changes.
   The [review record](evidence/m4-review-13acc01.md) includes the optional
