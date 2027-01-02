@@ -7,6 +7,10 @@ defines the M4 gate.
 
 ## Work in progress
 
+- Both offline Linux CI jobs passed on a prepared host from the exact
+  `13acc01` source export, before the current resource and rights changes.
+  The [review record](evidence/m4-review-13acc01.md) includes the optional
+  evaluator rerun and limitations. This is not the final release candidate.
 - The [local review checks](evidence/m4-review-056e98c.md) passed both
   Linux CI jobs at immutable commit `056e98c6c6c62d781529a624f9f3f011bc8c937c`.
   The separate model pilot and rights review remain limited as described
@@ -77,7 +81,9 @@ defines the M4 gate.
 - The [compressed-input and preview limit checks](m4-adversarial-review.md#compressed-input-and-preview-limits)
   exercise real workers with small Parquet inputs that expand to larger
   outputs, including the exact 64 MiB publication boundary. Sampled RSS
-  and PSS do not establish whole-job resource bounds.
+  and PSS do not establish whole-job resource bounds. The later
+  [whole-job review](m4-whole-job-resources.md) records the control boundaries,
+  a repeat of the 14 cases and the unresolved aggregate-enforcement decision.
 - A [runtime comparison](../benchmarks/compare_geospatial.md) and a
   [programming-mistake experiment](../evals/agents/programming.md) document
   their baselines and limits. The evaluation corpus now covers valid
@@ -110,8 +116,9 @@ defines the M4 gate.
   trust boundaries. Further [denial, privacy and resource checks](m4-adversarial-review.md)
   removed error text from worker failure replies and fixed failure to handle
   thread creation errors.
-  Whole-job resource testing and the responsible owners' release decisions
-  remain open.
+  The owner requires verified whole-job memory, CPU and disk limits before
+  preview. Aggregate enforcement and release-candidate verification remain
+  open; see the [whole-job review](m4-whole-job-resources.md).
 - The [rights and history review](m4-rights-review.md) documents the local
   dependency inventory, a history scan and outstanding owner decisions. It
   does not establish license clearance or availability of the project name.

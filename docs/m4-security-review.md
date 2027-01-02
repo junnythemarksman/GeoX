@@ -35,7 +35,8 @@ release revision and platform remains outstanding.
   visible, permit mixed-time copies during concurrent edits and do not bound
   whole-job resource use. Use stable authorized inputs, including both sides
   of a join. Hostile tenants and arbitrary untrusted binary files are outside
-  the supported profile.
+  the supported profile. The [whole-job resource review](m4-whole-job-resources.md)
+  describes the available controls and the remaining aggregate limits.
 
 ## Handling location data
 

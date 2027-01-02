@@ -44,6 +44,47 @@ class RssSampling(unittest.TestCase):
                                            sampled_rss_sum_kib=7 * runner["PAGE_KIB"],
                                            pss_samples=0, pss_with_child=0, sampled_pss_sum_kib=None))
 
+    def test_peak_sums_can_occur_on_opposite_sides_of_worker_exit(self):
+        self.children.write_text("2\n")
+        parent = self.proc / "1"
+        child = self.proc / "2"
+        child.mkdir()
+        (parent / "statm").write_text("8 2\n")
+        (child / "statm").write_text("8 6\n")
+        (parent / "smaps_rollup").write_text("Pss: 3 kB\n")
+        (child / "smaps_rollup").write_text("Pss: 4 kB\n")
+        self.observe()
+
+        # The CLI grows after reaping the worker. Only PSS reaches a new peak.
+        self.children.write_text("")
+        (parent / "statm").write_text("8 5\n")
+        (parent / "smaps_rollup").write_text("Pss: 12 kB\n")
+        self.observe()
+        (parent / "statm").write_text("8 1\n")
+        (parent / "smaps_rollup").write_text("Pss: 2 kB\n")
+        self.observe()
+        self.assertEqual(self.sample, dict(rss_samples=3, with_child=1,
+                                           sampled_rss_sum_kib=8 * runner["PAGE_KIB"],
+                                           pss_samples=3, pss_with_child=1, sampled_pss_sum_kib=12))
+
+    def test_missing_parent_rollup_does_not_count_child_pss_or_lose_rss_peak(self):
+        self.children.write_text("2\n")
+        child = self.proc / "2"
+        child.mkdir()
+        (child / "statm").write_text("8 6\n")
+        (child / "smaps_rollup").write_text("Pss: 16 kB\n")
+        self.observe()
+        self.assertIsNone(self.sample["sampled_pss_sum_kib"])
+
+        (self.proc / "1/statm").write_text("8 1\n")
+        (self.proc / "1/smaps_rollup").write_text("Pss: 2 kB\n")
+        (child / "statm").write_text("8 3\n")
+        (child / "smaps_rollup").write_text("Pss: 6 kB\n")
+        self.observe()
+        self.assertEqual(self.sample, dict(rss_samples=2, with_child=2,
+                                           sampled_rss_sum_kib=6 * runner["PAGE_KIB"],
+                                           pss_samples=1, pss_with_child=1, sampled_pss_sum_kib=8))
+
     def test_rollups_require_all_processes_and_keep_rss_independent(self):
         self.children.write_text("2\n")
         (self.proc / "1/smaps_rollup").write_text("Pss:  0 kB\n")
@@ -80,9 +121,12 @@ class RssSampling(unittest.TestCase):
                 self.assertEqual(self.sample, runner["rss_counters"]())
 
     def test_invalid_process_list_skips_observation(self):
-        (self.proc / "2").mkdir()
-        (self.proc / "2/statm").write_text("8 4\n")
-        for content in ["1", "2 2", "2/", "2 ."]:
+        # Every listed path resolves to a readable statm, so missing files
+        # cannot mask a failure to reject an invalid process list.
+        for name in [".", "0", "02", "2", "+2"]:
+            (self.proc / name).mkdir(exist_ok=True)
+            (self.proc / name / "statm").write_text("8 4\n")
+        for content in ["1", "2 2", "2/", "2 .", "2 +2", "0", "02"]:
             with self.subTest(content=content):
                 self.children.write_text(content)
                 self.observe()

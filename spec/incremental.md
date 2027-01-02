@@ -1,7 +1,7 @@
 # Incremental checks and affected tests
 
-The accepted M4 preview boundary and its release-verification requirements
-are recorded in the [parity scope decision](../docs/m4-incremental-parity.md).
+The M4 preview accepts the bounded editing-loop scope described here. Full
+release verification remains necessary; affected tests do not replace it.
 
 ## Static checks
 

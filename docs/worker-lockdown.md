@@ -58,7 +58,7 @@ multi-user boundary. At least these gaps remain before making that claim.
 |---|---|---|
 | Files | The parent pins an input inode and output directory. The worker seals a bounded anonymous input copy; DuckDB and the hash read that copy. Publication requires an unoccupied name. | A concurrent writer can change the same inode while it is copied, yielding a mixed-time snapshot even if ordinary metadata checks do not detect it. A directory moved after its final check retains its pinned identity. Source and manifest reads and the formatter are not covered by the worker sandbox. |
 | Network | Seccomp denies socket operations in the worker, and the launcher clears the environment and extra descriptors. | Broader threat-model and independent platform review are still needed; the parent CLI itself is not network-sandboxed. |
-| Resources | The parent limits worker time and reply bytes. The worker has a 4 GiB address-space cap and a 256 MiB input-copy ceiling, while DuckDB has a 1 GiB setting. | These are not whole-job RSS, CPU or cgroup limits. Test peak allocation and platform behavior before treating them as such. |
+| Resources | The parent limits worker time and reply bytes. The worker has a 4 GiB address-space cap and a 256 MiB input-copy ceiling, while DuckDB has a 1 GiB setting. | These are not whole-job RSS, CPU, disk or cgroup limits. The worker deadline does not bound the complete command. |
 
 The [namespace probe](../spikes/worker-isolation/README.md) remains a separate
 experiment. It is not the launcher's production sandbox.

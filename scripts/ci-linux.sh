@@ -41,6 +41,11 @@ if [[ $1 == test ]]; then
     cli="$CARGO_TARGET_DIR/debug/geox"
     python3 scripts/test_install_linux.py
     python3 scripts/test_resource_sampling.py
+    python3 scripts/test_cgroup_preflight.py
+    python3 scripts/test_volume_preflight.py
+    python3 scripts/test_whole_job.py
+    python3 scripts/test_whole_job_enforcement.py
+    python3 scripts/test_geox_bounded.py
     python3 -m unittest discover -s evals/agents
     python3 -m unittest discover -s spikes/worker-isolation
     python3 -m unittest discover -s fixtures/spatial-alpha

@@ -16,11 +16,17 @@ the owner chose to keep GeoX for the public preview. The existing uses and
 namespace questions below still require review and a clearance decision
 before release; the owner's preference does not establish naming rights.
 
+On 2027-01-02 the project owner confirmed that they had verified the
+necessary ownership or permissions to publish the project's code,
+documentation, examples and contributions, including any employer-owned
+work. This is an owner attestation, not an independent chain-of-title audit
+or a substitute for the separate third-party notice and naming reviews below.
+
 ## Decisions still needed
 
 | Owner | Evidence and action before publication |
 | --- | --- |
-| Project owner and counsel | The owner selected Apache-2.0; both [CLI](../Cargo.toml) and [worker](../worker/Cargo.toml) record it and still disable publishing. One distinct author email and zero `Signed-off-by` trailers in the earlier local history establish no chain of title. Confirm authorship, employer and contributor permissions, imports and generated material across code, specs, docs, skills and examples. Review notices and contribution terms. |
+| Project owner and counsel | The owner selected Apache-2.0; both [CLI](../Cargo.toml) and [worker](../worker/Cargo.toml) record it and still disable publishing. The owner has attested to verified publication permissions as described above. Git metadata does not independently establish chain of title. Review imports, generated material, notices and contribution terms for the intended distribution. |
 | Naming owner | The [roadmap](../GeoX_ROADMAP.md) flags an independent identity at `geox.dev`; the limited search below found additional overlapping uses. Check relevant jurisdictions, domains, GitHub organization and repository, target registries including crates.io, both executable names and the `.geox` association. Record dated results and control of the chosen namespaces. Resolve conflicts before tagging and document any needed migration. |
 | Data owner | Trace [first-run](../fixtures/first-run/README.md) CSV and Parquet files, [UTC](../fixtures/mobility-utc/README.md) events, [spatial vectors](../fixtures/spatial-alpha/README.md) including H3 C reference output, benchmark results and evaluation samples to generators or permitted sources. Confirm redistribution and attribution per asset. Keep private trials, seeds, raw captures and identifying machine details out of public artifacts. |
 | Data and release owners | The [vector contract](../spec/vector.md) traces the two [embedded CRS definitions](../worker/src/input/crs/) to PROJ 9.4.0. Review the underlying EPSG and OGC data terms, attribution and permitted reuse in source, executables and emitted GeoParquet metadata. |
@@ -53,6 +59,16 @@ and all local refs pointed to `b5207630d5d3b21beb12b3134b4455aceea126d5`.
 This later observation covers local history through that commit only; it
 does not verify the remote's current refs or uncommitted changes. Repeat the
 scan and artifact review at the candidate revision.
+
+On 2027-01-02, after the authorized attribution rewrite, the local default
+branch at `13acc016df12acd16e3768d05be37b41dbf5c2ae` contained 48 reachable
+commits and two distinct author email addresses. All local refs, including
+the private backup of the pre-rewrite history, contained 51 commits. A
+Gitleaks scan using the command below reported 51 commits and no findings.
+The scan covers those local Git objects, not untracked trial archives, other
+unfetched or hidden refs, release artifacts, or later changes. This evidence
+does not establish authorship rights or the absence of secrets. Repeat the
+review for the final candidate and its actual distribution artifacts.
 
 ## Example data and figures
 
@@ -153,9 +169,13 @@ for source publication.
 The [third-party notice draft](evidence/third-party-notice-draft.md)
 preserves the H3 conditions and disclaimer, candidate Apache Thrift and
 Parquet Format notices, the variable-length integer encoder's MIT notice
-and separate DuckDB binding and native licenses. Its offline check passed
-for six texts and four locked archives. It stays outside the installer.
-The draft is incomplete and requires review before any redistribution.
+and separate DuckDB binding and native licenses. It now also includes the
+MIT-only `winnow`, `zmij` and `libm` package texts, the pinned `zmij`
+upstream notice, and identified `libm` source credits. Its offline check
+verified 20 draft texts, seven packaged licenses against checksum-matched
+locked archives, and 53 `libm` copyright headers. It stays outside the
+installer. The draft remains incomplete and requires review before any
+redistribution.
 
 ### Rust and native code
 
