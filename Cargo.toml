@@ -2,7 +2,7 @@
 name = "geox"
 version = "0.1.0-dev"
 edition = "2021"
-description = "Compiler for GeoX, a small declarative spatial language"
+description = "Compiler for Locyx, formerly GeoX, a small declarative spatial language"
 license = "Apache-2.0"
 publish = false
 

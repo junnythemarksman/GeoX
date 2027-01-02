@@ -1,6 +1,6 @@
-# Third-party notices for GeoX
+# Third-party notices for Locyx
 
-GeoX code is licensed under the [Apache License 2.0](LICENSE). Third-party
+Locyx (formerly GeoX) code is licensed under the [Apache License 2.0](LICENSE). Third-party
 software and data retain their own terms. This index accompanies the source
 and private Linux installations. Redistribution review is still open.
 

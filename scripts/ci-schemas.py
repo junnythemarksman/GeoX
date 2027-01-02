@@ -45,18 +45,18 @@ def check_bounded_payload(prefix):
         references.extend(source.relative_to(root) for source in root.glob(pattern))
     copied.update({Path("share/geox") / name: root / name for name in references})
     expected = set(copied) | {Path(name) for name in (
-        "SHA256SUMS", "share/geox/versions.json", "bin/geox", "lib/libduckdb.so",
+        "SHA256SUMS", "share/geox/versions.json", "bin/geox", "bin/locyx", "lib/libduckdb.so",
         "libexec/geox/geox", "libexec/geox/geox-worker",
     )}
     actual = set()
     for path in prefix.rglob("*"):
         name = path.relative_to(prefix)
         if path.is_symlink():
-            if name != Path("bin/geox") or path.readlink() != Path("../libexec/geox/geox_preview_entry.py"):
+            if name not in (Path("bin/geox"), Path("bin/locyx")) or path.readlink() != Path("../libexec/geox/geox_preview_entry.py"):
                 raise ValueError(f"unexpected installation symlink: {name}")
         elif path.is_dir():
             continue
-        elif not path.is_file() or name == Path("bin/geox"):
+        elif not path.is_file() or name in (Path("bin/geox"), Path("bin/locyx")):
             raise ValueError(f"unexpected installation file type: {name}")
         actual.add(name)
     if expected != actual:
@@ -108,7 +108,7 @@ def main(prefix, cli=None):
         if blocked["status"] != "blocked" or not blocked["blockers"]:
             raise ValueError("agent review missed known execution blockers")
         # Static agent tools must work through the public installed wrapper too.
-        public = prefix / "bin/geox"
+        public = prefix / "bin/locyx"
         versions = json.loads((share / "versions.json").read_bytes())
         skill = report("agent", "skill", program=public)["skill"]
         if (skill["path"] != "skills/geox/SKILL.md"

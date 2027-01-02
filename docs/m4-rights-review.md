@@ -1,5 +1,10 @@
 # M4 release rights and history review
 
+The owner has since selected **Locyx** as the project name. The GeoX naming
+observations and decisions below are historical. Locyx has not received a
+trademark, registry or namespace clearance; reassess it for the intended
+release and markets before public release approval.
+
 **Publication remains blocked.** See the [current review](#current-review)
 for covered files, the registry conflict and remaining decisions. Historical
 checks below apply only to the revisions and artifacts identified there.

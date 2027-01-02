@@ -1,6 +1,6 @@
-# Working with GeoX
+# Working with Locyx
 
-For GeoX programs, read `geox agent skill` or its [source](skills/geox/SKILL.md). Use the
+For Locyx programs, read `geox agent skill` or its [source](skills/geox/SKILL.md). Use the
 CLI and worker built from the same revision. The [build instructions](README.md#run-the-example)
 explain the local dependencies.
 

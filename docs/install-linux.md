@@ -4,14 +4,14 @@ Build the CLI and worker together in a new, fixed directory. This workflow
 is for trusted local testing. Redistribution, licensing and a public release
 are pending review.
 
-Use the [junnythemarksman/GeoX repository](https://github.com/junnythemarksman/GeoX)
+Use the [junnythemarksman/locyx repository](https://github.com/junnythemarksman/locyx)
 for this project. The [Cargo registry](https://index.crates.io/ge/ox/geox)
 and [PyPI](https://pypi.org/project/geox/) already have other projects
 called `geox`. Neither `cargo install geox` nor `pip install geox` installs
 this language.
 
 The bundled agent skill is experimental. Review generated programs, data
-bindings and requested access; use `geox check` and inspect `geox plan`, then
+bindings and requested access; use `locyx check` and inspect `locyx plan`, then
 validate results against independent fixtures before authorizing real-data
 use. Static checks do not prove that a program answers the intended question.
 
@@ -67,12 +67,12 @@ path becomes a build directive and a loader search path.
 
 ```sh
 export GEOX_DUCKDB_LIB_DIR="${GEOX_DEPS:-$HOME/.cache/geox-deps}/v2.0.1"
-prefix="$HOME/geox-preview"
+prefix="$HOME/locyx-preview"
 python3 scripts/install-linux.py --with-geos "$prefix"
 ```
 
 The default private installation puts the proposed bounded preview entry point at
-`bin/geox`. Its `run` and `preview` commands require the bounded supervisor;
+`bin/locyx` and retains `bin/geox` as a compatibility alias. Its `run` and `preview` commands require the bounded supervisor;
 unavailable controls fail closed without an unbounded retry. Other commands
 use the installed compiler directly. The matching internal CLI and worker
 are under `libexec/geox`; invoking that CLI directly bypasses the bounded
@@ -112,7 +112,7 @@ unavailable, even malformed `run` or `preview` options can yield exit 125.
 Bounded execution uses the installed worker and ignores
 `GEOX_WORKER`. The bundled agent skill describes the internal CLI's worker
 selection and reporting contract. Follow this installation guide when
-executing its examples through `bin/geox`.
+executing its examples through `bin/locyx`.
 
 For compiler development only, the explicit `--developer-unbounded` option
 installs the previous unsupervised command layout. It is not the bounded

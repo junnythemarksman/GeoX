@@ -1,8 +1,8 @@
-# GeoX
+# Locyx
 
-GeoX is an experimental declarative language for spatial analysis. People and AI agents can write a pipeline, check it against a declared schema and inspect its typed plan before reading the data. The current CLI runs local CSV and Parquet workflows through DuckDB, including point construction, H3 indexing and hierarchy, event counts and explicit Web Mercator point transforms.
+Locyx is an experimental declarative language for spatial analysis. People and AI agents can write a pipeline, check it against a declared schema and inspect its typed plan before reading the data. The current CLI runs local CSV and Parquet workflows through DuckDB, including point construction, H3 indexing and hierarchy, event counts and explicit Web Mercator point transforms.
 
-Spatial code can run successfully and still answer the wrong question. GeoX makes choices about coordinate order, missing values and grouping explicit. The example below shows how two GPS events at the same location contribute to a single H3 cell.
+Spatial code can run successfully and still answer the wrong question. Locyx makes choices about coordinate order, missing values and grouping explicit. The example below shows how two GPS events at the same location contribute to a single H3 cell.
 
 ## Status
 
@@ -10,7 +10,7 @@ The parser, formatter, type checker, planner and local worker are implemented. T
 
 Use trusted local projects, data and binaries. `run` and `preview` require a Linux worker sandbox; setup fails closed when its required controls are unavailable. The sandbox does not enforce a whole-job resource quota or provide hostile multi-user safety. The [roadmap](GeoX_ROADMAP.md#12-milestones-and-release-gates) lists the milestone criteria and later release work.
 
-The M3 technical gate is accepted for its documented, trusted-local Linux x86-64 profile. GeoX supports bounded point transforms; distinct projected and spherical distances and polygon areas; 2D Point, Polygon and MultiPolygon GeoParquet input/output and CRS84 GeoJSON export; exact joins against bounded projected zones; and fixed UTC event windows. Polygon inputs and joins require the supported GEOS runtime. The profile rejects unsupported geometry and CRS cases; polygon reprojection, GeoJSON input, 3D and ellipsoidal measurements are not implemented. See the [gate review](docs/m3-gate-review.md), [spatial contract](spec/spatial-alpha.md), [vector contract](spec/vector.md) and [UTC contract](spec/rfc-utc-mobility.md).
+The M3 technical gate is accepted for its documented, trusted-local Linux x86-64 profile. Locyx supports bounded point transforms; distinct projected and spherical distances and polygon areas; 2D Point, Polygon and MultiPolygon GeoParquet input/output and CRS84 GeoJSON export; exact joins against bounded projected zones; and fixed UTC event windows. Polygon inputs and joins require the supported GEOS runtime. The profile rejects unsupported geometry and CRS cases; polygon reprojection, GeoJSON input, 3D and ellipsoidal measurements are not implemented. See the [gate review](docs/m3-gate-review.md), [spatial contract](spec/spatial-alpha.md), [vector contract](spec/vector.md) and [UTC contract](spec/rfc-utc-mobility.md).
 
 M4 preview preparation is in progress; its release gate remains open. The
 [M4 readiness record](docs/m4-progress.md) tracks local evidence and remaining
@@ -36,17 +36,15 @@ no-native-tools boundary, and repeated sessions are correlated. See the
 [agent reassessment](docs/m4-agent-evaluation.md) and
 [later measurements](docs/agent-usability-codex-v3.md) for their scope.
 
-GeoX is a working name that has not been cleared. Other projects already use
-`geox` on crates.io and PyPI; do not install those packages expecting this
-project. This preview is identified by the
-[junnythemarksman/GeoX repository](https://github.com/junnythemarksman/GeoX).
-The language, types and commands can change. The project is licensed under
-[Apache-2.0](LICENSE); see [third-party notices](THIRD_PARTY_NOTICES.md) and
-the [rights review](docs/m4-rights-review.md) for remaining decisions.
+Locyx was previously named GeoX. New installations provide the `locyx` command;
+`geox` remains an alias for compatibility in installed builds. Existing `.geox` source files,
+`geox.toml` manifests, `GEOX_*` environment variables and diagnostic codes
+continue to work. This name has not yet been cleared for public release.
+The source is maintained at the [junnythemarksman/locyx repository](https://github.com/junnythemarksman/locyx).
 
 ## Real-data examples
 
-These examples include small, attributed snapshots, reproducible GeoX
+These examples include small, attributed snapshots, reproducible Locyx
 programs and independently checked results. They run locally with a matching
 CLI and worker; each guide documents its source, assumptions and limitations.
 
@@ -63,11 +61,11 @@ CLI and worker; each guide documents its source, assumptions and limitations.
 Each guide includes a figure based on its saved snapshot and reference
 results. Recreate the figures offline with Python 3.10+ and Matplotlib:
 `python3 scripts/plot-real-examples.py`. The plotting dependency is optional
-and is not required to run GeoX.
+and is not required to run Locyx.
 
 The [real-data findings](docs/real-data-findings.md) describe the limitations
 encountered and possible follow-up work.
-After building GeoX, run all five examples and compare their results with
+After building Locyx, run all five examples and compare their results with
 `python3 scripts/test-real-examples.py target/debug/geox`.
 
 For measured comparisons, see the [weather workload benchmark](benchmarks/compare_geospatial.md)
@@ -185,17 +183,17 @@ Add `--json` for machine-readable output.
 
 | Command | Behavior |
 | --- | --- |
-| `geox fmt <file>` | Rewrites the source in canonical form. Add `--check` to report formatting differences without rewriting the file. |
-| `geox schema <dataset>` | Reports the selected [manifest declaration](spec/manifest.md#inspect-a-declared-schema), including nullability and geometry CRS. Physical schema and values remain unverified. |
-| `geox check <file>` | Checks syntax, names and types against the manifest without reading the dataset. |
-| `geox plan <file>` | Performs the same checks and prints the typed [logical plan](spec/plan.md), semantic hash and requested policy. |
-| `geox preview <file> --limit <rows>` | Validates the full result and prints up to 1,000 rows. The [preview](spec/preview.md) can expose sensitive data on stdout. |
-| `geox run <file> --output <path>` | Writes a JSON array, a supported GeoJSON FeatureCollection, or a GeoParquet file to a new filename; output format follows the filename and geometry must meet the relevant contract. Existing files and links are rejected. With `--json`, stdout includes counts and the run manifest. |
-| `geox docs search <query>`, `geox docs show <name>` | Search offline builtin documentation or inspect a signature and examples. See the [JSON schema](spec/schemas/docs-v1.json). |
-| `geox docs stage <name>`, `geox docs diagnostic <code>` | Look up stage syntax, rules and examples or a diagnostic's condition and guidance. |
-| `geox agent skill` | Prints the [version-matched guide](skills/geox/SKILL.md) bundled with the compiler. |
-| `geox agent capabilities` | Lists [commands and effects](spec/schemas/capabilities-v1.json), versions, stages, builtins and diagnostic codes offline. |
-| `geox agent review <file>` | Summarizes [static blockers](spec/schemas/agent-review-v1.json), output fields, effects, semantic hash and remaining unknowns. Grants no access. |
+| `locyx fmt <file>` | Rewrites the source in canonical form. Add `--check` to report formatting differences without rewriting the file. |
+| `locyx schema <dataset>` | Reports the selected [manifest declaration](spec/manifest.md#inspect-a-declared-schema), including nullability and geometry CRS. Physical schema and values remain unverified. |
+| `locyx check <file>` | Checks syntax, names and types against the manifest without reading the dataset. |
+| `locyx plan <file>` | Performs the same checks and prints the typed [logical plan](spec/plan.md), semantic hash and requested policy. |
+| `locyx preview <file> --limit <rows>` | Validates the full result and prints up to 1,000 rows. The [preview](spec/preview.md) can expose sensitive data on stdout. |
+| `locyx run <file> --output <path>` | Writes a JSON array, a supported GeoJSON FeatureCollection, or a GeoParquet file to a new filename; output format follows the filename and geometry must meet the relevant contract. Existing files and links are rejected. With `--json`, stdout includes counts and the run manifest. |
+| `locyx docs search <query>`, `locyx docs show <name>` | Search offline builtin documentation or inspect a signature and examples. See the [JSON schema](spec/schemas/docs-v1.json). |
+| `locyx docs stage <name>`, `locyx docs diagnostic <code>` | Look up stage syntax, rules and examples or a diagnostic's condition and guidance. |
+| `locyx agent skill` | Prints the [version-matched guide](skills/geox/SKILL.md) bundled with the compiler. |
+| `locyx agent capabilities` | Lists [commands and effects](spec/schemas/capabilities-v1.json), versions, stages, builtins and diagnostic codes offline. |
+| `locyx agent review <file>` | Summarizes [static blockers](spec/schemas/agent-review-v1.json), output fields, effects, semantic hash and remaining unknowns. Grants no access. |
 
 Only `preview` and `run` need `geox-worker`. The developer CLI looks beside
 its binary or uses the absolute path in `GEOX_WORKER`. The bounded installed
@@ -208,9 +206,9 @@ the destination before retrying because output may already be published.
 
 ### Execution limits
 
-The CLI grants access within the project directory and denies worker network access. The [manifest policy](spec/manifest.md#policy) can narrow that grant. GeoX pins the input and output directory, restricts the worker with Landlock and seccomp, and copies input to a sealed snapshot. The worker's scan and hash use the same snapshot. A concurrent writer can still change the source during copying, and a moved output directory retains its pinned identity. Use stable inputs and control the output directory when those distinctions matter. See [worker isolation](docs/worker-lockdown.md).
+The CLI grants access within the project directory and denies worker network access. The [manifest policy](spec/manifest.md#policy) can narrow that grant. Locyx pins the input and output directory, restricts the worker with Landlock and seccomp, and copies input to a sealed snapshot. The worker's scan and hash use the same snapshot. A concurrent writer can still change the source during copying, and a moved output directory retains its pinned identity. Use stable inputs and control the output directory when those distinctions matter. See [worker isolation](docs/worker-lockdown.md).
 
-The policy limits input bytes, output rows and elapsed time. A run accepts at most 256 MiB of input, or less if the policy requires it. DuckDB has a 1 GiB memory limit and the run reply has a 64 MiB limit. The worker also has a 4 GiB virtual address-space limit; this is not a whole-job RSS or CPU quota. GeoX stages output anonymously and publishes it only at an unoccupied name. If a sort leaves ties, GeoX reports `GX-RUN-005`. The [plan description](spec/plan.md#unspecified-points) lists other cases where the result is unspecified.
+The policy limits input bytes, output rows and elapsed time. A run accepts at most 256 MiB of input, or less if the policy requires it. DuckDB has a 1 GiB memory limit and the run reply has a 64 MiB limit. The worker also has a 4 GiB virtual address-space limit; this is not a whole-job RSS or CPU quota. Locyx stages output anonymously and publishes it only at an unoccupied name. If a sort leaves ties, Locyx reports `GX-RUN-005`. The [plan description](spec/plan.md#unspecified-points) lists other cases where the result is unspecified.
 
 ## Repository contents
 
@@ -222,14 +220,14 @@ The policy limits input bytes, output rows and elapsed time. A run accepts at mo
 - The [spatial contract](spec/spatial-alpha.md) describes point transforms, H3 operations and the boundaries of the spatial alpha.
 - The [vector interchange contract](spec/vector.md) and [spatial join contract](spec/spatial-join.md) document the supported vector formats, exact predicates and limitations.
 - The [fixtures](fixtures/first-run/README.md) hold inputs, expected outputs and programs that must be rejected.
-- The [acceptance script](fixtures/first-run/acceptance.py) checks a GeoX command-line tool. It covers `check`, `plan`, `preview` and `run`.
+- The [acceptance script](fixtures/first-run/acceptance.py) checks a Locyx command-line tool. It covers `check`, `plan`, `preview` and `run`.
 - The [backend spike](spikes/duckdb-h3/README.md) tests DuckDB, its Spatial extension and a Rust H3 function on the fixtures.
 - The optional [Linux isolation probe](spikes/worker-isolation/README.md) tests a constrained synthetic worker fixture.
 - The [first-run benchmark](benchmarks/README.md) records raw timings while checking the synthetic fixture.
 
 ## Run the backend spike
 
-The spike runs one fixed query from Python and does not read GeoX source. It has no policy sandbox or output publisher.
+The spike runs one fixed query from Python and does not read Locyx source. It has no policy sandbox or output publisher.
 
 Start in `spikes/duckdb-h3` on Linux x86-64. The one-time bootstrap needs network access, Python 3.12 with venv, Cargo and a linker.
 

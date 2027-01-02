@@ -49,7 +49,7 @@ pub fn execute(args: &[OsString]) -> Result<Success, Report> {
         ["schema", "--", dataset] if !dataset.trim().is_empty() => {
             schema::run(dataset).map_err(Report::new)
         }
-        ["schema", ..] => Err(usage_error("Use `geox schema <dataset>`.".into())),
+        ["schema", ..] => Err(usage_error("Use `locyx schema <dataset>`.".into())),
         ["fmt", ref args @ ..] => fmt_command(args),
         ["check", ref args @ ..] => {
             let (file, _) = one_file("check", args, None)?;
@@ -80,13 +80,13 @@ pub fn execute(args: &[OsString]) -> Result<Success, Report> {
             crate::agent_review::run(file).map_err(Report::new)
         }
         ["agent", ..] => Err(usage_error(
-            "Use `geox agent skill`, `geox agent capabilities` or `geox agent review <file>`."
+            "Use `locyx agent skill`, `locyx agent capabilities` or `locyx agent review <file>`."
                 .into(),
         )),
         [command, ..] if PLANNED_COMMANDS.contains(&command) => {
             Err(Report::new(vec![Diagnostic {
                 actual: Some(json!({"command": command})),
-                hint: Some("Run `geox --help` for supported commands.".into()),
+                hint: Some("Run `locyx --help` for supported commands.".into()),
                 ..Diagnostic::error(
                     Code::CliNotImplemented,
                     format!("The command `{command}` is not implemented yet."),
@@ -98,7 +98,7 @@ pub fn execute(args: &[OsString]) -> Result<Success, Report> {
             Err(usage_error(format!("Unexpected argument `{extra}`.")))
         }
         [unknown, ..] => Err(usage_error(format!(
-            "`{unknown}` is not a GeoX command or option."
+            "`{unknown}` is not a Locyx command or option."
         ))),
     }
 }
@@ -202,7 +202,7 @@ fn agent_skill() -> Success {
 
 fn usage_error(message: String) -> Report {
     Report::new(vec![Diagnostic {
-        hint: Some("Run `geox --help` for usage.".into()),
+        hint: Some("Run `locyx --help` for usage.".into()),
         ..Diagnostic::error(Code::CliUsage, message)
     }])
 }
@@ -211,7 +211,7 @@ fn version() -> Success {
     let compiler = env!("CARGO_PKG_VERSION");
     Success {
         text: format!(
-            "geox {compiler}\n\
+            "locyx {compiler}\n\
              diagnostics protocol: {SCHEMA_VERSION}\n\
              language: {LANGUAGE_VERSION}\n\
              IR: {IR_VERSION}"
@@ -230,7 +230,7 @@ fn version() -> Success {
 
 fn help() -> Success {
     let text = format!(
-        "Usage: geox [--json] <--version | --help | command>\n\
+        "Usage: locyx [--json] <--version | --help | command>\n\
          \n\
          Options:\n\
          \x20 -V, --version  Print the versions of the compiler and its protocols\n\
@@ -263,7 +263,7 @@ fn help() -> Success {
          \x20       UTC timestamps or H3 cells.\n\
          \x20     Both formats require exactly one non-null Point, Polygon or\n\
          \x20     MultiPolygon column and exclude H3 boundaries.\n\
-         \x20     GeoX refuses to replace existing files or symbolic links.\n\
+         \x20     Locyx refuses to replace existing files or symbolic links.\n\
          \x20     With --json, report counts and a versioned run manifest.\n\
          \x20     GEOX_WORKER can hold the absolute path of the worker program,\n\
          \x20     which is otherwise geox-worker beside geox.\n\

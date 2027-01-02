@@ -126,9 +126,9 @@ class InstallTest(unittest.TestCase):
                     self.assertFalse(library.exists())
                     return subprocess.CompletedProcess(argv, 3, '{"diagnostics":[{"code":"GX-RUN-002"}]}')
                 return real_run(argv, **kwargs)
-            elif argv[0] == prefix / "bin/geox" and argv[1] == "run" and refusal is not None:
+            elif argv[0] == prefix / "bin/locyx" and argv[1] == "run" and refusal is not None:
                 return subprocess.CompletedProcess(argv, *refusal)
-            elif argv[0] in (prefix / "bin/geox", "sha256sum"):
+            elif argv[0] in (prefix / "bin/geox", prefix / "bin/locyx", "sha256sum"):
                 return real_run(argv, **kwargs)
             else:
                 self.fail(f"unexpected installer command {argv!r}")
@@ -232,8 +232,15 @@ class InstallTest(unittest.TestCase):
         prefix = self.install()
         entry = prefix / "bin/geox"
         private = prefix / "libexec/geox"
-        self.assertEqual(list(entry.parent.iterdir()), [entry])
+        self.assertEqual({p.name for p in entry.parent.iterdir()}, {"geox", "locyx"})
         self.assertEqual(entry.readlink(), Path("../libexec/geox/geox_preview_entry.py"))
+        self.assertEqual((prefix / "bin/locyx").readlink(), entry.readlink())
+        self.assertEqual((prefix / "bin/locyx").resolve(strict=True), entry.resolve(strict=True))
+        for command in (entry, prefix / "bin/locyx"):
+            version = subprocess.run([command, "--version", "--json"], cwd=self.root,
+                                     capture_output=True, timeout=10)
+            self.assertEqual(version.returncode, 0)
+            self.assertEqual(json.loads(version.stdout)["versions"]["language"], "0.1")
         self.assertEqual(entry.resolve(strict=True), private / "geox_preview_entry.py")
         helpers = ("geox_bounded.py", "volume_preflight.py", "geox_trusted.py",
                    "check_aggregate_parent.py", "check_trusted_launcher.py")
@@ -251,6 +258,10 @@ class InstallTest(unittest.TestCase):
                 self.assertFalse((self.root / "out.json").exists())
             finally:
                 hidden.rename(module)
+        result = subprocess.run([prefix / "bin/locyx", "run", "main.geox", "--output", "out.json", "--json"],
+                                cwd=self.root, capture_output=True, timeout=10)
+        self.assertEqual(result.returncode, 125)
+        self.assertFalse((self.root / "out.json").exists())
 
     def test_developer_install_requires_explicit_flag(self):
         prefix = self.root / "new prefix"
@@ -263,7 +274,8 @@ class InstallTest(unittest.TestCase):
         prefix = self.install("--developer-unbounded")
         self.assertFalse((prefix / "bin/geox").is_symlink())
         self.assertFalse((prefix / "libexec").exists())
-        self.assertEqual({p.name for p in (prefix / "bin").iterdir()}, {"geox", "geox-worker"})
+        self.assertEqual({p.name for p in (prefix / "bin").iterdir()}, {"geox", "locyx", "geox-worker"})
+        self.assertEqual((prefix / "bin/locyx").readlink(), Path("geox"))
 
     def test_unexpected_bounded_smoke_response_cleans_prefix(self):
         expected = b"Bounded job unavailable or incomplete. Check for a committed file.\n"

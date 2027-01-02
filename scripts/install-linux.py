@@ -1,4 +1,4 @@
-"""Build and smoke-test a fresh, fixed-prefix GeoX installation offline."""
+"""Build and smoke-test a fresh, fixed-prefix Locyx installation offline."""
 
 import argparse
 import hashlib
@@ -64,6 +64,11 @@ def build(prefix, library, bounded=True):
         entry.chmod(0o755)
         (prefix / "bin").mkdir()
         (prefix / "bin/geox").symlink_to("../libexec/geox/geox_preview_entry.py")
+        (prefix / "bin/locyx").symlink_to("../libexec/geox/geox_preview_entry.py")
+    else:
+        # Preserve the existing engine and worker names for old projects while
+        # making the new product name available to developer installations.
+        (prefix / "bin/locyx").symlink_to("geox")
 
 
 def install_reference(share):
@@ -167,7 +172,7 @@ def smoke(prefix, share, with_geos, bounded=True):
             if preview["rows"] != [{"zone": "NE", "events": 2}]:
                 raise RuntimeError(f"unexpected GEOS join result: {preview}")
         if bounded:
-            entry = prefix / "bin/geox"
+            entry = prefix / "bin/locyx"
             subprocess.run(
                 ["/usr/bin/python3", "-I", "-B", "-c",
                  "import sys; sys.path.insert(0, sys.argv[1]); "
@@ -241,7 +246,7 @@ def main():
     except BaseException:
         shutil.rmtree(prefix)
         raise
-    print(f"Installed and verified GeoX in {prefix}")
+    print(f"Installed and verified Locyx in {prefix}")
 
 
 if __name__ == "__main__":

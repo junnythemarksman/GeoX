@@ -1,9 +1,9 @@
 ---
-name: geox
-description: Draft, check and review GeoX .geox pipelines against geox.toml, diagnose static blockers and reconcile authorized local CSV or Parquet results.
+name: locyx
+description: Draft, check and review Locyx .geox pipelines against geox.toml, diagnose static blockers and reconcile authorized local CSV or Parquet results.
 ---
 
-# GeoX 0.1
+# Locyx 0.1
 
 Default to a draft for human review. Before any real-data preview or run,
 obtain explicit human approval for the reviewed analysis and the specific
@@ -15,16 +15,16 @@ logs. Share only authorized, minimal metadata and results.
 
 ## Discover the installed language
 
-Use a trusted CLI. These commands need no project, worker or data.
+Use a trusted installed CLI. `locyx` is the preferred command; `geox` is a compatibility alias. These commands need no project, worker or data.
 
 ```sh
-geox --version --json
-geox agent skill --json
-geox agent capabilities --json
-geox docs search "resolution" --json
-geox docs show h3 --json
-geox docs stage summarize --json
-geox docs diagnostic GX-TYPE-002 --json
+locyx --version --json
+locyx agent skill --json
+locyx agent capabilities --json
+locyx docs search "resolution" --json
+locyx docs show h3 --json
+locyx docs stage summarize --json
+locyx docs diagnostic GX-TYPE-002 --json
 ```
 
 This guide targets compiler `0.1.0-dev`, language `0.1`, diagnostics version
@@ -46,7 +46,7 @@ Work in the directory containing `geox.toml`. For example, in a working copy
 of the synthetic `fixtures/first-run` project, inspect the authorized declaration.
 
 ```sh
-geox schema pings --json
+locyx schema pings --json
 ```
 
 `schema.source` is `manifest`. Read the declared format and ordered
@@ -62,9 +62,9 @@ analysis or access required, stop and clarify before drafting that part.
 ## Draft one pipeline
 
 Use exact, case-sensitive names. Start with `from`, separate stages with
-`|>`, and append one fresh field per `derive`. Put only GeoX source in the
+`|>`, and append one fresh field per `derive`. Put only Locyx source in the
 file. This is `main.geox` from the synthetic fixture, also the first example
-in `geox docs show count --json`. It counts events, deliberately excluding
+in `locyx docs show count --json`. It counts events, deliberately excluding
 rows missing either coordinate and retaining duplicates.
 
 ```geox
@@ -105,10 +105,10 @@ These commands leave the source unchanged and open no datasets. Use only
 tools available in the current session. Report any checks you could not run.
 
 ```sh
-geox fmt --check main.geox --json
-geox check main.geox --json
-geox agent review main.geox --json
-geox plan main.geox --json
+locyx fmt --check main.locyx --json
+locyx check main.locyx --json
+locyx agent review main.locyx --json
+locyx plan main.locyx --json
 ```
 
 1. Check the process exit status, `ok` and `diagnostics`. On failure inspect
@@ -158,9 +158,9 @@ and `docs/worker-lockdown.md` for requirements and limitations.
 For a preapproved synthetic copy only, stop if any command fails.
 
 ```sh
-geox preview main.geox --limit 1 --json
+locyx preview main.locyx --limit 1 --json
 mkdir out
-geox run main.geox --output out/result.json --json
+locyx run main.locyx --output out/result.json --json
 ```
 
 - Check exit status before parsing stdout. On bounded launcher **exit 125**,

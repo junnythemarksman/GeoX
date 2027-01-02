@@ -1,16 +1,18 @@
-# GeoX — AI-native geospatial programming language
+# Locyx — AI-native geospatial programming language
 
 **Project roadmap, architecture, and implementation plan**  
 **Revision:** 0.2 (planning draft) · **Date:** 2026-12-31  
-**Repository:** `git@github.com:junnythemarksman/GeoX.git` (currently private, as stated by the owner)  
-**Working name:** GeoX · **Proposed source extension:** `.geox` · **Proposed CLI:** `geox`  
+**Repository:** `git@github.com:junnythemarksman/locyx.git`
+
+**Project name:** Locyx (formerly GeoX) · **Source extension:** `.geox` · **Installed CLI:** `locyx` (`geox` remains an alias)
+
 **Project license:** Apache-2.0 · **Project stage:** local spatial alpha
 
 > **Mission:** Make it easier for AI agents to write correct, reproducible, efficient spatial programs than to generate ad hoc Python, Spark or SQL. Make the easiest valid program also the safest reasonable program.
 
 > **North star:** Blood is the architectural and developer-experience reference, not a runtime dependency. GeoX should match its agent-first feedback philosophy and outperform general-purpose alternatives on measured geospatial tasks. No superiority or performance claim is established until independently reproducible benchmarks exist.
 
-This is a proposed plan for the owner and future contributors. A local compiler and worker now exist; M3 is accepted for its documented local profile and later milestones remain open. The examples and goals below include proposals as well as implemented features; use the [README](README.md) and milestone status for the current scope. A release, trademark clearance and performance superiority are not represented as complete.
+This is a proposed plan for the owner and future contributors. Historical sections retain the GeoX name used when they were written. A local compiler and worker now exist; M3 is accepted for its documented local profile and later milestones remain open. The examples and goals below include proposals as well as implemented features; use the [README](README.md) and milestone status for the current scope. A release, trademark clearance and performance superiority are not represented as complete.
 
 **Historical spike (Linux x86-64).** The [backend spike](spikes/duckdb-h3/README.md) ran the first-run fixtures offline with DuckDB 1.4.3, Spatial and a resolution-2 h3o function. Canonical CSV, reordered CSV and Parquet produced the same cell counts. The two-cell case matched the independent h3-js reference. The current worker uses its separately documented pinned engine; a clean-machine release gate remains open.
 
