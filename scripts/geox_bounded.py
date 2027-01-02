@@ -5,7 +5,10 @@ Use /usr/bin/python3 -I -B scripts/geox_bounded.py --project /volume
 preview main.geox --limit 1  (or run main.geox --output out/result.json).
 
 Requires a stable dedicated ext4 device with internal journal, trusted host,
-user systemd, bwrap, scripts, project and matching binaries. Capacity bounds
+user systemd with DelegateSubgroup, bwrap, scripts, project and matching binaries.
+One limited service covers the observer and the smaller workload subgroup.
+The external admission and receipt client only pins the directory, checks
+installation prerequisites and transports bounded replies. Capacity bounds
 live space and CPUQuota limits bandwidth. Caller redirection, system logs,
 management clients and backing-store overhead are outside the job. This
 script returns JSON. Installed callers can request text inside the service.
@@ -30,12 +33,16 @@ import stat
 import subprocess
 import sys
 import time
+from types import SimpleNamespace
 
 ROOT = Path("/sys/fs/cgroup")
 LIMIT = 8 << 20
 REPORT_SECONDS = 5
-CONTROLS = {"memory.max": str(512 << 20), "memory.swap.max": "0",
-            "memory.oom.group": "1", "cpu.max": "100000 100000", "pids.max": "64"}
+CONTROLLERS = {"cpu", "memory", "pids"}
+PARENT = {"memory.max": str(512 << 20), "memory.swap.max": "0",
+          "memory.oom.group": "0", "cpu.max": "100000 100000", "pids.max": "64"}
+# Leave room for the observer to inspect the leaf after a group OOM.
+WORKLOAD = {**PARENT, "memory.max": str(448 << 20), "memory.oom.group": "1", "pids.max": "56"}
 CONTROL = ["/usr/bin/systemctl", "--user", "--no-ask-password"]
 
 
@@ -76,20 +83,53 @@ def counters(path):
     return values
 
 
-def verify_service(unit):
-    entry = Path("/proc/self/cgroup").read_text().rstrip("\n")
-    require(entry.startswith("0::/"))
-    group = group_path(entry[3:], unit)
-    require(str(os.getpid()) in (group / "cgroup.procs").read_text().splitlines())
-    for name, value in CONTROLS.items():
+def user_service(unit):
+    require(re.fullmatch(r"geox-(?:bounded|aggregate)-[0-9a-f]{32}\.service", unit))
+    uid = os.getuid()
+    return ROOT / "user.slice" / f"user-{uid}.slice" / f"user@{uid}.service" / "app.slice" / unit
+
+
+def service_group(unit):
+    require(unit.startswith("geox-bounded-"))
+    return user_service(unit)
+
+
+def check_limits(group, limits):
+    for name, value in limits.items():
         require((group / name).read_text().strip() == value)
-    memory = counters(group / "memory.events")
-    require(memory.get("oom") == memory.get("oom_kill") == 0)
-    require(counters(group / "pids.events").get("max") == 0)
-    require(counters(group / "cpu.stat").get("usage_usec", -1) >= 0)
-    require(int((group / "memory.peak").read_text()) > 0)
+
+
+def sample(group):
+    # Read all evidence while the group still exists, even on a failed job.
+    return dict(peak=int((group / "memory.peak").read_text()),
+                cpu=counters(group / "cpu.stat").get("usage_usec", -1),
+                pids=counters(group / "pids.events").get("max"),
+                memory=counters(group / "memory.events"),
+                local=counters(group / "memory.events.local"))
+
+
+def check_sample(values, fresh=False):
+    require(values["peak"] >= (0 if fresh else 1) and values["cpu"] >= 0 and values["pids"] == 0)
+    for events in (values["memory"], values["local"]):
+        require(events.get("max", -1) >= 0)
+        require(events.get("oom") == events.get("oom_kill") == events.get("oom_group_kill") == 0)
+
+
+def verify_service(unit, observer=False):
+    parent = service_group(unit)
+    group = parent / ("observer" if observer else "workload")
+    require(Path("/proc/self/cgroup").read_text() == f"0::/{group.relative_to(ROOT)}\n")
+    members = (group / "cgroup.procs").read_text().splitlines()
+    require(str(os.getpid()) in members and (not observer or len(members) == 1))
+    require(not (parent / "cgroup.procs").read_text().strip())
+    require(CONTROLLERS <= set((parent / "cgroup.controllers").read_text().split()))
+    check_limits(parent, PARENT)
+    check_sample(sample(parent))
+    if not observer:
+        check_limits(group, WORKLOAD)
+        check_sample(sample(group))
     require(resource.getrlimit(resource.RLIMIT_CORE) == (0, 0))
-    return entry[3:]
+    return "/" + str(parent.relative_to(ROOT))
 
 
 def check_mounts(records, device, mode):
@@ -220,9 +260,18 @@ def text_report(args, report):
             f"groups: {counts['groups']}\noutput rows: {counts['output']}\n")
 
 
-def inside(unit, identity, report_format, *args):
+def check_arguments(report_format, args):
     require(report_format in ("json", "text") and len(args) == 4
             and (args[0], args[2]) in (("run", "--output"), ("preview", "--limit")))
+    require(args[1] and not args[1].startswith(("/", "-")) and ".." not in Path(args[1]).parts)
+    if args[0] == "run":
+        require(args[3] and not args[3].startswith(("/", "-")) and ".." not in Path(args[3]).parts)
+    else:
+        require(re.fullmatch(r"[1-9][0-9]{0,19}", args[3]) and int(args[3]) < 2**64)
+
+
+def inside(unit, identity, *args):
+    check_arguments("json", args)
     require(stat.S_ISFIFO(os.fstat(1).st_mode))
     # The service can have a different signal mask from the launcher.
     check_report_timer()
@@ -231,29 +280,49 @@ def inside(unit, identity, report_format, *args):
     workspace(expected, args[0])
     group = verify_service(unit)
     code, raw = capture(["/tools/geox", *args, "--json"], 40, LIMIT)
-    report = check_report(args[0], code, raw)
-    if report_format == "text":
-        raw = text_report(args, report).encode()
-    require(0 < len(raw) <= LIMIT)
+    check_report(args[0], code, raw)
     require(verify_service(unit) == group)
     workspace(expected, args[0])
-    header = f"{group}\n{code} {report_format} {len(raw)}\n".encode()
+    header = f"{group}\n{code} json {len(raw)}\n".encode()
     write_report(header + raw)
 
 
 def command(options, unit, marker, expected, args):
-    script = Path(__file__).resolve()
-    cli = options.geox
-    library = options.libduckdb
-    require(getattr(options, "report_format", None) in ("json", "text"))
-    bind = "--bind" if args[0] == "run" else "--ro-bind"
+    check_arguments(options.report_format, args)
     return [
         "/usr/bin/systemd-run", "--user", "--service-type=exec", "--wait", "--pipe",
         "--quiet", "--collect", "--expand-environment=no", "--description=" + marker,
-        "--unit=" + unit, "-p", "MemoryMax=512M", "-p", "MemorySwapMax=0",
-        "-p", "OOMPolicy=kill", "-p", "CPUQuota=100%", "-p", "CPUQuotaPeriodSec=100ms",
-        "-p", "TasksMax=64", "-p", "RuntimeMaxSec=45s", "-p", "TimeoutStopSec=2s",
-        "-p", "KillMode=control-group", "-p", "LimitCORE=0", "--", "/usr/bin/bwrap",
+        "--unit=" + unit, "-p", "Delegate=cpu memory pids", "-p", "DelegateSubgroup=observer",
+        "-p", "MemoryMax=512M", "-p", "MemorySwapMax=0", "-p", "OOMPolicy=continue",
+        "-p", "CPUQuota=100%", "-p", "CPUQuotaPeriodSec=100ms", "-p", "TasksMax=64",
+        "-p", "RuntimeMaxSec=45s", "-p", "TimeoutStopSec=2s", "-p", "KillMode=control-group",
+        "-p", "LimitCORE=0", "--", "/usr/bin/python3", "-I", "-B", Path(__file__).resolve(),
+        "--observer", unit, json.dumps(expected), options.project, str(options.max_bytes),
+        options.geox, options.libduckdb, options.report_format, *args,
+    ]
+
+
+# A single-threaded helper joins the already limited leaf before exec. It
+# inherits the service cap even during Python startup. No nested user service.
+ENTER_LEAF = """
+import os, sys
+from pathlib import Path
+leaf = Path(sys.argv[1])
+(leaf / "cgroup.procs").write_text("0")
+expected = "0::/" + str(leaf.relative_to("/sys/fs/cgroup"))
+if Path("/proc/self/cgroup").read_text().splitlines() != [expected]:
+    sys.exit(125)
+os.execv("/usr/bin/bwrap", ["bwrap", *sys.argv[2:]])
+"""
+
+
+def workload_command(options, unit, expected, args):
+    script = Path(__file__).resolve()
+    cli = options.geox
+    library = options.libduckdb
+    bind = "--bind" if args[0] == "run" else "--ro-bind"
+    return [
+        "/usr/bin/python3", "-I", "-B", "-c", ENTER_LEAF, service_group(unit) / "workload",
         "--die-with-parent", "--unshare-user", "--unshare-pid", "--unshare-net",
         "--unshare-ipc", "--clearenv", "--ro-bind", "/usr", "/usr",
         "--symlink", "usr/lib", "/lib", "--symlink", "usr/lib64", "/lib64",
@@ -263,8 +332,7 @@ def command(options, unit, marker, expected, args):
         "--proc", "/proc", "--remount-ro", "/proc",
         "--dev-bind", "/dev/null", "/dev/null",
         bind, options.project, "/work", "--remount-ro", "/", "--chdir", "/work",
-        "--", "/usr/bin/python3", "-I", "-B", "/bounded.py", unit, json.dumps(expected),
-        options.report_format, *args,
+        "--", "/usr/bin/python3", "-I", "-B", "/bounded.py", unit, json.dumps(expected), *args,
     ]
 
 
@@ -283,6 +351,7 @@ def confirm_removed(group):
 def stop(unit, marker):
     # Read the group while the transient unit is still loaded. A successful
     # stop alone cannot establish that the cgroup was removed.
+    expected = user_service(unit)
     code, raw = capture([*CONTROL, "show", "--property=Description,ControlGroup", unit], 3, 8192)
     lines = raw.split(b"\n")
     descriptions = [line for line in lines if line.startswith(b"Description=")]
@@ -293,18 +362,131 @@ def stop(unit, marker):
     require(code == 0)
     groups = [line.removeprefix(b"ControlGroup=") for line in lines
               if line.startswith(b"ControlGroup=")]
-    require(len(groups) == 1)
-    confirm_removed(group_path(groups[0].decode(), unit))
+    require(len(groups) == 1 and group_path(groups[0].decode(), unit) == expected)
+    confirm_removed(expected)
 
 
 def unpack(raw, unit, report_format="json"):
+    require(raw.count(b"\n", 0, 4096) >= 2)
     name, header, data = raw.split(b"\n", 2)
     group = group_path(name.decode(), unit)
+    require(group == service_group(unit))
     match = re.fullmatch(rb"([0-6]) (json|text) ([1-9][0-9]{0,7})", header)
     require(match and match[2].decode() == report_format)
     require(int(match[3]) == len(data) <= LIMIT and data.endswith(b"\n"))
     require(report_format == "text" or data.count(b"\n") == 1)
     return group, int(match[1]), data
+
+
+def drain_leaf(leaf, kill_fd):
+    # The only descriptor used to kill descendants identifies the exclusive
+    # leaf we created. A surviving member invalidates even a complete reply.
+    def populated():
+        value = counters(leaf / "cgroup.events").get("populated")
+        require(value in (0, 1))
+        return value
+
+    survivors = populated()
+    if survivors:
+        require(os.write(kill_fd, b"1") == 1)
+        deadline = time.monotonic() + 1
+        while populated():
+            require(time.monotonic() < deadline)
+            time.sleep(0.01)
+    require(not (leaf / "cgroup.procs").read_text().strip())
+    return survivors
+
+
+def run_workload(unit, invocation):
+    parent = service_group(unit)
+    verify_service(unit, observer=True)
+    require(not (parent / "cgroup.subtree_control").read_text().strip()
+            and {p.name for p in parent.iterdir() if p.is_dir()} == {"observer"})
+    (parent / "cgroup.subtree_control").write_text("+cpu +memory +pids")
+    require(CONTROLLERS <= set((parent / "cgroup.subtree_control").read_text().split()))
+    leaf = parent / "workload"
+    leaf.mkdir()
+    identity = leaf.stat()
+    try:
+        for name, value in WORKLOAD.items():
+            (leaf / name).write_text(value)
+        check_limits(leaf, WORKLOAD)
+        initial = sample(leaf)
+        check_sample(initial, fresh=True)
+        require(counters(leaf / "cgroup.events").get("populated") == 0)
+        kill_fd = os.open(leaf / "cgroup.kill", os.O_WRONLY | os.O_NOFOLLOW)
+        try:
+            try:
+                status, raw = capture(invocation, 42, LIMIT + 4096)
+                require(status == 0)
+            finally:
+                survivors = drain_leaf(leaf, kill_fd)
+                # Retain the leaf through the final read, including on OOM or
+                # timeout. The parent alone cannot establish a leaf group kill.
+                final, aggregate = sample(leaf), sample(parent)
+                check_limits(leaf, WORKLOAD)
+                check_limits(parent, PARENT)
+                check_sample(final)
+                check_sample(aggregate)
+                require(not survivors and final["cpu"] > initial["cpu"]
+                        and aggregate["peak"] >= final["peak"])
+        finally:
+            os.close(kill_fd)
+    finally:
+        # No recursive cleanup or writes to a different group on failure.
+        require(os.path.samestat(identity, leaf.stat()))
+        leaf.rmdir()
+    verify_service(unit, observer=True)
+    return raw
+
+
+def check_install(options):
+    for path in (options.geox, options.geox.with_name("geox-worker"), options.libduckdb):
+        require(path.is_absolute() and path.resolve(strict=True) == path and path.is_file())
+    require(options.libduckdb.parts[1] not in {"work", "tools", "proc", "sys", "dev", "bounded.py"})
+
+
+def directory_identity(fd):
+    # A directory can have the same inode in multiple mount namespaces
+    # with different nested mounts or write permissions.
+    info = os.fstat(fd)
+    namespace = os.stat("/proc/self/ns/mnt")
+    return [info.st_dev, info.st_ino, namespace.st_dev, namespace.st_ino]
+
+
+def observe(unit, identity, project, max_bytes, geox, library, report_format, *args):
+    require(stat.S_ISFIFO(os.fstat(1).st_mode))
+    check_report_timer()
+    check_core()
+    check_arguments(report_format, args)
+    group = verify_service(unit, observer=True)
+    options = SimpleNamespace(project=Path(project), max_bytes=int(max_bytes),
+                              geox=Path(geox), libduckdb=Path(library))
+    check_install(options)
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from volume_preflight import inspect_volume
+
+    fd = os.open(options.project, os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        actual = directory_identity(fd)
+        require(identity == json.dumps(actual))
+        volume = inspect_volume(fd, options.project, options.max_bytes)
+        invocation = workload_command(options, unit, dict(volume, inode=actual[1]), args)
+        raw = run_workload(unit, invocation)
+        require(inspect_volume(fd, options.project, options.max_bytes) == volume)
+    finally:
+        os.close(fd)
+
+    # The observer only accepts a complete JSON frame from this service.
+    # Render inside the aggregate cap after the workload leaf is gone.
+    _, code, data = unpack(raw, unit)
+    report = check_report(args[0], code, data)
+    if report_format == "text":
+        data = text_report(args, report).encode()
+    require(0 < len(data) <= LIMIT)
+    require(verify_service(unit, observer=True) == group)
+    header = f"{group}\n{code} {report_format} {len(data)}\n".encode()
+    write_report(header + data)
 
 
 def supervise(options, expected, args):
@@ -326,35 +508,32 @@ def supervise(options, expected, args):
 
 
 def launch(options):
-    sys.path.insert(0, str(Path(__file__).resolve().parent))
-    from volume_preflight import inspect_volume
-
     check_report_timer()
     check_core()
-    for path in (options.geox, options.geox.with_name("geox-worker"), options.libduckdb):
-        require(path.is_absolute() and path.resolve(strict=True) == path and path.is_file())
-    require(options.libduckdb.parts[1] not in {"work", "tools", "proc", "sys", "dev", "bounded.py"})
+    check_install(options)
+    require(options.project.is_absolute())
+    # Pin only the caller's directory identity. The service manager may have
+    # a different mount namespace. All volume inspection is inside the cap.
     fd = os.open(options.project, os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
-        expected = inspect_volume(fd, options.project, options.max_bytes)
-        expected["inode"] = os.fstat(fd).st_ino
+        expected = directory_identity(fd)
         result = supervise(options, expected, arguments(options))
-        require(inspect_volume(fd, options.project, options.max_bytes) ==
-                {k: v for k, v in expected.items() if k != "inode"})
+        info = os.lstat(options.project)
+        require([info.st_dev, info.st_ino] == expected[:2] and directory_identity(fd) == expected)
         return result
     finally:
         os.close(fd)
 
 
 def arguments(options):
-    for path in (options.source, options.output):
-        if path is not None:
-            require(path and not path.startswith(("/", "-")) and ".." not in Path(path).parts)
     if options.mode == "run":
         require(options.output is not None and options.limit is None)
-        return ["run", options.source, "--output", options.output]
-    require(options.output is None and options.limit is not None and 0 < options.limit < 2**64)
-    return ["preview", options.source, "--limit", str(options.limit)]
+        args = ["run", options.source, "--output", options.output]
+    else:
+        require(options.mode == "preview" and options.output is None and options.limit is not None)
+        args = ["preview", options.source, "--limit", str(options.limit)]
+    check_arguments(options.report_format, args)
+    return args
 
 
 def interrupted(_signum, _frame):
@@ -416,5 +595,9 @@ def main():
 if __name__ == "__main__":
     if __file__ == "/bounded.py":
         inside(*sys.argv[1:])
+    elif sys.argv[1:2] == ["--observer"]:
+        signal.signal(signal.SIGTERM, interrupted)
+        signal.signal(signal.SIGHUP, interrupted)
+        observe(*sys.argv[2:])
     else:
         sys.exit(main())
