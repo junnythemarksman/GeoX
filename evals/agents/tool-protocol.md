@@ -3,8 +3,9 @@
 This protocol uses [a single-session broker](tool_capture.py), [a separate
 evaluator](tool_trial.py) and [synthetic cases](tool_cases.py). The public
 development suite and scripted rehearsals test tooling. Neither measures
-model performance. An optional paid Astra API adapter is supplied;
-credentials, an isolation launcher and automatic publication are not included.
+model performance. An optional paid Astra API adapter and same-host Linux
+broker isolation launcher are supplied; credentials and automatic publication
+are not included.
 Existing one-shot collections use their own version numbers.
 
 ## Evidence status
@@ -149,12 +150,42 @@ Invoke it with an absolute, independently verified isolation launcher after
 from reading adapter memory, credentials and `/proc` as well as the evaluator.
 The adapter gives the broker an empty environment, does not retry API calls,
 and keeps a private audit. Its model-ID check does not establish a stable
-snapshot. Only mocked tests have run; live API compatibility and the external
-isolation mechanism require verification before a trial. `store=false` does
+snapshot. Only mocked API tests have run; live API compatibility requires
+verification before a trial. `store=false` does
 not by itself establish zero data retention; review the provider's data
 handling terms before sending even synthetic prompts. Provider usage from a
 rejected response can differ from broker totals, so reconcile the private
 adapter audit before reporting efficiency.
+
+The [bubblewrap launcher](isolate_broker.py) is an optional same-host
+isolation mechanism for Ubuntu's merged `/usr`. It exposes just one packet,
+the pinned CLI and broker, minimal system runtime files and a new private
+receipt directory; it creates separate user, PID and network namespaces.
+It fails closed when its prerequisites are unavailable. Its Linux kernel
+test is opt-in and must be run on the actual collection host; a skip is not
+evidence. Record the result, configuration, launcher hash and limitations in
+the isolation log before using its digest. This does not independently verify
+the model service or protect against a compromised trusted host.
+
+```sh
+(cd evals/agents && GEOX_TEST_BWRAP=1 /usr/bin/python3 -B -m unittest -v test_isolate_broker)
+```
+
+The launcher accepts an absolute CLI path, one committed packet and a
+receipt path of the form `staging/KEY/KEY.json`, where `KEY` is the
+32-character packet session ID. The operator creates only the private
+`0700` staging parent. The launcher creates each `KEY` directory once and
+never retries it. Keep adapter audits elsewhere. After collection, review
+and copy each receipt to the separate flat directory used by `freeze`.
+For one scheduled packet, with a private API key already configured and
+the isolation log reviewed, the adapter and launcher can be combined as follows:
+
+```sh
+python3 -I -B evals/agents/astra_adapter.py \
+  --audit "$audit/$key.jsonl" --isolation-log-sha256 "$log_digest" -- \
+  /usr/bin/python3 -I -B "$PWD/evals/agents/isolate_broker.py" \
+  "$cli" "$packet" "$staging/$key/$key.json"
+```
 
 The initial message defines the actions. Executable tasks allow fixed
 version, guide, capabilities, docs, schema, check, review and plan commands,
