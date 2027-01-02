@@ -39,7 +39,7 @@ while preserving the chosen name. The owner still needs to resolve the
 public naming risk for the intended markets. No trademark clearance or
 registry control is inferred.
 
-The [notice index](../THIRD_PARTY_NOTICES.md) and five supporting files now
+The [notice index](../THIRD_PARTY_NOTICES.md) and supporting files now
 ship in both private installation modes under `share/geox`. The installer
 includes them in `SHA256SUMS`. The following checks passed on a working tree
 based on `c0684535d7fecbd43a49d01a220753041fcfdc8e`.
@@ -73,6 +73,14 @@ the underlying assets, license texts and attribution before refreshing the
 files. The script limits source checks to CSV, JSON, Parquet and PNG files
 in the documented public directories. New asset types or directories need
 explicit review.
+
+After the [ELF review](evidence/m4-binary-notice-review.md), the private
+installer gained [offline runtime notices](runtime-notices/README.md) for
+Rust 1.95.0, five additional dependency versions, CLDR 48, UCD 17.0.0,
+ICU data and IANA 2026f. It checks the pinned manifest and each installed
+file in both modes. Tests cover altered manifests and substitutions for
+addr2line, miniz_oxide and ICU data. The source digests and unresolved
+upstream build correspondence are documented in the runtime guide.
 
 ## Decisions still needed
 

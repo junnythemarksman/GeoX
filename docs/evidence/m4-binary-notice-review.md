@@ -17,9 +17,8 @@ No binary redistribution approval is recorded here.
   0.1.27. The [Cargo appendix](LICENSES-cargo.md) targets the project
   graph and omits these exact versions. Rust 1.95.0's local
   `share/doc/rust/COPYRIGHT-library.html` lists only gimli, hashbrown and
-  rustc-demangle of those five. It is referenced but absent from the
-  installation. Include reviewed runtime notices and account for the two
-  omissions using the [matching archives](../m4-rights-review.md#rust-and-native-code).
+  rustc-demangle of those five. Following the initial check, the installer
+  now includes the [original report and all five packages' license files](../runtime-notices/README.md#rust-1950).
   Source paths provide a lower bound on coverage.
 - **H3 and Thrift.** The worker exposes `h3o::` and `h3o_bit::` symbols.
   The [supplement](third-party-notice-draft.md) preserves both projects'
@@ -35,10 +34,10 @@ No binary redistribution approval is recorded here.
   Snappy, Zstandard, RE2, jemalloc, mbed TLS, utf8proc and t-digest.
   The [native appendix](LICENSES-native.md) includes their packaged
   notices. Symbols `duckdb::collation::collation_dictionary` and
-  `duckdb::datetime::TZ_COMPRESSED` confirm embedded tables. Reconcile the
-  [CLDR 48, UCD 17 and IANA 2026f inputs](../m4-rights-review.md#rust-and-native-code)
-  with their specific terms. The utf8proc and unicode-ident credits do
-  not identify those inputs. A symbol match alone cannot establish every
+  `duckdb::datetime::TZ_COMPRESSED` confirm embedded tables. The
+  [CLDR 48, UCD 17, ICU data and IANA 2026f notices](../runtime-notices/README.md#duckdb-201-embedded-data)
+  accompany the installation. DuckDB's generator references moving URLs.
+  Exact upstream build inputs remain unverified. A symbol match alone cannot establish every
   source file or required attribution.
 - **GEOS.** Neither GeoX executable has a GEOS `DT_NEEDED` entry. The
   [worker](../../worker/src/functions/spatial.rs) loads the system C

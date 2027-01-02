@@ -34,6 +34,13 @@ def check_bounded_payload(prefix):
         invalid-resolution.geox invalid-syntax.geox nullable-input.geox unknown-field.geox
     """.split()
     references.extend(f"fixtures/first-run/{name}" for name in fixtures)
+    notices = Path("docs/runtime-notices")
+    references.append(notices / "SHA256SUMS")
+    for line in (root / notices / "SHA256SUMS").read_text().splitlines():
+        name = line.split("  ", 1)[1]
+        if not name or Path(name).name != name or name == "..":
+            raise ValueError("invalid runtime notice path")
+        references.append(notices / name)
     for pattern in ("spec/*.md", "spec/schemas/*.json"):
         references.extend(source.relative_to(root) for source in root.glob(pattern))
     copied.update({Path("share/geox") / name: root / name for name in references})

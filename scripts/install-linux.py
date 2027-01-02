@@ -15,6 +15,7 @@ import tomllib
 ROOT = Path(__file__).resolve().parents[1]
 TARGET = "x86_64-unknown-linux-gnu"
 SKILL = "skills/geox/SKILL.md"
+RUNTIME_NOTICES_SHA256 = "246c94ee80e0dcdf733bbd5837a7cf8fe6852c7545627c4c3f564c81a844e261"
 # Do not collect unrelated local data or prior output from a fixture directory.
 FIXTURES = """
     README.md acceptance.py geox.toml main.geox expected.json
@@ -80,6 +81,22 @@ def install_reference(share):
         dest = share / name
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(ROOT / name, dest)
+    # Use the reviewed list only, even when other local material is present.
+    notices = Path("docs/runtime-notices")
+    (share / notices).mkdir()
+    manifest = notices / "SHA256SUMS"
+    shutil.copyfile(ROOT / manifest, share / manifest)
+    data = (share / manifest).read_bytes()
+    if hashlib.sha256(data).hexdigest() != RUNTIME_NOTICES_SHA256:
+        raise RuntimeError("runtime notice manifest differs from the reviewed version")
+    for line in data.decode("ascii").splitlines():
+        digest, name = line.split("  ", 1)
+        if not name or Path(name).name != name or name == "..":
+            raise RuntimeError("invalid runtime notice path")
+        dest = share / notices / name
+        shutil.copyfile(ROOT / notices / name, dest)
+        if hashlib.sha256(dest.read_bytes()).hexdigest() != digest:
+            raise RuntimeError(f"runtime notice checksum mismatch for {name}")
 
 
 def verify_skill(share, versions, skill):

@@ -144,6 +144,17 @@ class InstallTest(unittest.TestCase):
         self.assertTrue(os.access(engine, os.X_OK))
         self.assertTrue(os.access(engine.with_name("geox-worker"), os.X_OK))
         manifest = (prefix / "SHA256SUMS").read_text()
+        runtime = prefix / "share/geox/docs/runtime-notices"
+        checks = (runtime / "SHA256SUMS").read_text().splitlines()
+        self.assertEqual(len(checks), 22)
+        self.assertEqual({p.name for p in runtime.iterdir()},
+                         {"SHA256SUMS", *(line.split("  ", 1)[1] for line in checks)})
+        self.assertIn("  share/geox/docs/runtime-notices/SHA256SUMS\n", manifest)
+        for line in checks:
+            digest, name = line.split("  ", 1)
+            self.assertIn(f"{digest}  share/geox/docs/runtime-notices/{name}\n", manifest)
+        subprocess.run(["sha256sum", "--check", "--quiet", "--strict", "SHA256SUMS"],
+                       cwd=runtime, check=True)
         for notice in ("THIRD_PARTY_NOTICES.md", "docs/evidence/source-notice-draft.md",
                        "docs/evidence/third-party-notice-draft.md", "docs/evidence/LICENSES-cargo.md",
                        "docs/evidence/LICENSES-native.md", "docs/evidence/cargo-inventory-linux-x86_64.json"):
@@ -164,6 +175,30 @@ class InstallTest(unittest.TestCase):
                 self.assertRaisesRegex(SystemExit, "LICENSES-native.md"):
             self.install()
         self.assertFalse((self.root / "new prefix").exists())
+
+    def test_altered_runtime_notices_abort_installation(self):
+        real_copy = shutil.copyfile
+
+        def copyfile(source, destination, **kwargs):
+            result = real_copy(source, destination, **kwargs)
+            if source.parent.name == "runtime-notices" and source.name == damaged:
+                destination.write_bytes(b"changed")
+            return result
+
+        for damaged in ("SHA256SUMS", "addr2line-0.25.1-LICENSE-MIT",
+                        "miniz_oxide-0.8.9-LICENSE", "icu-data-2026f-LICENSE"):
+            with self.subTest(damaged=damaged), patch.object(shutil, "copyfile", side_effect=copyfile), \
+                    self.assertRaisesRegex(SystemExit, "runtime notice"):
+                self.install()
+            self.assertFalse((self.root / "new prefix").exists())
+
+    def test_runtime_notice_versions_match_build(self):
+        root = INSTALLER.parents[1]
+        guide = (root / "docs/runtime-notices/README.md").read_text()
+        self.assertIn('channel = "1.95.0"', (root / "rust-toolchain.toml").read_text().splitlines())
+        self.assertIn("version=2.0.1", SETUP.read_text().splitlines())
+        self.assertIn("## Rust 1.95.0", guide)
+        self.assertIn("## DuckDB 2.0.1 embedded data", guide)
 
     def test_notice_generation_refuses_unverified_archives(self):
         notices = runpy.run_path(str(INSTALLER.with_name("release-notices.py")))

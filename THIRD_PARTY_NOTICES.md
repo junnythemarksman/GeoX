@@ -12,7 +12,8 @@ and private Linux installations. Redistribution review is still open.
 | Rust H3, GeoParquet and math libraries | [Supplementary credits](docs/evidence/third-party-notice-draft.md) include H3, Apache Thrift, Apache Parquet Format, integer encoding, zmij and libm. |
 | DuckDB 2.0.1 | The installer copies the shared library. [Native licenses](docs/evidence/LICENSES-native.md) cover the DuckDB source license and component notices. The Rust binding has a [separate MIT notice](docs/evidence/third-party-notice-draft.md#worker-database-binding-and-native-library). |
 | GEOS 3.12.1 | GeoX can load GEOS for polygon and join operations. Ubuntu supplies the libraries separately. [Package notices and LGPL 2.1](docs/evidence/LICENSES-native.md) accompany this installation. |
-| Rust standard library | Rust contributors retain their copyrights. See the [Rust 1.95.0 terms](https://github.com/rust-lang/rust/blob/59807616e1fa2540724bfbac14d7976d7e4a3860/COPYRIGHT) and `share/doc/rust/COPYRIGHT-library.html` beneath the build toolchain's `rustc --print sysroot`. Runtime dependency review remains open. |
+| Rust standard library | The [offline runtime notices](docs/runtime-notices/README.md#rust-1950) include the Rust 1.95.0 copyright report and licenses for the five runtime packages identified in both executables. |
+| DuckDB embedded data | [Unicode and time-zone credits](docs/runtime-notices/README.md#duckdb-201-embedded-data) cover CLDR 48, Unicode Character Database 17.0.0, ICU data and IANA 2026f. |
 
 ## Reference systems, samples and figures
 

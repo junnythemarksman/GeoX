@@ -1,0 +1,3 @@
+# Preserve upstream license bytes, including whitespace in rustc's generated HTML.
+docs/runtime-notices/* -text
+docs/runtime-notices/rust-1.95.0-COPYRIGHT-library.html whitespace=-blank-at-eol,-blank-at-eof
