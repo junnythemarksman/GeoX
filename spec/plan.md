@@ -4,6 +4,15 @@
 
 With `--json` the report has a `plan` field. The [IR version 5 schema](schemas/ir-v5.json) defines its shape. A plan approves nothing and gives no estimates.
 
+`geox agent review <file> --json` uses the same static checks and IR to emit
+an [agent review](schemas/agent-review-v1.json). It reports the output
+schema, semantic hash, effects and each known `unspecified` execution blocker
+in node order. Its status is `blocked` when blockers exist and `unknown`
+otherwise: neither status establishes authorization, dataset availability,
+runtime behavior or the semantic correctness of the requested analysis. The
+summary omits source literals, inline geometries and policy roots. It does not
+open dataset files. Static-check diagnostics retain their existing contract.
+
 Version 5 defines [non-null Float64 comparisons](types.md#float64-comparisons),
 [String and Bool order](types.md#string-and-bool-order) and
 [sorting complete rows](types.md#deterministic-sorting). It removes `value_order`.

@@ -6,7 +6,7 @@ use std::process::{Command, Output};
 
 use serde_json::{json, Value};
 
-const UNIMPLEMENTED: [&str; 7] = ["init", "doctor", "schema", "lint", "test", "explain", "mcp"];
+const UNIMPLEMENTED: [&str; 6] = ["init", "doctor", "lint", "test", "explain", "mcp"];
 
 pub fn geox(args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_geox"))
@@ -75,13 +75,18 @@ fn help_lists_every_command() {
     let (implemented, planned) = help.split_once("not implemented").unwrap();
     assert!(implemented.contains("check <file>"));
     for usage in [
+        "schema <dataset>",
         "fmt [--check] <file>",
         "plan <file>",
         "preview <file> --limit <rows>",
         "run <file> --output <path>",
         "docs search <query>",
         "docs show <name>",
+        "docs stage <name>",
+        "docs diagnostic <code>",
         "agent skill",
+        "agent capabilities",
+        "agent review <file>",
     ] {
         assert!(implemented.contains(usage), "{usage}");
     }
@@ -172,6 +177,13 @@ fn usage_errors_exit_2() {
         &["agent", "--json"],
         &["agent", "unknown", "--json"],
         &["agent", "skill", "extra", "--json"],
+        &["agent", "capabilities", "extra", "--json"],
+        &["agent", "review", "--json"],
+        &["agent", "review", "a.geox", "b.geox", "--json"],
+        &["schema", "--json"],
+        &["schema", " ", "--json"],
+        &["schema", "pings", "extra", "--json"],
+        &["schema", "--unknown", "--json"],
         &["fmt", "--json"],
         &["fmt", "a.geox", "b.geox", "--json"],
         &["fmt", "--write", "a.geox", "--json"],

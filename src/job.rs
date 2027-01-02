@@ -162,7 +162,8 @@ pub struct GeometryMetadata {
 }
 
 impl ColumnType {
-    pub(crate) fn from_type(ty: crate::semantics::Type) -> Option<Self> {
+    /// Maps a GeoX type to its portable scalar or geometry representation.
+    pub fn from_type(ty: crate::semantics::Type) -> Option<Self> {
         use crate::semantics::Type;
         Some(match ty {
             Type::Bool => ColumnType::Bool,

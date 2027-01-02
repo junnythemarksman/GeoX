@@ -1,0 +1,52 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GeoX declared dataset schema, version 1",
+  "description": "The schema field of a successful geox schema report. Source declarations only. No dataset has been opened.",
+  "type": "object",
+  "required": ["schema_version", "source", "dataset", "format", "fields"],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "source": { "const": "manifest" },
+    "dataset": { "$ref": "#/$defs/identifier" },
+    "format": { "enum": ["csv", "parquet"] },
+    "fields": {
+      "description": "Fields in manifest order.",
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/field" }
+    }
+  },
+  "$defs": {
+    "identifier": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" },
+    "field": {
+      "type": "object",
+      "required": ["name", "type", "nullable", "crs"],
+      "properties": {
+        "name": { "$ref": "#/$defs/identifier" },
+        "nullable": { "type": "boolean" }
+      },
+      "oneOf": [
+        {
+          "properties": {
+            "type": { "enum": ["Bool", "Int64", "Float64", "String", "Timestamp<UTC,ms>"] },
+            "crs": { "type": "null" }
+          }
+        },
+        {
+          "properties": {
+            "type": { "enum": ["Point<OGC:CRS84>", "Polygon<OGC:CRS84>", "MultiPolygon<OGC:CRS84>"] },
+            "crs": { "const": "OGC:CRS84" },
+            "nullable": { "const": false }
+          }
+        },
+        {
+          "properties": {
+            "type": { "enum": ["Point<EPSG:3857>", "Polygon<EPSG:3857>", "MultiPolygon<EPSG:3857>"] },
+            "crs": { "const": "EPSG:3857" },
+            "nullable": { "const": false }
+          }
+        }
+      ]
+    }
+  }
+}

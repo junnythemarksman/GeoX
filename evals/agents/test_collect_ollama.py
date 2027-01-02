@@ -146,6 +146,7 @@ class CollectionTests(unittest.TestCase):
     def test_published_pilot_links_frozen_collector_and_public_prompts(self):
         import collect_ollama_v1 as original
 
+        self.skill = score.ARCHIVED_SKILL
         metadata = corpus.HERE / "pilot-sqlcoder-collection.json"
         info = json.loads(metadata.read_bytes())
         report = json.loads((corpus.HERE / "pilot-sqlcoder.json").read_bytes())
@@ -158,6 +159,16 @@ class CollectionTests(unittest.TestCase):
             prompt = original.request(info["model"], self.skill.read_text(), packet.decode())["prompt"]
             self.assertEqual(info["tasks"][key]["prompt_sha256"], original.sha(prompt.encode()))
             self.assertEqual(info["tasks"][key]["packet_sha256"], original.sha(packet))
+
+    def test_archived_skill_replays_only_with_the_pinned_bytes(self):
+        self.skill = score.ARCHIVED_SKILL
+        self.assertEqual(score.digest(self.skill), score.ARCHIVED_SHA256)
+        self.collect(lambda _: dict(model=self.model, response="test", done=True))
+        self.verify()
+        tampered = self.root / "changed.md"
+        tampered.write_bytes(self.skill.read_bytes() + b"!")
+        with patch.object(score, "ARCHIVED_SKILL", tampered), self.assertRaises(ValueError):
+            self.verify()
 
     def test_drift_prevents_import(self):
         def generate(payload):

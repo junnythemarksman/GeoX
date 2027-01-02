@@ -14,6 +14,8 @@ from pathlib import Path
 import corpus
 import trial
 
+ARCHIVED_SKILL = corpus.HERE / "archive" / "skill-ir5.md"
+ARCHIVED_SHA256 = "edb3fb168f817678b2f72d12977f071a3c837289ca35ab7599497929d49a2061"
 METRICS = ("elapsed_ms", "tool_calls", "input_tokens", "output_tokens")
 # Expected effective limits for corpus.manifest and the supported preview profile.
 LIMITS = dict(max_input_bytes=1048576, max_output_rows=100, timeout_ms=10000,
@@ -220,7 +222,11 @@ def check_collection(directory, capture, raw):
         import collect_ollama_1024 as collector
     else:
         raise ValueError("unsupported collection version")
-    skill = (corpus.HERE.parents[1] / "skills/geox/SKILL.md").read_bytes()
+    # Never load a reference from the capture. Match one frozen historical
+    # reference or the current repository guide, then verify the prompt hashes.
+    reference = (ARCHIVED_SKILL if info["skill_sha256"] == ARCHIVED_SHA256
+                 else corpus.HERE.parents[1] / "skills/geox/SKILL.md")
+    skill = reference.read_bytes()
     if (type(info["tasks"]) is not dict or info["tasks"].keys() != corpus.TASKS.keys()
             or any(type(info[k]) is not str or not info[k] for k in ("model", "service_version", "digest"))
             or "cloud" in info["model"].lower() or not re.fullmatch("[0-9a-f]{64}", info["digest"])

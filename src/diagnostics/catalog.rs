@@ -60,7 +60,7 @@ pub enum Code {
     CliUnwritableSource,
     /// `geox fmt --check` found a file that is not in the canonical layout.
     FmtNotCanonical,
-    /// `geox docs show` was given a name that no builtin has.
+    /// A builtin, stage or diagnostic lookup has no entry for this name.
     DocsUnknownName,
     /// Malformed syntax.
     ParseSyntax,

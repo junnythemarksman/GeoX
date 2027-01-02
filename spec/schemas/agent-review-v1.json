@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GeoX static agent review v1",
+  "type": "object",
+  "required": ["schema_version", "status", "semantic_hash", "output", "effects", "blockers", "unknowns"],
+  "properties": {
+    "schema_version": {"const": 1},
+    "status": {"enum": ["blocked", "unknown"]},
+    "semantic_hash": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+    "output": {"type": "array", "items": {"type": "object", "required": ["name", "type", "nullable", "geometry"], "properties": {"name": {"type": "string"}, "type": {"type": "string"}, "nullable": {"type": "boolean"}, "geometry": {"type": ["object", "null"]}}}},
+    "effects": {"type": "array", "items": {"type": "string"}, "uniqueItems": true},
+    "blockers": {"type": "array", "items": {"type": "object", "required": ["node", "operation", "span", "reason", "guidance"], "properties": {"node": {"type": "string", "pattern": "^n[1-9][0-9]*$"}, "operation": {"type": "string"}, "span": {"type": "object", "required": ["start", "end"], "properties": {"start": {"type": "integer", "minimum": 0}, "end": {"type": "integer", "minimum": 0}}}, "reason": {"enum": ["null_operand", "integer_overflow", "float_non_finite", "nan_comparison", "null_group_key", "null_placement", "sort_ties", "order_after_sort"]}, "guidance": {"type": "string"}}}},
+    "unknowns": {"type": "array", "items": {"type": "string"}, "uniqueItems": true}
+  },
+  "allOf": [
+    {"if": {"properties": {"status": {"const": "blocked"}}}, "then": {"properties": {"blockers": {"minItems": 1}}}},
+    {"if": {"properties": {"status": {"const": "unknown"}}}, "then": {"properties": {"blockers": {"maxItems": 0}}}}
+  ]
+}

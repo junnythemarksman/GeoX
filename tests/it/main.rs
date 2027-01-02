@@ -2,6 +2,7 @@
 
 mod cli;
 mod diagnostics;
+mod discovery;
 mod docs;
 mod examples;
 mod format;
@@ -12,5 +13,6 @@ mod parser;
 mod plan;
 mod position;
 mod run;
+mod schema;
 mod semantics;
 mod sql;

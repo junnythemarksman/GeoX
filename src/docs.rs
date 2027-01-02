@@ -1,7 +1,15 @@
-//! `geox docs`: the registry of builtins as text and JSON.
+//! Offline discovery for this build. These commands never inspect the project.
 //!
 //! `spec/schemas/docs-v1.json` describes the `docs` field of the JSON report.
 //! New fields may be added without a new [`DOCS_VERSION`].
+
+mod capabilities;
+mod diagnostic;
+mod stage;
+
+pub use capabilities::capabilities;
+pub use diagnostic::diagnostic_command;
+pub use stage::stage_command;
 
 use geox::diagnostics::{Code, Diagnostic, Report};
 use geox::registry::{lookup, search, Builtin, BUILTINS};
@@ -14,6 +22,17 @@ const DOCS_VERSION: u32 = 1;
 
 const STATUS: &str = "`geox check` and `geox plan` work without a worker. \
                       `geox run` requires a matching local `geox-worker`.";
+
+fn unknown_topic(kind: &str, name: &str) -> Report {
+    Report::new(vec![Diagnostic {
+        actual: Some(json!({"kind": kind, "name": name})),
+        hint: Some("Use `geox agent capabilities` to check the exact spelling.".into()),
+        ..Diagnostic::error(
+            Code::DocsUnknownName,
+            format!("No {kind} entry for `{name}`."),
+        )
+    }])
+}
 
 /// Lists the builtins that match `query`. Finding none is not an error.
 pub fn search_command(query: &str) -> Success {

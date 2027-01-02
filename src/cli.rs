@@ -8,10 +8,10 @@ use geox::ir::IR_VERSION;
 use geox::manifest::LANGUAGE_VERSION;
 use serde_json::{json, Value};
 
-use crate::{check, docs, fmt, plan, run_command};
+use crate::{check, docs, fmt, plan, run_command, schema};
 
 /// The commands of roadmap section 6.1 that this build lacks.
-const PLANNED_COMMANDS: [&str; 7] = ["init", "doctor", "schema", "lint", "test", "explain", "mcp"];
+const PLANNED_COMMANDS: [&str; 6] = ["init", "doctor", "lint", "test", "explain", "mcp"];
 
 /// The result of a successful command in both output forms.
 pub struct Success {
@@ -43,6 +43,13 @@ pub fn execute(args: &[OsString]) -> Result<Success, Report> {
     match words[..] {
         ["--version" | "-V"] => Ok(version()),
         ["--help" | "-h"] => Ok(help()),
+        ["schema", dataset] if !dataset.starts_with('-') && !dataset.trim().is_empty() => {
+            schema::run(dataset).map_err(Report::new)
+        }
+        ["schema", "--", dataset] if !dataset.trim().is_empty() => {
+            schema::run(dataset).map_err(Report::new)
+        }
+        ["schema", ..] => Err(usage_error("Use `geox schema <dataset>`.".into())),
         ["fmt", ref args @ ..] => fmt_command(args),
         ["check", ref args @ ..] => {
             let (file, _) = one_file("check", args, None)?;
@@ -67,7 +74,15 @@ pub fn execute(args: &[OsString]) -> Result<Success, Report> {
         }
         ["docs", ref args @ ..] => docs_command(args),
         ["agent", "skill"] => Ok(agent_skill()),
-        ["agent", ..] => Err(usage_error("Use `geox agent skill`.".into())),
+        ["agent", "capabilities"] => Ok(docs::capabilities()),
+        ["agent", "review", ref args @ ..] => {
+            let (file, _) = one_file("agent review", args, None)?;
+            crate::agent_review::run(file).map_err(Report::new)
+        }
+        ["agent", ..] => Err(usage_error(
+            "Use `geox agent skill`, `geox agent capabilities` or `geox agent review <file>`."
+                .into(),
+        )),
         [command, ..] if PLANNED_COMMANDS.contains(&command) => {
             Err(Report::new(vec![Diagnostic {
                 actual: Some(json!({"command": command})),
@@ -146,8 +161,8 @@ fn file_and_option<'a>(
     Ok((file, value))
 }
 
-/// Reads `search [--] <query>` or `show [--] <name>`. Only an operand after
-/// `--` may start with a dash.
+/// Reads a docs action and its operand. Only an operand after `--` may start
+/// with a dash.
 fn docs_command(args: &[&str]) -> Result<Success, Report> {
     let (action, operand) = match *args {
         [action, "--", operand] => (action, operand),
@@ -157,8 +172,10 @@ fn docs_command(args: &[&str]) -> Result<Success, Report> {
     match action {
         "search" if !operand.trim().is_empty() => Ok(docs::search_command(operand)),
         "show" => docs::show_command(operand),
+        "stage" => docs::stage_command(operand),
+        "diagnostic" => docs::diagnostic_command(operand),
         _ => Err(usage_error(
-            "`docs` takes `search` and one query that is not blank, or `show` and one name.".into(),
+            "Use `docs search <query>`, `docs show <name>`, `docs stage <name>` or `docs diagnostic <code>`.".into(),
         )),
     }
 }
@@ -221,6 +238,9 @@ fn help() -> Success {
          \x20     --json     Print exactly one JSON object on stdout\n\
          \n\
          Commands:\n\
+         \x20 schema <dataset>\n\
+         \x20     Show the format and fields declared in geox.toml without\n\
+         \x20     opening the dataset.\n\
          \x20 fmt [--check] <file>\n\
          \x20     Rewrite the file in the canonical layout. With --check, write\n\
          \x20     nothing and fail if the layout differs.\n\
@@ -252,8 +272,18 @@ fn help() -> Success {
          \x20     query. Quote a query of several words.\n\
          \x20 docs show <name>\n\
          \x20     Print the signature, rules and examples of one builtin.\n\
+         \x20 docs stage <name>\n\
+         \x20     Show the syntax, rules and an example for one stage.\n\
+         \x20 docs diagnostic <code>\n\
+         \x20     Show the phase, exit code and guidance for one diagnostic.\n\
          \x20 agent skill\n\
          \x20     Print the bundled offline guide and its source path.\n\
+         \x20 agent capabilities\n\
+         \x20     List supported commands, effects, stages, builtins and\n\
+         \x20     diagnostic codes.\n\
+         \x20 agent review <file>\n\
+         \x20     Summarize checked output, static blockers and unknowns without\n\
+         \x20     opening datasets.\n\
          \n\
          Planned commands, not implemented in this build:\n\
          \x20 {}",

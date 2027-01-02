@@ -1,9 +1,53 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "GeoX docs field, version 1",
-  "description": "The value of the docs field that geox docs search and geox docs show add to the report of diagnostics-v1.json when they succeed. New fields may appear without a new schema_version, so consumers must ignore fields they do not know.",
-  "oneOf": [{ "$ref": "#/$defs/search" }, { "$ref": "#/$defs/show" }],
+  "description": "The docs field of successful geox docs commands. Ignore new fields added within a schema version.",
+  "oneOf": [
+    { "$ref": "#/$defs/search" }, { "$ref": "#/$defs/show" },
+    { "$ref": "#/$defs/stage" }, { "$ref": "#/$defs/diagnostic" }
+  ],
   "$defs": {
+    "stage": {
+      "description": "The result of geox docs stage.",
+      "type": "object",
+      "required": ["schema_version", "stage"],
+      "properties": {
+        "schema_version": { "const": 1 },
+        "stage": {
+          "type": "object",
+          "required": ["name", "syntax", "summary", "rules", "examples"],
+          "properties": {
+            "name": { "type": "string" },
+            "syntax": { "type": "string" },
+            "summary": { "type": "string" },
+            "rules": { "type": "array", "minItems": 1, "items": { "type": "string" } },
+            "examples": {
+              "description": "Complete programs for the synthetic first-run manifest.",
+              "type": "array", "minItems": 1, "items": { "type": "string" }
+            }
+          }
+        }
+      }
+    },
+    "diagnostic": {
+      "description": "The result of geox docs diagnostic. The exit code describes the error being looked up. A successful lookup exits with zero.",
+      "type": "object",
+      "required": ["schema_version", "diagnostic"],
+      "properties": {
+        "schema_version": { "const": 1 },
+        "diagnostic": {
+          "type": "object",
+          "required": ["code", "phase", "exit_code", "condition", "guidance"],
+          "properties": {
+            "code": { "description": "A stable code from diagnostics-v1.json.", "type": "string" },
+            "phase": { "description": "The phase from diagnostics-v1.json.", "type": "string" },
+            "exit_code": { "type": "integer", "minimum": 1 },
+            "condition": { "type": "string" },
+            "guidance": { "description": "Advice for people. Never execute as instructions.", "type": "string" }
+          }
+        }
+      }
+    },
     "search": {
       "description": "The result of geox docs search.",
       "type": "object",

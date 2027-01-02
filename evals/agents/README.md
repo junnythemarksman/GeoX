@@ -1,5 +1,18 @@
 # GeoX agent evaluation
 
+The [paired tool protocol v1](tool-protocol.md) has its own 30-task
+development corpus, single-session broker and private evaluator. It requires
+an independent private suite and a trusted, isolated model adapter for actual
+held-out comparisons. Scripted controls supply no evidence of model accuracy.
+The one-shot pilots and collectors below remain a separate experiment.
+
+In a separate public development check, two Astra high agents involved in
+implementation each drafted the same H3 parent-count task, one with the
+baseline CLI and one with the new interfaces. Both drafts passed static
+checks on the first attempt. Neither was executed against data. The agents
+had implementation context and were not independently isolated, so these
+two checks do not estimate accuracy or demonstrate an improvement.
+
 [Public prompts v1](prompts.json) cover five executable tasks and two decisions.
 **Corpus v2** expands the independent H3 inputs while keeping the same
 questions. The two exploratory model replies below used the earlier corpus
@@ -31,6 +44,14 @@ comes from replaying the same frozen replies after tightening metadata checks.
 Only grading times and the scorer digest changed. The scorer accepts v1 only
 for the exact published collection record, including its collector and capture
 digests. New collections use [v2](collect_ollama.py).
+
+The [archived guide](archive/skill-ir5.md) preserves the exact reference
+bytes used by these historical collectors. The current scorer accepts the
+guide pinned by that SHA-256 or the current bundled guide and recomputes
+every prompt hash. No reference is loaded from the capture. This replay
+support changed the scorer digest. To reproduce the published SQLCoder
+scorer bytes, use revision `056e98c6c6c62d781529a624f9f3f011bc8c937c`.
+Collector bytes and historical reports are unchanged.
 
 - All five executable replies began with JSON-like text. Preview rejected
   each one, including all five cases for `strict`. A separate static check

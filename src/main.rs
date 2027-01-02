@@ -1,9 +1,11 @@
+mod agent_review;
 mod check;
 mod cli;
 mod docs;
 mod fmt;
 mod plan;
 mod run_command;
+mod schema;
 
 use std::ffi::OsString;
 use std::io::{self, Write};

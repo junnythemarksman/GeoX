@@ -1,0 +1,59 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GeoX capabilities field, version 1",
+  "description": "The capabilities field of a successful geox agent capabilities report. This is the CLI vocabulary, independent of project policy, grants, data or installed workers. Ignore unknown fields. Review unknown effects before invoking a command.",
+  "type": "object",
+  "required": [
+    "schema_version", "compiler", "language", "ir", "diagnostics",
+    "commands", "stages", "builtins", "diagnostic_codes"
+  ],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "compiler": { "type": "string" },
+    "language": { "type": "string" },
+    "ir": { "type": "integer" },
+    "diagnostics": { "type": "integer" },
+    "commands": {
+      "description": "Canonical invocations. Every mode accepts --json. Formatting modes are separate because their effects differ.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["usage", "effects"],
+        "properties": {
+          "usage": { "type": "string" },
+          "effects": {
+            "description": "Possible command effects beyond reporting. manifest_read includes project path resolution. worker requires a matching worker. dataset_read covers full inputs even for preview. rows_stdout can disclose records. output_write publishes a new result. Logical plan effects are separate.",
+            "type": "array",
+            "uniqueItems": true,
+            "items": {
+              "enum": ["source_read", "source_write", "manifest_read", "worker", "dataset_read", "rows_stdout", "output_write"]
+            }
+          }
+        }
+      }
+    },
+    "stages": {
+      "description": "Names accepted by geox docs stage.",
+      "type": "array", "uniqueItems": true, "items": { "type": "string" }
+    },
+    "builtins": {
+      "description": "Registry summaries. Use geox docs show with the name for constraints, null handling and examples.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name", "operator_id", "signature", "aggregate", "effects"],
+        "properties": {
+          "name": { "type": "string" },
+          "operator_id": { "type": "string" },
+          "signature": { "type": "string" },
+          "aggregate": { "type": "boolean" },
+          "effects": { "type": "array", "items": { "type": "string" } }
+        }
+      }
+    },
+    "diagnostic_codes": {
+      "description": "Exact codes accepted by geox docs diagnostic.",
+      "type": "array", "uniqueItems": true, "items": { "type": "string" }
+    }
+  }
+}

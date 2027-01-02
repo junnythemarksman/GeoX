@@ -16,7 +16,7 @@ import subprocess
 import sys
 from types import SimpleNamespace
 
-STATIC = {"--help", "-h", "--version", "-V", "agent", "docs", "fmt", "check", "plan"}
+STATIC = {"--help", "-h", "--version", "-V", "agent", "docs", "fmt", "check", "plan", "schema"}
 MAX_DEVICE_BYTES = 1 << 30
 HELPERS = ("geox_trusted.py", "geox_bounded.py", "volume_preflight.py",
            "check_aggregate_parent.py", "check_trusted_launcher.py")

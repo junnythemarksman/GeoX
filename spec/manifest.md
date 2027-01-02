@@ -24,6 +24,28 @@ Dataset and field names must be an `IDENT` of the [grammar](grammar.ebnf), becau
 
 A scalar field type is `Bool`, `Int64`, `Float64`, `String` or `Timestamp<UTC,ms>`. A `?` after the type makes the field nullable. UTC timestamps use the [text interchange profile](rfc-utc-mobility.md). A Parquet dataset can also declare non-null `Point`, `Polygon` or `MultiPolygon` fields with a mandatory `<OGC:CRS84>` or `<EPSG:3857>` suffix under the [GeoParquet contract](vector.md).
 
+## Inspect a declared schema
+
+Run `geox schema pings --json` from the project directory to inspect the
+declaration for `pings`. The command validates the whole manifest, including
+path resolution and requested roots. It needs no program or worker, opens
+no dataset and writes no files. Success grants no access and says nothing
+about the presence, physical schema or values of a data file.
+
+On success the report includes a [version 1 schema object](schemas/schema-v1.json).
+Its `source` is `manifest`. It gives the selected `dataset`, its declared
+`format` and its `fields` in declaration order. Each field has a `name`,
+a `type` without a trailing `?`, a `nullable` flag and a `crs`. Geometry
+types retain the declared CRS in the type string and give it separately
+in `crs`. All other fields have `crs: null`, even fields named `lon` and
+`lat`. Text output marks nullable fields with `?`.
+
+Inspect only authorized metadata. Dataset and field names can be sensitive.
+The command omits dataset paths, policy values and other dataset declarations.
+An unknown dataset gives `GX-BIND-002`. Manifest errors retain their codes
+and byte spans in `geox.toml` without quoting keys or values. Failures omit
+the `schema` object and exit with 2.
+
 ## Paths
 
 If `geox.toml` is a symbolic link, GeoX checks that its final target is inside the project directory before reading it. A link into a subdirectory does not change the project directory.

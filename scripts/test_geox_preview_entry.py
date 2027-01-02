@@ -114,7 +114,7 @@ sys.exit(3)
 
     def test_only_static_commands_exec_engine_unchanged(self):
         self.supervisor.unlink()
-        for command in ["--help", "-h", "--version", "-V", "agent", "docs", "fmt", "check", "plan"]:
+        for command in ["--help", "-h", "--version", "-V", "agent", "docs", "fmt", "check", "plan", "schema"]:
             with self.subTest(command=command):
                 args = ["--json", command, "--", "run", "--json"]
                 result = self.invoke(*args, status=3, static=True)
