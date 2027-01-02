@@ -23,7 +23,7 @@ The default private installer now prepares a bounded preview entry point:
 its `run` and `preview` commands require the resource supervisor and fail
 closed if its prerequisites are unavailable. The Cargo-built developer CLI
 and explicitly unbounded developer installation do not use that supervisor.
-The outer launcher, service manager and caller-side report redirection are
+The trusted manager, service manager and caller-side report redirection are
 outside its service limits. The bounded entry point still requires release
 review and verification on a supported project volume.
 

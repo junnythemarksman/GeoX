@@ -1,9 +1,9 @@
 #!/usr/bin/python3 -I
 """Installed trusted-local GeoX entry point, linked from bin/geox.
 
-Only known static commands can exec the private CLI directly. Execution uses
-the installed supervisor's Python API so no CLI argument can set a supervisor
-option. Exit 125 means a job was unavailable or completion is uncertain.
+Only known static commands can exec the private CLI directly. The trusted
+manager passes execution arguments to a contained admission client.
+Exit 125 means a job was unavailable or completion is uncertain.
 Report delivery may have stopped after a partial write. Discard any report
 on 125 and check for a committed output file before retrying.
 """
@@ -12,13 +12,14 @@ import json
 import os
 from pathlib import Path
 import select
-import signal
 import subprocess
 import sys
 from types import SimpleNamespace
 
 STATIC = {"--help", "-h", "--version", "-V", "agent", "docs", "fmt", "check", "plan"}
 MAX_DEVICE_BYTES = 1 << 30
+HELPERS = ("geox_trusted.py", "geox_bounded.py", "volume_preflight.py",
+           "check_aggregate_parent.py", "check_trusted_launcher.py")
 
 
 class UsageError(Exception):
@@ -67,13 +68,16 @@ def diagnostic_line(fd, message):
         pass
 
 
-def usage(message, as_json):
+def usage_message(message, as_json):
     if as_json:
         diagnostic = dict(code="GX-CLI-001", severity="error", phase="cli", message=message,
                           span=None, expected=None, actual=None, hint=None, fixes=[])
-        diagnostic_line(1, json.dumps(dict(schema_version=1, ok=False, diagnostics=[diagnostic])))
-    else:
-        diagnostic_line(2, f"error[GX-CLI-001]: {message}")
+        return json.dumps(dict(schema_version=1, ok=False, diagnostics=[diagnostic]))
+    return f"error[GX-CLI-001]: {message}"
+
+
+def usage(message, as_json):
+    diagnostic_line(1 if as_json else 2, usage_message(message, as_json))
     return 2
 
 
@@ -86,12 +90,11 @@ def installed_file(path):
 def main(argv):
     end = argv.index("--") if "--" in argv else len(argv)
     as_json = "--json" in argv[:end]
-    words = [arg for arg in argv[:end] if arg != "--json"]
+    mode = next((arg for arg in argv[:end] if arg != "--json"), None)
     try:
         private = Path(__file__).resolve(strict=True).parent
-        if not words:
+        if mode is None:
             raise UsageError("No command was given. Run `geox --help` for usage.")
-        mode = words[0]
         if mode in STATIC:
             cli = installed_file(private / "geox")
             os.execv(cli, [str(cli), *argv])
@@ -99,16 +102,11 @@ def main(argv):
             raise UsageError("Unsupported command. Run `geox --help` for usage.")
         if any(os.fsencode(arg) != arg.encode("utf-8") for arg in argv):
             raise UsageError("Every argument must be valid UTF-8.")
-        options = parse_job(mode, words[1:], argv[end + 1:])
-        options.report_format = "json" if as_json else "text"
-        options.project = Path.cwd()
-        options.max_bytes = MAX_DEVICE_BYTES
-        options.geox = private / "geox"
-        options.libduckdb = private.parents[1] / "lib/libduckdb.so"
-        installed_file(private / "geox_bounded.py")
-        installed_file(private / "volume_preflight.py")
+        for helper in HELPERS:
+            installed_file(private / helper)
         sys.path.insert(0, str(private))
-        from geox_bounded import interrupted, launch, warn, write_report
+        from geox_trusted import main as trusted_main
+        from geox_bounded import warn
     except UsageError as error:
         return usage(str(error), as_json)
     except UnicodeError:
@@ -118,13 +116,10 @@ def main(argv):
         return 125
 
     try:
-        signal.signal(signal.SIGTERM, interrupted)
-        signal.signal(signal.SIGHUP, interrupted)
-        code, data = launch(options)
-        # The service validates and renders the report within its memory limit.
-        write_report(data, fd=2 if code and not as_json else 1)
-        return code
-    except (KeyboardInterrupt, ValueError, RuntimeError, OSError, subprocess.SubprocessError,
+        # Both the prefix and the boundary before the untouched CLI arguments
+        # are fixed here. Only the service client may parse job options.
+        return trusted_main(["--live", str(private.parents[1]), "--", *argv])
+    except (KeyboardInterrupt, ValueError, KeyError, RuntimeError, OSError, subprocess.SubprocessError,
             ImportError, SyntaxError):
         warn("Bounded job unavailable or incomplete. Check for a committed file.")
         return 125

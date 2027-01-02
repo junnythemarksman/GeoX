@@ -9,7 +9,7 @@ import sys
 import tempfile
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import geox_trusted as manager
@@ -114,13 +114,14 @@ def peer(tmp, argv):
 
 
 class Integration(unittest.TestCase):
-    def exchange(self, argv, alter=None):
+    def exchange(self, argv, alter=None, *, removal_error=None):
         with tempfile.TemporaryDirectory() as tmp, patch.object(bounded, "ROOT", Path(tmp)), \
                 patch.object(manager, "membership"), patch.object(bounded, "confirm_removed") as removed, \
                 subprocess.Popen([sys.executable, "-I", "-B", __file__, "--peer", tmp, *argv],
                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                  stderr=subprocess.DEVNULL, bufsize=0) as process:
             self.removed = removed
+            removed.side_effect = removal_error
             deadline = time.monotonic() + 4
             parent = bounded.service_group(UNIT)
             original = manager.send
@@ -147,6 +148,51 @@ class Integration(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn(b"out/result.json", raw)
         self.removed.assert_called_once()
+
+    def test_usage_returns_only_after_client_checks_and_teardown(self):
+        def client_only(parent, message):
+            self.assertEqual(message, manager.frame(UNIT, "ack usage"))
+            self.assertEqual({p.name for p in parent.iterdir() if p.is_dir()}, {"client"})
+        code, raw = self.exchange(["--json", *RUN, "--client"], client_only)
+        self.assertEqual(code, 2)
+        self.assertEqual(json.loads(raw)["diagnostics"][0]["code"], "GX-CLI-001")
+        bounded.check_report("run", 2, raw)
+        self.removed.assert_called_once()
+        code, raw = self.exchange(["preview", "a", "--limit", "0"], client_only)
+        self.assertEqual(code, 2)
+        self.assertTrue(raw.startswith(b"error[GX-CLI-001]"))
+        self.assertIn(b"--limit", raw)
+        self.removed.assert_called_once()
+        with self.assertRaisesRegex(RuntimeError, "still present"):
+            self.exchange(["run"], client_only, removal_error=RuntimeError("still present"))
+
+    def test_usage_rejects_wrong_identity_status_framing_and_size(self):
+        group = "/" + str(bounded.service_group(UNIT).relative_to(bounded.ROOT))
+        valid = f"{group}\n2 text 4\nbad\n".encode()
+        for bad in (valid.replace(b"2 text", b"0 text"), valid.replace(b"2 text", b"2 json"),
+                    valid.replace(UNIT.encode(), b"other.service"), valid[:-1], valid + b"extra",
+                    valid.replace(b"bad", b"a\nb"), b"x" * (manager.MAX_USAGE + 1)):
+            process = Mock()
+            process.wait.return_value = 0
+            with tempfile.TemporaryFile() as stream, patch.object(bounded, "confirm_removed") as removed:
+                stream.write(bad)
+                stream.seek(0)
+                process.stdout = stream
+                with self.assertRaises(ValueError):
+                    manager.receive_report(process, time.monotonic() + 2, UNIT, "text", usage=True)
+                removed.assert_not_called()
+
+    def test_unconfirmed_admission_cannot_emit_diagnostic(self):
+        with patch.object(manager, "main_pid", side_effect=RuntimeError("missing unit")), \
+                patch.object(manager, "expect"), patch.object(manager, "monitor") as monitor, \
+                patch.object(bounded, "capture") as stop, patch.object(bounded, "check_core"), \
+                patch.object(bounded, "confirm_removed"), patch.object(subprocess, "Popen"), \
+                patch.object(manager.resource, "setrlimit"), patch.object(signal, "signal"), \
+                patch.object(bounded, "write_report") as report, self.assertRaisesRegex(RuntimeError, "missing unit"):
+            manager.main(["--live", "/prefix", "--", "run", "--json"])
+        stop.assert_not_called()
+        monitor.assert_not_called()
+        report.assert_not_called()
 
     def test_replaced_or_inconsistent_client_blocks_release(self):
         for path, value in (("client/cgroup.procs", "99"), ("workload/cgroup.events", "populated 1"),

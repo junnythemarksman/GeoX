@@ -6,9 +6,9 @@ preview main.geox --limit 1  (or run main.geox --output out/result.json).
 
 Requires a stable dedicated ext4 device with internal journal, trusted host,
 user systemd with DelegateSubgroup, bwrap, scripts, project and matching binaries.
-One limited service covers the observer and the smaller workload subgroup.
-The external admission and receipt client only pins the directory, checks
-installation prerequisites and transports bounded replies. Capacity bounds
+The installed trusted launcher places its admission client, observer and
+workload under one limited service. This module also supports its original
+experimental observer-only entry. Capacity bounds
 live space and CPUQuota limits bandwidth. Caller redirection, system logs,
 management clients and backing-store overhead are outside the job. This
 script returns JSON. Installed callers can request text inside the service.
@@ -422,7 +422,7 @@ def run_workload(unit, invocation, *, gate=None):
     verify_service(unit, observer=True)
     groups = {"observer"}
     if gate is not None:
-        # Only the opt-in launcher starts the observer as a direct child of
+        # The trusted launcher starts the observer as a direct child of
         # the service client. This is never selectable by a GeoX CLI argument.
         groups.add("client")
         require((parent / "client/cgroup.procs").read_text().split() == [str(os.getppid())])

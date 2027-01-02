@@ -2,9 +2,9 @@
 
 **The public preview gate remains open.** On 2027-01-02 the owner required
 verified whole-job memory, CPU and disk limits before preview. The trusted-local
-Linux x86-64 profile places the observer and workload under a
-shared service limit. The external client still falls outside that limit.
-The whole-job requirement remains unverified. This project does not claim
+Linux x86-64 profile places the admission client, observer and workload under
+a shared service limit. The external trusted manager and final relay are
+outside that limit. The whole-job requirement remains under review. This project does not claim
 protection against hostile multi-user resource exhaustion.
 
 The [trusted-launcher test plan](m4-trusted-launcher-test-plan.md) specifies
@@ -13,13 +13,14 @@ the separate evidence needed before a new invocation can satisfy this gate.
 ## Installed execution
 
 The [default private installation](install-linux.md) routes `geox run` and
-`geox preview` through the [bounded supervisor](../scripts/geox_bounded.py).
+`geox preview` through the [trusted manager](../scripts/geox_trusted.py) and
+[bounded supervisor](../scripts/geox_bounded.py).
 Unavailable controls cause refusal without an unbounded retry. The Cargo-built
 CLI, the private engine under `libexec/geox` and the explicit
 `--developer-unbounded` installation bypass this supervisor.
 
 Each invocation requests a fresh user service with `Delegate=cpu memory pids`
-and `DelegateSubgroup=observer`. The target is systemd 255 on Ubuntu 24.04.
+and `DelegateSubgroup=client`. The target is systemd 255 on Ubuntu 24.04.
 The observer must find itself under the expected service in the user's
 `app.slice`, read back the limits and establish the delegated subtree. The
 caller and service must share a mount namespace and agree on the project
@@ -28,10 +29,10 @@ they see the same mounts or write permissions.
 
 | Scope | Memory maximum | Swap | CPU quota per 100 ms | Task maximum | Group OOM setting |
 | --- | ---: | ---: | ---: | ---: | --- |
-| Parent service, including observer and workload | 512 MiB | 0 | 100 ms | 64 | `memory.oom.group=0` |
+| Parent service, including client, observer and workload | 512 MiB | 0 | 100 ms | 64 | `memory.oom.group=0` |
 | Workload subgroup | 448 MiB | 0 | 100 ms | 56 | `memory.oom.group=1` |
 
-The parent caps both subgroups together. The lower workload ceiling leaves
+The parent caps all subgroups together. The lower workload ceiling leaves
 room for the observer to inspect a failed workload. It does not guarantee
 observer survival. The internal CLI has a 40-second deadline within a
 42-second workload wait. The manager sets a 45-second service runtime
@@ -49,12 +50,12 @@ counters before removing the workload subgroup. The normal CLI report does not
 preserve these final counters as independent evidence of an OOM kill.
 
 The observer validates the framed JSON result and renders text inside the
-parent cap. The external `bin/geox` client checks installation prerequisites,
-pins the project directory, submits the service, receives up to 8 MiB of report data
-and checks service removal before forwarding the report. That client,
-`systemd-run`, `systemctl`, the service manager, caller-side redirection,
-host logs and backing-store overhead are outside the service budget. The
-client's 55-second service wait and five-second report delivery timeout
+parent cap. The external manager pins the project directory, submits the
+service, receives up to 8 MiB of report data and checks service removal
+before forwarding the report. That manager, `systemd-run`, `systemctl`,
+the service manager, caller-side redirection, host logs and backing-store
+overhead are outside the service budget. The manager's 55-second service
+wait and five-second report delivery timeout
 cover separate phases. Cleanup can add time and uninterruptible kernel
 waits may exceed a deadline. Exit 125 can follow publication or a partial
 report write. Discard the report and check the destination before retrying.

@@ -152,9 +152,11 @@ class InstallTest(unittest.TestCase):
         self.assertEqual(list(entry.parent.iterdir()), [entry])
         self.assertEqual(entry.readlink(), Path("../libexec/geox/geox_preview_entry.py"))
         self.assertEqual(entry.resolve(strict=True), private / "geox_preview_entry.py")
-        for name in ("geox_preview_entry.py", "geox_bounded.py", "volume_preflight.py"):
+        helpers = ("geox_bounded.py", "volume_preflight.py", "geox_trusted.py",
+                   "check_aggregate_parent.py", "check_trusted_launcher.py")
+        for name in ("geox_preview_entry.py", *helpers):
             self.assertEqual((private / name).read_bytes(), INSTALLER.with_name(name).read_bytes())
-        for name in ("geox_bounded.py", "volume_preflight.py"):
+        for name in helpers:
             module = private / name
             hidden = module.rename(module.with_suffix(".hidden"))
             try:
@@ -194,15 +196,16 @@ class InstallTest(unittest.TestCase):
 
         def copyfile(source, destination, **kwargs):
             if source == INSTALLER.with_name("volume_preflight.py"):
-                if missing:
+                if fault == "missing":
                     raise FileNotFoundError(source)
                 # The launcher also reports 125 on an import failure.
-                destination.write_text("raise ImportError('broken preflight')\n")
+                destination.write_text("" if fault == "empty" else "raise ImportError('broken preflight')\n")
                 return destination
             return real_copy(source, destination, **kwargs)
 
-        for missing, error in [(True, "volume_preflight.py"), (False, "non-zero exit status")]:
-            with self.subTest(missing=missing), patch.object(shutil, "copyfile", side_effect=copyfile), \
+        for fault, error in [("missing", "volume_preflight.py"), ("broken", "non-zero exit status"),
+                             ("empty", "non-zero exit status")]:
+            with self.subTest(fault=fault), patch.object(shutil, "copyfile", side_effect=copyfile), \
                     self.assertRaisesRegex(SystemExit, error):
                 self.install()
             self.assertFalse((self.root / "new prefix").exists())

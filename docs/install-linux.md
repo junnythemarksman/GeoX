@@ -21,7 +21,7 @@ The provisional bounded entry point also requires the following
 for `run` and `preview`.
 
 - Use `/usr/bin/python3`, Bubblewrap with working unprivileged user namespaces
-  and a user systemd manager that supports `DelegateSubgroup=observer`.
+  and a user systemd manager that supports `DelegateSubgroup=client`.
   The target is Ubuntu 24.04 with systemd 255. The manager must delegate
   the cgroup v2 CPU, memory and PID controllers under the user's `app.slice`.
   The observer needs writable subgroup controls and `cgroup.kill`, plus
@@ -71,13 +71,18 @@ entry point and is outside the proposed preview workflow. This is a
 trusted-local profile, not a hostile-user security boundary. The profile is
 still under review and is not an approved public release.
 
-Each bounded job uses one service with two subgroups. The observer checks
-the project volume, starts the workload and validates the reply. The workload
-contains Bubblewrap, the internal CLI and its worker.
+Each bounded job starts a fresh user service. Its admission client parses
+the job options and checks the private engine, worker and library paths.
+The client starts an observer in a sibling subgroup. The observer checks
+the project volume, launches the workload in a third subgroup and validates
+the reply. The workload contains Bubblewrap, the internal CLI and its worker.
+The trusted manager verifies the service identity, limits, membership and
+accounting before workload launch and checks the empty workload again before
+allowing the observer to remove it.
 
 | Scope | Memory maximum | Task maximum | Swap | CPU bandwidth |
 | --- | ---: | ---: | ---: | --- |
-| Parent service including both subgroups | 512 MiB | 64 | 0 | One CPU |
+| Parent service including all three subgroups | 512 MiB | 64 | 0 | One CPU |
 | Workload within that parent | 448 MiB | 56 | 0 | One CPU |
 
 The workload counts toward the parent limits. The service runtime limit is
@@ -85,7 +90,10 @@ The workload counts toward the parent limits. The service runtime limit is
 limit bounds live capacity. Neither sets a cumulative usage budget.
 
 Source and output names must be relative to the project root and cannot
-contain `..`. Bounded execution uses the installed worker and ignores
+contain `..`. The service client can return a `GX-CLI-001` usage error
+with exit 2 before starting an observer or workload. If the service is
+unavailable, even malformed `run` or `preview` options can yield exit 125.
+Bounded execution uses the installed worker and ignores
 `GEOX_WORKER`. The bundled agent skill describes the internal CLI's worker
 selection and reporting contract. Follow this installation guide when
 executing its examples through `bin/geox`.
@@ -144,12 +152,15 @@ can cause this outcome after publication. The launcher refuses to start a
 bounded job if its alarm timer is already in use or blocked. Uninterruptible
 kernel waits may exceed the deadline.
 
-The outer `bin/geox` client checks the installation, pins the project
-directory, submits the request and forwards the bounded reply after service
-removal. It runs **outside the 512 MiB service limit**, as do the systemd
-clients and manager. Caller-side report redirection, host logs and backing
-storage overhead also fall outside the service budget. Whole-job verification
-remains open and the public preview has not been approved.
+The outer `bin/geox` process runs the trusted manager. It selects the command,
+checks the installed helper paths, pins the project directory and submits
+the request. It allows 55 seconds for the service exchange. It buffers up to
+8 MiB of report data plus framing and forwards the report only after successful
+service exit and confirmed cgroup removal. The manager runs **outside the
+512 MiB service limit**, as do the systemd tools and user service manager.
+Caller-side report redirection, host logs and backing storage overhead also
+fall outside the service budget. Whole-job verification remains open and
+the public preview has not been approved.
 
 The installed `share/geox` directory contains `LICENSE`, `versions.json`, the Rust
 toolchain pin and Cargo lockfile, skill, contracts, schemas and synthetic

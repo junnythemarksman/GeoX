@@ -1,10 +1,10 @@
-"""Experimental trusted manager for a real GeoX run or preview on Linux.
+"""Trusted-local manager for the installed GeoX run and preview commands.
 
 From a stable, dedicated project volume, use a matching private installation:
   /usr/bin/python3 -I -B /checkout/scripts/geox_trusted.py --live /prefix -- preview main.geox --limit 1 --json
 
 Use scripts/install-linux.py from this checkout and verify the prefix's
-SHA256SUMS before use. This opt-in path trusts the matching installed engine,
+SHA256SUMS before use. This path trusts the matching installed engine,
 worker and DuckDB. The user service contains the admission client, observer,
 sandbox and engine. The trusted manager, management commands, service manager
 and caller's redirections are external. No provisioning or fallback. Exit 125
@@ -30,6 +30,7 @@ from check_trusted_launcher import expect, main_pid, namespace, reading, send
 from geox_bounded import require
 
 MAX_FRAME = bounded.LIMIT + 4096
+MAX_USAGE = 4096
 
 
 def report_format(argv):
@@ -75,6 +76,21 @@ def frame(unit, phase):
     return f"{unit} {phase}\n".encode()
 
 
+def usage_reply(unit, fmt, error):
+    # The contained client can refuse malformed input without an observer
+    # or workload. Keep the service live for the manager's ownership checks.
+    parent = bounded.service_group(unit)
+    group = "/" + str(parent.relative_to(bounded.ROOT))
+    data = (entry.usage_message(str(error), fmt == "json") + "\n").encode()
+    if fmt == "json":
+        bounded.check_report("run", 2, data)
+    reply = f"{group}\n2 {fmt} {len(data)}\n".encode() + data
+    require(len(reply) <= MAX_USAGE and data.count(b"\n") == 1)
+    send(1, frame(unit, "ready") + frame(unit, "usage"))
+    expect(0, frame(unit, "ack usage"), time.monotonic() + 5)
+    bounded.write_report(reply)
+
+
 def observer_process(parent, unit, identity, project, options, args, reader, writer):
     # This fork inherits the service limits. The workload receives its own
     # pipes via bounded.capture and cannot write to the manager's control pipe.
@@ -101,7 +117,10 @@ def client(unit, identity, project, prefix, argv):
     bounded.check_core()
     check_tree(parent, os.getpid())
     require(not (parent / "cgroup.subtree_control").read_text().strip())
-    options, args = job(Path(prefix), argv)
+    try:
+        options, args = job(Path(prefix), argv)
+    except entry.UsageError as error:
+        return usage_reply(unit, report_format(argv), error)
     fd = os.open(project, os.O_DIRECTORY | os.O_NOFOLLOW | os.O_PATH)
     try:
         require(json.dumps(bounded.directory_identity(fd)) == identity)
@@ -149,11 +168,30 @@ def accounting(group, previous=None, *, active=False):
     return values
 
 
+def receive_report(process, deadline, unit, fmt, *, usage=False):
+    limit = MAX_USAGE if usage else MAX_FRAME
+    raw = bounded.read_pipe(process.stdout.fileno(), deadline, limit)
+    require(process.wait(timeout=max(0, deadline - time.monotonic())) == 0)
+    group, code, data = bounded.unpack(raw, unit, fmt)
+    if usage:
+        require(code == 2 and data.count(b"\n") == 1)
+    bounded.confirm_removed(group)
+    return code, data
+
+
 def monitor(process, deadline, unit, pid, fmt):
     parent = bounded.service_group(unit)
     leaf = parent / "workload"
-    observer, = members(parent / "observer")
     reader, writer = process.stdout.fileno(), process.stdin.fileno()
+    if {p.name for p in parent.iterdir() if p.is_dir()} == {"client"}:
+        expect(reader, frame(unit, "usage"), deadline)
+        check_tree(parent, pid)
+        require(not (parent / "cgroup.subtree_control").read_text().strip())
+        bounded.check_sample(bounded.sample(parent))
+        accounting(parent)
+        send(writer, frame(unit, "ack usage"))
+        return receive_report(process, deadline, unit, fmt, usage=True)
+    observer, = members(parent / "observer")
     check_tree(parent, pid, observer)
     identities = {group: group.stat() for group in (parent, parent / "client", parent / "observer", leaf)}
     before = {group: accounting(group) for group in (parent, leaf)}
@@ -171,11 +209,7 @@ def monitor(process, deadline, unit, pid, fmt):
     require(all(os.path.samestat(identities[group], group.stat()) for group in (parent, parent / "client")))
     accounting(parent, total)
     send(writer, frame(unit, "ack complete"))
-    raw = bounded.read_pipe(reader, deadline, MAX_FRAME)
-    require(process.wait(timeout=max(0, deadline - time.monotonic())) == 0)
-    group, code, data = bounded.unpack(raw, unit, fmt)
-    bounded.confirm_removed(group)
-    return code, data
+    return receive_report(process, deadline, unit, fmt)
 
 
 def supervise(identity, project, prefix, argv):

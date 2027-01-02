@@ -14,8 +14,12 @@ defines the M4 gate.
 - At [`96e1370`](evidence/m4-delegated-followup-96e1370.md), both Linux CI
   jobs passed and the installed bounded entry passed guest preview,
   publication, concurrency, cancellation and worker-timeout checks. The
-  external admission client remains outside the service cap, and the guest
+  admission client at that revision remained outside the service cap, and the guest
   used modified settings. This does not close the whole-job or release gate.
+- The later [opt-in trusted launcher at `36c2bea`](evidence/m4-trusted-launcher-36c2bea.md)
+  exercised the client, observer and workload under one service on the guest,
+  including a real CLI group OOM and a full-volume case. The default-entry
+  integration is newer and requires its own live verification.
 - Both offline Linux CI jobs passed on a prepared host from the exact
   `13acc01` source export, before the current resource and rights changes.
   The [review record](evidence/m4-review-13acc01.md) includes the optional
@@ -104,11 +108,12 @@ defines the M4 gate.
   interruption after publication. The memory test used a different OOM
   policy from the experimental supervisor; production enforcement remains
   unverified.
-- The default private installer now routes its public `run` and `preview`
-  entry point through the bounded supervisor, with no unbounded fallback.
+- The default private installer routes its public `run` and `preview`
+  entry point through the trusted manager and bounded supervisor, with no
+  unbounded fallback.
   An explicitly requested developer installation retains the previous raw
   CLI. Internal engine tests and entry-point refusal checks do not establish
-  successful bounded execution on a release candidate. The outer launcher
+  successful bounded execution on a release candidate. The trusted manager
   and service manager remain outside the service limits.
 - The [provisional bounded-entry review](evidence/m4-bounded-entry-3d032e5.md)
   records both Linux CI jobs and guest checks at `3d032e5`. The guest test

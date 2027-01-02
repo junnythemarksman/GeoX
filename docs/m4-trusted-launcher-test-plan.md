@@ -2,9 +2,10 @@
 
 **The preview gate remains open.** The default [installer](install-linux.md)
 and [Linux CI](ci.md) test successful execution through the private engine
-and public entry refusal on an ordinary directory. The default admission
-client runs outside the service. The synthetic probe below puts a test
-client inside. Real GeoX integration requires separate evidence.
+and public entry refusal on an ordinary directory. The current installed
+entry is designed to put its admission client inside the service; the
+synthetic probe below exercises a separate test client. The installed entry
+requires evidence at its exact revision.
 
 ## Checks available now
 

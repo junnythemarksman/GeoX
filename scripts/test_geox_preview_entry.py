@@ -13,20 +13,24 @@ SCRIPTS = Path(__file__).resolve().parent
 # Keep real supervisor argument checks, file checks, status and report handling.
 # Replace host preflights and the systemd boundary in this temporary copy.
 STUB = """
-def check_core():
-    pass
+bounded.check_core = lambda: None
 
-def supervise(options, expected, args):
-    Path("job.json").write_text(json.dumps(dict(args=args, project=str(options.project),
+def supervise(identity, project, prefix, argv):
+    Path("request.json").write_text(json.dumps([prefix, *argv]))
+    try:
+        options, args = job(Path(prefix), argv)
+    except entry.UsageError as error:
+        return 2, (entry.usage_message(str(error), report_format(argv) == "json") + "\\n").encode()
+    Path("job.json").write_text(json.dumps(dict(args=args, project=str(project),
         report_format=options.report_format,
-        max_bytes=options.max_bytes, geox=str(options.geox), libduckdb=str(options.libduckdb))))
+        max_bytes=entry.MAX_DEVICE_BYTES, geox=str(options.geox), libduckdb=str(options.libduckdb))))
     if options.source == "timeout":
         raise TimeoutError
     if options.source == "interrupted":
         raise KeyboardInterrupt
     code, data = int(Path("status").read_text()), Path("reply").read_bytes()
     if options.report_format == "json":
-        check_report(options.mode, code, data)
+        bounded.check_report(options.mode, code, data)
     # After the simulated service returns, all report bytes are opaque.
     def unexpected_parse(*args, **kwargs):
         raise AssertionError("The launcher parsed a service result")
@@ -63,13 +67,19 @@ sys.exit(3)
         self.worker = self.private / "geox-worker"
         self.worker.touch()
         self.supervisor = self.private / "geox_bounded.py"
-        self.supervisor.write_text((SCRIPTS / self.supervisor.name).read_text() + STUB)
+        shutil.copy(SCRIPTS / self.supervisor.name, self.supervisor)
+        self.manager = self.private / "geox_trusted.py"
+        self.manager.write_text((SCRIPTS / self.manager.name).read_text() + STUB)
+        self.helpers = [self.private / name for name in ("check_aggregate_parent.py", "check_trusted_launcher.py")]
+        for helper in self.helpers:
+            shutil.copy(SCRIPTS / helper.name, helper)
         self.preflight = self.private / "volume_preflight.py"
         self.preflight.write_text("def inspect_volume(fd, project, size): return {}\n")
 
         self.project = root / "test project"
         self.project.mkdir()
         self.job = self.project / "job.json"
+        self.request = self.project / "request.json"
         self.direct = self.project / "engine.json"
         self.reply = self.project / "reply"
         self.status = self.project / "status"
@@ -77,7 +87,8 @@ sys.exit(3)
         self.report(preview=dict(counts={}, rows=[]))
         self.sentinel = self.project / "bypassed"
         payload = 'from pathlib import Path\nPath("bypassed").touch()\nraise SystemExit(99)\n'
-        for name in ["geox_bounded.py", "volume_preflight.py", "sitecustomize.py", "json.py"]:
+        for name in ["geox_bounded.py", "volume_preflight.py", "sitecustomize.py", "json.py",
+                     "geox_trusted.py", "geox_preview_entry.py", *[p.name for p in self.helpers]]:
             (self.project / name).write_text(payload)
         for name in ["geox", "geox-worker", "python3"]:
             path = self.project / name
@@ -111,6 +122,7 @@ sys.exit(3)
                 self.assertEqual(json.loads(self.direct.read_bytes()), args)
                 self.direct.unlink()
         self.assertFalse(self.job.exists())
+        self.assertFalse(self.request.exists())
 
     def test_json_locations_and_option_order(self):
         for args in [
@@ -121,6 +133,7 @@ sys.exit(3)
         ]:
             with self.subTest(args=args):
                 self.assertEqual(self.invoke(*args).stdout, self.reply.read_bytes())
+                self.assertEqual(json.loads(self.request.read_bytes()), [str(self.prefix), *args])
                 self.assertEqual(json.loads(self.job.read_bytes()), dict(
                     args=["preview", "file name", "--limit", "3"], project=str(self.project),
                     report_format="json", max_bytes=1 << 30, geox=str(self.engine),
@@ -135,7 +148,7 @@ sys.exit(3)
                 self.assertEqual(json.loads(self.job.read_bytes())["args"],
                                  ["run", "./" + source, "--output", "out/$name"])
 
-    def test_usage_errors_never_launch(self):
+    def test_usage_errors_never_execute_the_workload(self):
         for args in [
             [], ["--", "run"], ["doctor"], ["--unbounded", "run"], ["run"],
             ["run", "a", "--output", ""], ["run", "--output", "--", "a"],
@@ -157,11 +170,13 @@ sys.exit(3)
                 self.assertEqual(report["diagnostics"][0]["code"], "GX-CLI-001")
                 self.assertFalse(self.job.exists())
         result = self.invoke("preview", "a", "--limit", "0", status=2)
+        self.assertEqual(json.loads(self.request.read_bytes()), [str(self.prefix), "preview", "a", "--limit", "0"])
         self.assertFalse(result.stdout)
         self.assertIn(b"--limit", result.stderr)
 
     def test_missing_or_linked_components_never_use_environment(self):
-        for path in [self.supervisor, self.preflight, self.worker, self.engine, self.library]:
+        for path in [self.supervisor, self.manager, *self.helpers, self.preflight,
+                     self.worker, self.engine, self.library]:
             with self.subTest(path=path):
                 saved = path.with_suffix(".saved")
                 path.rename(saved)
@@ -189,7 +204,8 @@ sys.exit(3)
                 else:
                     os.close(read)
                 for args, status in [
-                    (["run", "--json"], 2), (["preview"], 2),
+                    (["--json", "unknown"], 2), ([], 2),
+                    (["run", "--json"], 125), (["preview"], 125),
                     (["run", "a", "--output", "out/result", "--json"], 125),
                 ]:
                     with self.subTest(full=full, args=args):

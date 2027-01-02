@@ -56,7 +56,8 @@ def build(prefix, library, bounded=True):
     if bounded:
         # The supported entry point always supervises execution commands.
         # The engine remains private to this trusted-local installation.
-        for name in ("geox_preview_entry.py", "geox_bounded.py", "volume_preflight.py"):
+        for name in ("geox_preview_entry.py", "geox_trusted.py", "geox_bounded.py",
+                     "check_trusted_launcher.py", "check_aggregate_parent.py", "volume_preflight.py"):
             shutil.copyfile(ROOT / "scripts" / name, binary_dir / name)
         entry = binary_dir / "geox_preview_entry.py"
         entry.chmod(0o755)
@@ -150,7 +151,10 @@ def smoke(prefix, share, with_geos, bounded=True):
             subprocess.run(
                 ["/usr/bin/python3", "-I", "-B", "-c",
                  "import sys; sys.path.insert(0, sys.argv[1]); "
-                 "import geox_preview_entry, geox_bounded, volume_preflight",
+                 "from geox_preview_entry import parse_job, usage_message; "
+                 "from geox_bounded import observe, read_pipe, service_command, write_report; "
+                 "from volume_preflight import inspect_volume; "
+                 "from geox_trusted import main, client",
                  prefix / "libexec/geox"],
                 cwd=project, env=env, timeout=30, check=True,
             )

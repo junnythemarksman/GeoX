@@ -18,7 +18,9 @@ trap 'rm -rf "$work"' EXIT
 mkdir "$work/source" "$work/install"
 # Use working copies of build inputs, including new modules. Avoid local fixture outputs.
 cp -a --parents -t "$work/source" Cargo.toml Cargo.lock LICENSE rust-toolchain.toml \
-    worker/{Cargo.toml,build.rs,src} src scripts/{install-linux.py,setup-duckdb.sh,geox_preview_entry.py,geox_bounded.py,volume_preflight.py} \
+    worker/{Cargo.toml,build.rs,src} src scripts/{install-linux.py,setup-duckdb.sh} \
+    scripts/{geox_preview_entry.py,geox_bounded.py,geox_trusted.py,volume_preflight.py} \
+    scripts/{check_trusted_launcher.py,check_aggregate_parent.py} \
     skills/geox/SKILL.md spec docs/{install-linux,numerical-area,worker-lockdown}.md \
     fixtures/mobility-utc/main.geox
 git ls-files -z fixtures/first-run | xargs -0 cp -a --parents -t "$work/source"
