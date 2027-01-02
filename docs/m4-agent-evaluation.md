@@ -67,6 +67,6 @@ or close M4. Reassess if the advertised scope or release candidate changes.
 
 Broader independent comparisons and agent improvements remain future work,
 not additional prerequisites implied by this evidence decision. Other M4
-items, including incremental parity scope, whole-job resource review,
-rights and notices, and candidate verification, remain open as recorded in
+items, including whole-job resource review, rights and notices, and candidate
+verification, remain open as recorded in
 [M4 readiness](m4-progress.md).

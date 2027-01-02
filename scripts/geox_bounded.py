@@ -179,23 +179,28 @@ def workspace(expected, mode):
     check_mounts(Path("/proc/self/mountinfo").read_text(), device, mode)
 
 
+def read_pipe(fd, deadline, limit):
+    """Read up to a hard byte cap, requiring EOF within the original deadline."""
+    data = bytearray()
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0 or not select.select([fd], [], [], remaining)[0]:
+            raise TimeoutError
+        chunk = os.read(fd, min(65536, limit + 1 - len(data)))
+        if not chunk:
+            return bytes(data)
+        data.extend(chunk)
+        require(len(data) <= limit)
+
+
 def capture(command, seconds, limit):
     # Drain only a bounded pipe. No terminal or caller's log file enters the job.
     deadline = time.monotonic() + seconds
     with subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                           stderr=subprocess.DEVNULL, close_fds=True) as child:
         try:
-            data = bytearray()
-            while True:
-                remaining = deadline - time.monotonic()
-                if remaining <= 0 or not select.select([child.stdout], [], [], remaining)[0]:
-                    raise TimeoutError
-                chunk = os.read(child.stdout.fileno(), min(65536, limit + 1 - len(data)))
-                if not chunk:
-                    break
-                data.extend(chunk)
-                require(len(data) <= limit)
-            return child.wait(timeout=max(0, deadline - time.monotonic())), bytes(data)
+            data = read_pipe(child.stdout.fileno(), deadline, limit)
+            return child.wait(timeout=max(0, deadline - time.monotonic())), data
         except BaseException:
             child.kill()
             raise
@@ -287,16 +292,23 @@ def inside(unit, identity, *args):
     write_report(header + raw)
 
 
-def command(options, unit, marker, expected, args):
-    check_arguments(options.report_format, args)
+def service_command(unit, marker, role):
+    require(role in ("observer", "client"))
     return [
         "/usr/bin/systemd-run", "--user", "--service-type=exec", "--wait", "--pipe",
         "--quiet", "--collect", "--expand-environment=no", "--description=" + marker,
-        "--unit=" + unit, "-p", "Delegate=cpu memory pids", "-p", "DelegateSubgroup=observer",
+        "--unit=" + unit, "-p", "Delegate=cpu memory pids", "-p", "DelegateSubgroup=" + role,
         "-p", "MemoryMax=512M", "-p", "MemorySwapMax=0", "-p", "OOMPolicy=continue",
         "-p", "CPUQuota=100%", "-p", "CPUQuotaPeriodSec=100ms", "-p", "TasksMax=64",
         "-p", "RuntimeMaxSec=45s", "-p", "TimeoutStopSec=2s", "-p", "KillMode=control-group",
-        "-p", "LimitCORE=0", "--", "/usr/bin/python3", "-I", "-B", Path(__file__).resolve(),
+        "-p", "LimitCORE=0", "--", "/usr/bin/python3", "-I", "-B",
+    ]
+
+
+def command(options, unit, marker, expected, args):
+    check_arguments(options.report_format, args)
+    return [
+        *service_command(unit, marker, "observer"), Path(__file__).resolve(),
         "--observer", unit, json.dumps(expected), options.project, str(options.max_bytes),
         options.geox, options.libduckdb, options.report_format, *args,
     ]
@@ -405,11 +417,17 @@ def drain_leaf(leaf, kill_fd, *, completed=False):
     return survivors
 
 
-def run_workload(unit, invocation):
+def run_workload(unit, invocation, *, gate=None):
     parent = service_group(unit)
     verify_service(unit, observer=True)
+    groups = {"observer"}
+    if gate is not None:
+        # Only the opt-in launcher starts the observer as a direct child of
+        # the service client. This is never selectable by a GeoX CLI argument.
+        groups.add("client")
+        require((parent / "client/cgroup.procs").read_text().split() == [str(os.getppid())])
     require(not (parent / "cgroup.subtree_control").read_text().strip()
-            and {p.name for p in parent.iterdir() if p.is_dir()} == {"observer"})
+            and {p.name for p in parent.iterdir() if p.is_dir()} == groups)
     (parent / "cgroup.subtree_control").write_text("+cpu +memory +pids")
     require(CONTROLLERS <= set((parent / "cgroup.subtree_control").read_text().split()))
     leaf = parent / "workload"
@@ -424,6 +442,8 @@ def run_workload(unit, invocation):
         require(counters(leaf / "cgroup.events").get("populated") == 0)
         kill_fd = os.open(leaf / "cgroup.kill", os.O_WRONLY | os.O_NOFOLLOW)
         try:
+            if gate is not None:
+                gate("ready")
             completed = False
             try:
                 status, raw = capture(invocation, 42, LIMIT + 4096)
@@ -436,6 +456,8 @@ def run_workload(unit, invocation):
                 final, aggregate = sample(leaf), sample(parent)
                 check_limits(leaf, WORKLOAD)
                 check_limits(parent, PARENT)
+                if gate is not None:
+                    gate("drained")
                 check_sample(final)
                 check_sample(aggregate)
                 require(not survivors and final["cpu"] > initial["cpu"]
@@ -464,7 +486,7 @@ def directory_identity(fd):
     return [info.st_dev, info.st_ino, namespace.st_dev, namespace.st_ino]
 
 
-def observe(unit, identity, project, max_bytes, geox, library, report_format, *args):
+def observe(unit, identity, project, max_bytes, geox, library, report_format, *args, gate=None):
     require(stat.S_ISFIFO(os.fstat(1).st_mode))
     check_report_timer()
     check_core()
@@ -482,7 +504,7 @@ def observe(unit, identity, project, max_bytes, geox, library, report_format, *a
         require(identity == json.dumps(actual))
         volume = inspect_volume(fd, options.project, options.max_bytes)
         invocation = workload_command(options, unit, dict(volume, inode=actual[1]), args)
-        raw = run_workload(unit, invocation)
+        raw = run_workload(unit, invocation, gate=gate)
         require(inspect_volume(fd, options.project, options.max_bytes) == volume)
     finally:
         os.close(fd)

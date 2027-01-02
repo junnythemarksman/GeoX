@@ -46,7 +46,10 @@ if [[ $1 == test ]]; then
     python3 scripts/test_whole_job.py
     python3 scripts/test_whole_job_enforcement.py
     python3 scripts/test_aggregate_parent.py
+    python3 scripts/test_trusted_launcher.py
+    python3 scripts/test_trusted_launcher_extra.py
     python3 scripts/test_geox_bounded.py
+    python3 scripts/test_geox_trusted.py
     python3 scripts/test_geox_preview_entry.py
     python3 -m unittest discover -s evals/agents
     python3 -m unittest discover -s spikes/worker-isolation

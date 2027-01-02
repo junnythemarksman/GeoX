@@ -7,6 +7,15 @@ defines the M4 gate.
 
 ## Work in progress
 
+- A proposed [trusted-launcher test plan](m4-trusted-launcher-test-plan.md)
+  separates synthetic containment checks from real GeoX, storage and final
+  candidate evidence. Source-distribution credits and unresolved provenance
+  are collected in an [incomplete notice draft](evidence/source-notice-draft.md).
+- At [`96e1370`](evidence/m4-delegated-followup-96e1370.md), both Linux CI
+  jobs passed and the installed bounded entry passed guest preview,
+  publication, concurrency, cancellation and worker-timeout checks. The
+  external admission client remains outside the service cap, and the guest
+  used modified settings. This does not close the whole-job or release gate.
 - Both offline Linux CI jobs passed on a prepared host from the exact
   `13acc01` source export, before the current resource and rights changes.
   The [review record](evidence/m4-review-13acc01.md) includes the optional

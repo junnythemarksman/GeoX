@@ -7,6 +7,9 @@ shared service limit. The external client still falls outside that limit.
 The whole-job requirement remains unverified. This project does not claim
 protection against hostile multi-user resource exhaustion.
 
+The [trusted-launcher test plan](m4-trusted-launcher-test-plan.md) specifies
+the separate evidence needed before a new invocation can satisfy this gate.
+
 ## Installed execution
 
 The [default private installation](install-linux.md) routes `geox run` and

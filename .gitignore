@@ -1,2 +1,6 @@
 target/
 .geox-private/
+# Local evaluator captures and transfer bundles are not release inputs.
+/evals/geox-capture-*.tar.gz
+/GeoX-first-run.bundle
+*:Zone.Identifier

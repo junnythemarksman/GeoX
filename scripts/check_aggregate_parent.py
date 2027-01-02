@@ -51,6 +51,20 @@ def members(group):
     return {int(pid) for pid in (group / "cgroup.procs").read_text().split()}
 
 
+def wait_for_empty_workload(leaf):
+    # Reaping both children can precede the last cgroup exit update. Allow
+    # only the accounting to catch up, never a visible process to exit.
+    deadline = time.monotonic() + 0.25
+    while time.monotonic() < deadline:
+        require(not members(leaf), "workload still has members")
+        populated = counters(leaf / "cgroup.events").get("populated")
+        require(populated in (0, 1), "invalid workload population")
+        if populated == 0:
+            return
+        time.sleep(0.005)
+    raise RuntimeError("workload still populated")
+
+
 def controls(group, expected):
     for key, value in expected.items():
         require((group / key).read_text().strip() == value, f"unexpected {group.name}/{key}")
@@ -177,8 +191,7 @@ def run_children(case, parent, leaf):
         for child in reversed(children):
             require(child.stdin.write(b"G") == 1, "child release failed")
         codes = [child.wait(timeout=6) for child in children]
-        require(not members(leaf) and counters(leaf / "cgroup.events")["populated"] == 0,
-                "workload still populated")
+        wait_for_empty_workload(leaf)
         controls(leaf, WORKLOAD)
         check_parent(parent)
         after, total = snapshot(leaf), snapshot(parent)

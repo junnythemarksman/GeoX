@@ -1,0 +1,255 @@
+"""Experimental trusted manager for a real GeoX run or preview on Linux.
+
+From a stable, dedicated project volume, use a matching private installation:
+  /usr/bin/python3 -I -B /checkout/scripts/geox_trusted.py --live /prefix -- preview main.geox --limit 1 --json
+
+Use scripts/install-linux.py from this checkout and verify the prefix's
+SHA256SUMS before use. This opt-in path trusts the matching installed engine,
+worker and DuckDB. The user service contains the admission client, observer,
+sandbox and engine. The trusted manager, management commands, service manager
+and caller's redirections are external. No provisioning or fallback. Exit 125
+means completion is uncertain. Check the destination before retrying a run.
+"""
+
+import json
+import os
+from pathlib import Path
+import resource
+import secrets
+import signal
+import stat
+import subprocess
+import sys
+import time
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import geox_bounded as bounded
+import geox_preview_entry as entry
+from check_aggregate_parent import members, membership, wait_for_empty_workload
+from check_trusted_launcher import expect, main_pid, namespace, reading, send
+from geox_bounded import require
+
+MAX_FRAME = bounded.LIMIT + 4096
+
+
+def report_format(argv):
+    end = argv.index("--") if "--" in argv else len(argv)
+    return "json" if "--json" in argv[:end] else "text"
+
+
+def job(prefix, argv):
+    # Run only in the contained client. No dispatch to static commands or an
+    # installed entry point that would start a second, independent service.
+    require(prefix.is_absolute() and all(os.fsencode(a) == a.encode() for a in argv))
+    end = argv.index("--") if "--" in argv else len(argv)
+    words = [arg for arg in argv[:end] if arg != "--json"]
+    require(words and words[0] in ("preview", "run"))
+    options = entry.parse_job(words[0], words[1:], argv[end + 1:])
+    options.report_format = report_format(argv)
+    options.geox = prefix / "libexec/geox/geox"
+    options.libduckdb = prefix / "lib/libduckdb.so"
+    bounded.check_install(options)
+    return options, bounded.arguments(options)
+
+
+def check_tree(parent, client, observer=None):
+    roles = {"client": client}
+    if observer is not None:
+        roles.update(observer=observer, workload=None)
+        require(bounded.CONTROLLERS <= set((parent / "cgroup.subtree_control").read_text().split()))
+        bounded.check_limits(parent / "workload", bounded.WORKLOAD)
+    require(not members(parent) and {p.name for p in parent.iterdir() if p.is_dir()} == roles.keys())
+    require(bounded.CONTROLLERS <= set((parent / "cgroup.controllers").read_text().split()))
+    bounded.check_limits(parent, bounded.PARENT)
+    for name, pid in roles.items():
+        group = parent / name
+        require(not any(p.is_dir() for p in group.iterdir()))
+        require(members(group) == (set() if pid is None else {pid}))
+        require(bounded.counters(group / "cgroup.events").get("populated") == int(pid is not None))
+        if pid is not None:
+            require(pid > 0 and namespace(pid) == namespace())
+            membership(pid, group)
+
+
+def frame(unit, phase):
+    return f"{unit} {phase}\n".encode()
+
+
+def observer_process(parent, unit, identity, project, options, args, reader, writer):
+    # This fork inherits the service limits. The workload receives its own
+    # pipes via bounded.capture and cannot write to the manager's control pipe.
+    os.close(reader)
+    control = os.dup(1)
+    os.dup2(writer, 1)
+    os.close(writer)
+    (parent / "observer/cgroup.procs").write_text("0")
+
+    def gate(phase):
+        check_tree(parent, os.getppid(), os.getpid())
+        send(control, frame(unit, phase))
+        expect(0, frame(unit, "ack " + phase), time.monotonic() + 5)
+
+    bounded.observe(unit, identity, project, str(entry.MAX_DEVICE_BYTES), options.geox,
+                    options.libduckdb, options.report_format, *args, gate=gate)
+
+
+def client(unit, identity, project, prefix, argv):
+    parent = bounded.service_group(unit)
+    require(all(stat.S_ISFIFO(os.fstat(fd).st_mode) for fd in (0, 1)))
+    require(resource.getrlimit(resource.RLIMIT_CORE) == (0, 0))
+    bounded.check_report_timer()
+    bounded.check_core()
+    check_tree(parent, os.getpid())
+    require(not (parent / "cgroup.subtree_control").read_text().strip())
+    options, args = job(Path(prefix), argv)
+    fd = os.open(project, os.O_DIRECTORY | os.O_NOFOLLOW | os.O_PATH)
+    try:
+        require(json.dumps(bounded.directory_identity(fd)) == identity)
+        observer = parent / "observer"
+        observer.mkdir()
+        original = observer.stat()
+        reader, writer = os.pipe()
+        pid = os.fork()
+        if pid == 0:
+            try:
+                observer_process(parent, unit, identity, project, options, args, reader, writer)
+            except BaseException:
+                os._exit(125)
+            os._exit(0)
+        os.close(writer)
+        with os.fdopen(reader, "rb", buffering=0):
+            raw = bounded.read_pipe(reader, time.monotonic() + 45, MAX_FRAME)
+        require(os.waitpid(pid, 0) == (pid, 0))
+        wait_for_empty_workload(observer)
+        require(os.path.samestat(original, observer.stat()))
+        observer.rmdir()
+        check_tree(parent, os.getpid())
+        bounded.check_sample(bounded.sample(parent))
+        require(json.dumps(bounded.directory_identity(fd)) == identity)
+        _, code, data = bounded.unpack(raw, unit, options.report_format)
+        if options.report_format == "json":
+            bounded.check_report(options.mode, code, data)
+        send(1, frame(unit, "complete"))
+        expect(0, frame(unit, "ack complete"), time.monotonic() + 5)
+        bounded.write_report(raw)
+    finally:
+        os.close(fd)
+
+
+def accounting(group, previous=None, *, active=False):
+    values = reading(group)
+    for name in ("memory.events", "memory.events.local"):
+        require(all(values[name][key] == 0 for key in ("oom", "oom_kill", "oom_group_kill")))
+    if previous is not None:
+        require(values["memory.peak"] >= previous["memory.peak"] and values["memory.peak"] > 0)
+        for name in ("cpu.stat", "memory.events", "memory.events.local"):
+            require(all(values[name][key] >= old for key, old in previous[name].items()))
+        if active:
+            require(values["cpu.stat"]["usage_usec"] > previous["cpu.stat"]["usage_usec"])
+    return values
+
+
+def monitor(process, deadline, unit, pid, fmt):
+    parent = bounded.service_group(unit)
+    leaf = parent / "workload"
+    observer, = members(parent / "observer")
+    reader, writer = process.stdout.fileno(), process.stdin.fileno()
+    check_tree(parent, pid, observer)
+    identities = {group: group.stat() for group in (parent, parent / "client", parent / "observer", leaf)}
+    before = {group: accounting(group) for group in (parent, leaf)}
+    send(writer, frame(unit, "ack ready"))
+    expect(reader, frame(unit, "drained"), deadline)
+    check_tree(parent, pid, observer)
+    require(all(os.path.samestat(old, group.stat()) for group, old in identities.items()))
+    workload = accounting(leaf, before[leaf], active=True)
+    total = accounting(parent, before[parent], active=True)
+    require(total["memory.peak"] >= workload["memory.peak"]
+            and total["cpu.stat"]["usage_usec"] >= workload["cpu.stat"]["usage_usec"])
+    send(writer, frame(unit, "ack drained"))
+    expect(reader, frame(unit, "complete"), deadline)
+    check_tree(parent, pid)
+    require(all(os.path.samestat(identities[group], group.stat()) for group in (parent, parent / "client")))
+    accounting(parent, total)
+    send(writer, frame(unit, "ack complete"))
+    raw = bounded.read_pipe(reader, deadline, MAX_FRAME)
+    require(process.wait(timeout=max(0, deadline - time.monotonic())) == 0)
+    group, code, data = bounded.unpack(raw, unit, fmt)
+    bounded.confirm_removed(group)
+    return code, data
+
+
+def supervise(identity, project, prefix, argv):
+    unit = "geox-bounded-" + secrets.token_hex(16) + ".service"
+    marker = "GeoX trusted " + secrets.token_hex(16)
+    parent = bounded.service_group(unit)
+    command = [*bounded.service_command(unit, marker, "client"), Path(__file__).resolve(),
+               "--client", unit, json.dumps(identity), project, prefix, *argv]
+    deadline = time.monotonic() + 55
+    pid = None
+    with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                          stderr=subprocess.DEVNULL, bufsize=0) as process:
+        try:
+            expect(process.stdout.fileno(), frame(unit, "ready"), deadline)
+            pid = main_pid(unit, marker, parent)
+            return monitor(process, deadline, unit, pid, report_format(argv))
+        except BaseException:
+            try:
+                active = main_pid(unit, marker, parent)
+                require(pid is None or active == pid)
+                code, _ = bounded.capture([*bounded.CONTROL, "stop", unit], 6, 1024)
+                require(code == 0)
+                bounded.confirm_removed(parent)
+            except (OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError):
+                try:
+                    bounded.confirm_removed(parent)
+                except (OSError, ValueError, RuntimeError):
+                    bounded.warn("Service shutdown unconfirmed for " + unit)
+            finally:
+                try:
+                    if process.poll() is None:
+                        process.kill()
+                except OSError:
+                    bounded.warn("Could not terminate systemd-run for " + unit)
+            raise
+
+
+def launch(prefix, argv):
+    bounded.check_report_timer()
+    bounded.check_core()
+    project = Path.cwd()
+    fd = os.open(".", os.O_DIRECTORY | os.O_NOFOLLOW | os.O_PATH)
+    try:
+        identity = bounded.directory_identity(fd)
+        result = supervise(identity, project, prefix, argv)
+        info = os.lstat(project)
+        require([info.st_dev, info.st_ino] == identity[:2] and bounded.directory_identity(fd) == identity)
+        return result
+    finally:
+        os.close(fd)
+
+
+def main(argv):
+    signal.signal(signal.SIGHUP, bounded.interrupted)
+    signal.signal(signal.SIGTERM, bounded.interrupted)
+    signal.signal(signal.SIGINT, bounded.interrupted)
+    if argv[:1] == ["--client"] and len(argv) >= 6:
+        client(*argv[1:5], argv[5:])
+        return 0
+    if len(argv) < 4 or argv[0] != "--live" or argv[2] != "--" or not Path(argv[1]).is_absolute():
+        bounded.warn(__doc__)
+        return 2
+    # The external relay also sees the report. Disable its own core files
+    # before launching anything, without changing host crash policy.
+    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+    code, data = launch(argv[1], argv[3:])
+    bounded.write_report(data, fd=2 if code and report_format(argv[3:]) == "text" else 1)
+    return code
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except (KeyboardInterrupt, OSError, KeyError, ValueError, RuntimeError, entry.UsageError,
+            subprocess.SubprocessError):
+        bounded.warn("Trusted job unavailable or incomplete. Check for a committed file.")
+        sys.exit(125)

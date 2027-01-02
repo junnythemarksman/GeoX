@@ -61,6 +61,44 @@ class AggregateTests(unittest.TestCase):
             with patch.object(Path, "read_text", return_value=record), self.assertRaises(RuntimeError):
                 probe.membership(12, observer)
 
+    def test_population_can_lag_reaping_only_with_empty_membership(self):
+        leaf = Path("/fake/workload")
+        for values in ([0], [1, 1, 0]):
+            with self.subTest(values=values), patch.object(probe.time, "sleep") as sleep, \
+                    patch.object(probe.time, "monotonic", return_value=0), \
+                    patch.object(probe, "members", return_value=set()) as members, \
+                    patch.object(probe, "counters", side_effect=[dict(populated=v) for v in values]):
+                probe.wait_for_empty_workload(leaf)
+                self.assertEqual(sleep.call_count, len(values) - 1)
+                self.assertEqual(members.call_count, len(values))
+
+    def test_population_deadline_rejects_late_clear(self):
+        with patch.object(probe.time, "monotonic", side_effect=[0, 0, 0.25]), \
+                patch.object(probe.time, "sleep") as sleep, \
+                patch.object(probe, "members", return_value=set()), \
+                patch.object(probe, "counters", side_effect=[dict(populated=1), dict(populated=0)]), \
+                self.assertRaisesRegex(RuntimeError, "still populated"):
+            probe.wait_for_empty_workload(Path("/fake/workload"))
+        sleep.assert_called_once()
+
+    def test_visible_survivor_fails_without_further_waiting(self):
+        for pids in ([{123}], [set(), {123}]):
+            with self.subTest(pids=pids), patch.object(probe.time, "sleep") as sleep, \
+                    patch.object(probe, "members", side_effect=pids), \
+                    patch.object(probe, "counters", return_value=dict(populated=1)), \
+                    self.assertRaisesRegex(RuntimeError, "still has members"):
+                probe.wait_for_empty_workload(Path("/fake/workload"))
+            self.assertEqual(sleep.call_count, len(pids) - 1)
+
+    def test_invalid_population_fails_without_waiting(self):
+        for data in ({}, {"populated": 2}):
+            with self.subTest(data=data), patch.object(probe.time, "sleep") as sleep, \
+                    patch.object(probe, "members", return_value=set()), \
+                    patch.object(probe, "counters", return_value=data), \
+                    self.assertRaisesRegex(RuntimeError, "invalid workload population"):
+                probe.wait_for_empty_workload(Path("/fake/workload"))
+            sleep.assert_not_called()
+
     def test_no_writes_outside_fresh_verified_parent(self):
         for problem in ("unrelated", "occupied", "other-child", "controllers", "limits", "subtree"):
             with self.subTest(problem=problem), tempfile.TemporaryDirectory() as tmp, \
