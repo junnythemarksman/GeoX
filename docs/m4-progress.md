@@ -7,12 +7,13 @@ defines the M4 gate.
 
 ## Work in progress
 
-- The current candidate adds aggregate limits for the trusted manager and
-  workload, a stricter installed-payload check, and a third-party notice
-  inventory. These changes still require final-candidate and guest evidence;
-  earlier resource entries below describe the revisions they name, not the
-  current implementation. Naming, redistribution and release decisions are
-  tracked in the [rights review](m4-rights-review.md).
+- Candidate `f84f61b` passed both complete Linux CI jobs and the installed
+  bounded-resource checks on the prepared Ubuntu guest. The [candidate
+  record](evidence/m4-review-f84f61b.md) identifies the exact revision,
+  environment and limits. Earlier resource entries below describe the
+  revisions they name, not the current implementation. Naming,
+  redistribution and release decisions remain in the
+  [rights review](m4-rights-review.md).
 - A later [Codex usability investigation](agent-usability-codex-v3.md) improved
   on the earlier local-model pilot, but its measured runs did not establish
   native-tool isolation. They are exploratory evidence, not proof of a
