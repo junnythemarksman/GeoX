@@ -18,8 +18,10 @@ ablation, SQL or Python.
 
 These SHA-256 pins identify the Linux development rehearsal builds.
 The baseline was built from `22a2c42fc1fb44a543a07348d5f938b11b30ff9a`.
-The candidate was a working tree build. Recheck both pins and freeze source
-revisions before collecting held-out answers.
+The candidate's source and bundled skill were later committed as
+`18e81838f6dc93b4b181cb1d75204ef4d4e87c5b`. The newer evaluation tooling
+has separate hashes in each trial. Recheck all pins before collecting
+held-out answers.
 
 | Arm | CLI | Worker |
 | --- | --- | --- |
