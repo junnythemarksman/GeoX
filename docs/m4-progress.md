@@ -101,6 +101,10 @@ defines the M4 gate.
   CLI. Internal engine tests and entry-point refusal checks do not establish
   successful bounded execution on a release candidate. The outer launcher
   and service manager remain outside the service limits.
+- The [provisional bounded-entry review](evidence/m4-bounded-entry-3d032e5.md)
+  records both Linux CI jobs and guest checks at `3d032e5`. The guest test
+  used a disposable loop-backed volume and temporarily modified settings;
+  the outer launcher and final release candidate remain outside that evidence.
 - A [runtime comparison](../benchmarks/compare_geospatial.md) and a
   [programming-mistake experiment](../evals/agents/programming.md) document
   their baselines and limits. The evaluation corpus now covers valid

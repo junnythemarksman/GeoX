@@ -9,8 +9,11 @@ user systemd, bwrap, scripts, project and matching binaries. Capacity bounds
 live space and CPUQuota limits bandwidth. Caller redirection, system logs,
 management clients and backing-store overhead are outside the job. This
 script returns JSON. Installed callers can request text inside the service.
+Final delivery has a separate five-second timeout for interruptible writes.
+The single-threaded launcher needs an unused, unblocked real-time alarm.
 Exit 125 means the supervisor could not confirm completion. A complete file
-can survive a failure after linking. Never assume a failed run can be retried.
+can survive a failure after linking and a partial report may have been sent.
+Never assume a failed run can be retried.
 No crash durability or hostile multi-user guarantee. Needs live validation.
 """
 
@@ -30,6 +33,7 @@ import time
 
 ROOT = Path("/sys/fs/cgroup")
 LIMIT = 8 << 20
+REPORT_SECONDS = 5
 CONTROLS = {"memory.max": str(512 << 20), "memory.swap.max": "0",
             "memory.oom.group": "1", "cpu.max": "100000 100000", "pids.max": "64"}
 CONTROL = ["/usr/bin/systemctl", "--user", "--no-ask-password"]
@@ -220,6 +224,8 @@ def inside(unit, identity, report_format, *args):
     require(report_format in ("json", "text") and len(args) == 4
             and (args[0], args[2]) in (("run", "--output"), ("preview", "--limit")))
     require(stat.S_ISFIFO(os.fstat(1).st_mode))
+    # The service can have a different signal mask from the launcher.
+    check_report_timer()
     check_core()
     expected = json.loads(identity)
     workspace(expected, args[0])
@@ -323,6 +329,7 @@ def launch(options):
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from volume_preflight import inspect_volume
 
+    check_report_timer()
     check_core()
     for path in (options.geox, options.geox.with_name("geox-worker"), options.libduckdb):
         require(path.is_absolute() and path.resolve(strict=True) == path and path.is_file())
@@ -354,14 +361,34 @@ def interrupted(_signum, _frame):
     raise InterruptedError
 
 
+def check_report_timer():
+    # Detect an incompatible environment before starting a publishing job.
+    # Neither exec nor a blocked SIGALRM guarantees an idle ITIMER_REAL.
+    require(signal.SIGALRM not in signal.pthread_sigmask(signal.SIG_BLOCK, ()))
+    require(signal.getitimer(signal.ITIMER_REAL) == (0, 0))
+    require(signal.getsignal(signal.SIGALRM) in (signal.SIG_DFL, signal.SIG_IGN))
+
+
 def write_report(data, fd=1):
     # A buffered write can be retried during interpreter shutdown after an
     # interruption or EPIPE, blocking again or changing exit 125 to 120.
+    # Readiness alone does not bound a large blocking write. Keep one alarm
+    # across all short writes and leave shared descriptor flags untouched.
+    def expired(_signum, _frame):
+        raise TimeoutError("report delivery timed out")
+
+    check_report_timer()
     pending = memoryview(data)
-    while pending:
-        written = os.write(fd, pending)
-        require(written > 0)
-        pending = pending[written:]
+    previous = signal.signal(signal.SIGALRM, expired)
+    try:
+        signal.setitimer(signal.ITIMER_REAL, REPORT_SECONDS)
+        while pending:
+            written = os.write(fd, pending)
+            require(written > 0)
+            pending = pending[written:]
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, previous)
 
 
 def main():

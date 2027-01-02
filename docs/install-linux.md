@@ -119,7 +119,10 @@ If the supervisor exits 125, execution or cleanup is unconfirmed; inspect
 the output destination before retrying because publication may have completed.
 On this failure the entry point reports on stderr and may emit no JSON object
 or only a partial report, even when `--json` was requested; discard partial
-reports. The outer launcher, service manager
+reports. Report delivery has a five-second limit, so a slow or blocked reader
+can cause this outcome after publication. The launcher refuses to start a
+bounded job if its alarm timer is already in use or blocked. Uninterruptible
+kernel waits may exceed the deadline. The outer launcher, service manager
 and any caller-side redirected report are outside the service's resource
 limits. The current implementation is not yet release-approved.
 

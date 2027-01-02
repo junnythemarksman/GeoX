@@ -276,24 +276,41 @@ class Bounded(unittest.TestCase):
         with patch.object(job.os, "write", return_value=0), self.assertRaises(ValueError):
             job.write_report(b"{}\n")
 
-    def run_report(self, write, stderr, interrupt=False):
+    def run_report(self, write, stderr, mode="normal", size=3):
         # Exercise interpreter shutdown without starting a service.
         code = """
+import os
 import signal
 import sys
 sys.path.insert(0, sys.argv.pop(1))
 import geox_bounded as job
-interrupt = sys.argv.pop(1) == "True"
+mode = sys.argv.pop(1)
+size = int(sys.argv.pop(1))
+job.REPORT_SECONDS = 0.05 if mode == "timeout" else 10
+if mode == "occupied":
+    signal.setitimer(signal.ITIMER_REAL, 60, 60)
+if mode == "blocked":
+    signal.pthread_sigmask(signal.SIG_BLOCK, [signal.SIGALRM])
+previous = signal.getsignal(signal.SIGALRM)
 def launch(options):
     assert options.report_format == "json"
-    if interrupt:
-        signal.signal(signal.SIGALRM, job.interrupted)
-        signal.setitimer(signal.ITIMER_REAL, 0.05)
-    return 0, b'{}\\n'
+    if mode == "interrupt":
+        import threading
+        threading.Timer(0.05, os.kill, args=(os.getpid(), signal.SIGTERM)).start()
+    return 0, b'x' * (size - 1) + b'\\n'
 job.launch = launch
-sys.exit(job.main())
+result = job.main()
+assert signal.getsignal(signal.SIGALRM) == previous
+remaining, interval = signal.getitimer(signal.ITIMER_REAL)
+if mode == "occupied":
+    assert 0 < remaining <= 60 and interval == 60
+else:
+    assert remaining == interval == 0
+if mode == "blocked":
+    assert signal.SIGALRM in signal.pthread_sigmask(signal.SIG_BLOCK, [])
+sys.exit(result)
 """
-        cmd = [sys.executable, "-I", "-B", "-c", code, str(Path(job.__file__).parent), str(interrupt),
+        cmd = [sys.executable, "-I", "-B", "-c", code, str(Path(job.__file__).parent), mode, str(size),
                "--geox", "/test", "--project", "/volume", "--libduckdb", "/test",
                "--max-bytes", "1024", "preview", "main.geox", "--limit", "1"]
         return subprocess.run(cmd, stdout=write, stderr=stderr, timeout=5)
@@ -311,16 +328,57 @@ sys.exit(job.main())
         finally:
             os.close(write)
 
-    def test_interrupted_full_report_pipe_exits_without_drain(self):
+    def test_full_report_pipe_exits_without_drain(self):
         read, write = os.pipe()
         try:
             size = fcntl.fcntl(write, fcntl.F_GETPIPE_SZ)
+            flags = fcntl.fcntl(write, fcntl.F_GETFL)
             self.assertEqual(os.write(write, b"x" * size), size)
-            result = self.run_report(write, subprocess.STDOUT, interrupt=True)
-            self.assertEqual(result.returncode, 125)
+            for mode in ["interrupt", "timeout"]:
+                with self.subTest(mode=mode):
+                    result = self.run_report(write, subprocess.STDOUT, mode)
+                    self.assertEqual(result.returncode, 125)
+                    self.assertEqual(fcntl.fcntl(write, fcntl.F_GETFL), flags)
         finally:
             os.close(read)
             os.close(write)
+
+    def test_timeout_after_partial_report(self):
+        read, write = os.pipe()
+        try:
+            size = fcntl.fcntl(write, fcntl.F_GETPIPE_SZ)
+            try:
+                result = self.run_report(write, subprocess.PIPE, "timeout", size + 1)
+            finally:
+                os.close(write)
+            self.assertEqual(result.returncode, 125, result.stderr)
+            self.assertIn(b"Check for a committed file", result.stderr)
+            self.assertEqual(os.read(read, size + 1), b"x" * size)
+        finally:
+            os.close(read)
+
+    def test_unavailable_alarm_is_preserved(self):
+        for mode in ["occupied", "blocked"]:
+            with self.subTest(mode=mode):
+                result = self.run_report(subprocess.PIPE, subprocess.PIPE, mode)
+                self.assertEqual(result.returncode, 125, result.stderr)
+                self.assertFalse(result.stdout)
+        with patch.object(job.signal, "getitimer", return_value=(10, 0)), \
+                patch.object(job, "check_core") as core, self.assertRaises(ValueError):
+            job.launch(self.opts)
+        core.assert_not_called()
+
+    def test_service_alarm_checked_before_publication(self):
+        for mask, timer in [({job.signal.SIGALRM}, (0, 0)), (set(), (10, 0))]:
+            with self.subTest(mask=mask, timer=timer), \
+                    patch.object(job.signal, "pthread_sigmask", return_value=mask), \
+                    patch.object(job.signal, "getitimer", return_value=timer), \
+                    patch.object(job.os, "fstat", return_value=SimpleNamespace(st_mode=job.stat.S_IFIFO)), \
+                    patch.object(job, "check_core"), patch.object(job, "workspace"), \
+                    patch.object(job, "verify_service", return_value=GROUP), \
+                    patch.object(job, "capture") as cli, self.assertRaises(ValueError):
+                job.inside(UNIT, "{}", "json", *job.arguments(self.opts))
+            cli.assert_not_called()
 
     def test_arguments_and_namespace(self):
         for mode in ("run", "preview"):
