@@ -38,6 +38,8 @@ if [[ $1 == test ]]; then
     cargo build --locked --offline --workspace
     cargo test --locked --offline --workspace
     python3 scripts/inventory-rust.py | cmp - docs/evidence/cargo-inventory-linux-x86_64.json
+    python3 scripts/release-notices.py | cmp - docs/evidence/LICENSES-cargo.md
+    python3 scripts/release-notices.py --assets | cmp - docs/evidence/source-assets.sha256
     cli="$CARGO_TARGET_DIR/debug/geox"
     python3 scripts/test_install_linux.py
     python3 scripts/test_resource_sampling.py

@@ -1,11 +1,8 @@
 # M4 release rights and history review
 
-**Publication remains blocked.** The initial history check on 2027-01-01
-covered 34 commits through `c45a760c1c6c2d561ec5fe164dfe8bc95587349a`.
-Later checks cover 39 commits through `0c1b48f`, 42 local commits through
-`b520763` and a [private installation](#private-installation-review)
-from the working tree. The tree contains uncommitted changes.
-There is no immutable preview candidate or clearance decision.
+**Publication remains blocked.** See the [current review](#current-review)
+for covered files, the registry conflict and remaining decisions. Historical
+checks below apply only to the revisions and artifacts identified there.
 
 The owner selected Apache-2.0 for GeoX. The root [LICENSE](../LICENSE)
 and package metadata record that decision. Review third-party materials
@@ -22,6 +19,61 @@ documentation, examples and contributions, including any employer-owned
 work. This is an owner attestation, not an independent chain-of-title audit
 or a substitute for the separate third-party notice and naming reviews below.
 
+## Current review
+
+On 2027-01-02 the [Cargo sparse index](https://index.crates.io/ge/ox/geox)
+returned an existing `geox` package, including version 0.1.0 published on
+2021-10-22. The [worker lookup](https://index.crates.io/ge/ox/geox-worker)
+returned HTTP 404. That response does not establish availability. Both
+workspace manifests set `publish = false`. [PyPI](https://pypi.org/project/geox/)
+also identifies a different project. The [Hungarian mapping company](https://geox.hu/en/about-us/)
+and [property analytics API](https://api.geox.ai/) describe overlapping
+geospatial applications. The local PATH contained neither executable and the
+local MIME globs had no `.geox` mapping. These observations are host-specific.
+
+Use the qualified [junnythemarksman/GeoX repository](https://github.com/junnythemarksman/GeoX)
+in [installation instructions](install-linux.md) and avoid bare registry
+install commands. The private installer uses a caller-selected prefix and
+does not register file associations. This reduces installation confusion
+while preserving the chosen name. The owner still needs to resolve the
+public naming risk for the intended markets. No trademark clearance or
+registry control is inferred.
+
+The [notice index](../THIRD_PARTY_NOTICES.md) and five supporting files now
+ship in both private installation modes under `share/geox`. The installer
+includes them in `SHA256SUMS`. The following checks passed on a working tree
+based on `c0684535d7fecbd43a49d01a220753041fcfdc8e`.
+
+| Check | Evidence and limit |
+| --- | --- |
+| Local history | Gitleaks 8.21.2, using the [redacted command below](#initial-local-history-check), reported 64 commits scanned and no findings across all local refs. HEAD had 61 commits. This excludes uncommitted work, unfetched refs and release archives. |
+| Source snapshot | A separate redacted `gitleaks dir` check with default rules and inline allow comments disabled found no matches in a temporary copy of 474 regular files listed by `git ls-files --cached --others --exclude-standard`. This included in-progress edits, excluded ignored files, and predates later edits. Repeat on the frozen candidate. |
+| Data | The [52-file manifest](evidence/source-assets.sha256) covers 19 example assets, 17 fixture files, seven benchmarks and figures, seven public evaluation JSON files and two PROJJSON definitions. Both CRS files matched offline `projinfo` output. Checksums identify reviewed bytes and cannot establish permission. |
+| Rust | The [Cargo appendix](evidence/LICENSES-cargo.md) covers 110 license and copyright files in 52 byte-distinct groups from the 55 Linux registry packages. The [inventory](evidence/cargo-inventory-linux-x86_64.json) matched fresh locked offline metadata. The two historical draft checks also reproduced the 148-entry registry inventory, H3 reference notice and 20 supplementary text hashes. |
+| Native | The [native appendix](evidence/LICENSES-native.md) reproduces the DuckDB license, two source subtree licenses, 27 third-party notices or licenses and the Ubuntu GEOS package credits with LGPL 2.1. The source archive matched the pinned digest below. The cached library matched the setup script's separate pin. This does not prove the library's entire build composition. |
+| Installation | All 14 installer tests passed, including checksum inclusion and byte identity for the notice index and supporting files in both modes. Missing native notices abort installation and remove the incomplete prefix. The notice generator also refused substituted archives and a directory symlink to synthetic private data. |
+
+Recheck from a clean checkout with Python 3.11+ and the cached Linux Cargo
+archives. The native step uses the [pinned DuckDB source archive](https://codeload.github.com/duckdb/duckdb/tar.gz/8d78114e90a53823803660bf821f6073ac87da8c)
+and the matching Ubuntu GEOS packages. The archive is a review input only.
+An installation uses the checked-in appendices without network access.
+
+```bash
+set -euo pipefail
+python3 -B scripts/inventory-rust.py | cmp - docs/evidence/cargo-inventory-linux-x86_64.json
+python3 -B scripts/release-notices.py | cmp - docs/evidence/LICENSES-cargo.md
+python3 -B scripts/release-notices.py --assets | cmp - docs/evidence/source-assets.sha256
+sha256sum --check --quiet docs/evidence/source-assets.sha256
+python3 -B scripts/release-notices.py --native "$DUCKDB_SOURCE_ARCHIVE" | cmp - docs/evidence/LICENSES-native.md
+python3 -B scripts/test_install_linux.py
+```
+
+The Linux test job enforces the first three comparisons. Review changes to
+the underlying assets, license texts and attribution before refreshing the
+files. The script limits source checks to CSV, JSON, Parquet and PNG files
+in the documented public directories. New asset types or directories need
+explicit review.
+
 ## Decisions still needed
 
 | Owner | Evidence and action before publication |
@@ -30,7 +82,7 @@ or a substitute for the separate third-party notice and naming reviews below.
 | Naming owner | The [roadmap](../GeoX_ROADMAP.md) flags an independent identity at `geox.dev`; the limited search below found additional overlapping uses. Check relevant jurisdictions, domains, GitHub organization and repository, target registries including crates.io, both executable names and the `.geox` association. Record dated results and control of the chosen namespaces. Resolve conflicts before tagging and document any needed migration. |
 | Data owner | Trace [first-run](../fixtures/first-run/README.md) CSV and Parquet files, [UTC](../fixtures/mobility-utc/README.md) events, [spatial vectors](../fixtures/spatial-alpha/README.md) including H3 C reference output, benchmark results and evaluation samples to generators or permitted sources. Confirm redistribution and attribution per asset. Keep private trials, seeds, raw captures and identifying machine details out of public artifacts. |
 | Data and release owners | The [vector contract](../spec/vector.md) traces the two [embedded CRS definitions](../worker/src/input/crs/) to PROJ 9.4.0. Review the underlying EPSG and OGC data terms, attribution and permitted reuse in source, executables and emitted GeoParquet metadata. |
-| Release owner and counsel | Choose the distribution scope. Review the component and data findings below, assemble the applicable licenses and notices, and check the final artifact and SBOM. The private installation currently lacks a third-party notice bundle. |
+| Release owner and counsel | Decide whether to distribute source alone or also redistribute binaries. Check the final artifact, SBOM and [included notices](../THIRD_PARTY_NOTICES.md). Binary review still includes H3 attribution, Thrift lineage, Rust runtime components, DuckDB generated and file-level terms, and GEOS replacement requirements. |
 
 ## Later name and public-head checks
 
@@ -173,9 +225,8 @@ and separate DuckDB binding and native licenses. It now also includes the
 MIT-only `winnow`, `zmij` and `libm` package texts, the pinned `zmij`
 upstream notice, and identified `libm` source credits. Its offline check
 verified 20 draft texts, seven packaged licenses against checksum-matched
-locked archives, and 53 `libm` copyright headers. It stays outside the
-installer. The draft remains incomplete and requires review before any
-redistribution.
+locked archives, and 53 `libm` copyright headers. The historical installation
+omitted this draft. Current private installations include it for review.
 
 ### Rust and native code
 

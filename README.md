@@ -28,11 +28,21 @@ outside its service limits. The bounded entry point still requires release
 review and verification on a supported project volume.
 
 The [agent workflow](#review-an-agent-draft) is experimental and requires
-human review. Two limited, one-shot held-out trials each scored 0/7.
-Those trials used an earlier skill without tools or repairs. See the
-[agent evaluation reassessment](docs/m4-agent-evaluation.md) for their scope.
+human review. Two early one-shot trials each scored 0/7 using a small model
+without tools or repairs. In a later exploratory tool-using trial, the
+candidate produced correct final results on 59/60 executable sessions and
+30/30 decisions. That later setup did not establish its intended
+no-native-tools boundary, and repeated sessions are correlated. See the
+[agent reassessment](docs/m4-agent-evaluation.md) and
+[later measurements](docs/agent-usability-codex-v3.md) for their scope.
 
-GeoX is a working name that has not been cleared. The language, types and commands can change. The project is licensed under [Apache-2.0](LICENSE); third-party dependency, data and distribution rights remain under review.
+GeoX is a working name that has not been cleared. Other projects already use
+`geox` on crates.io and PyPI; do not install those packages expecting this
+project. This preview is identified by the
+[junnythemarksman/GeoX repository](https://github.com/junnythemarksman/GeoX).
+The language, types and commands can change. The project is licensed under
+[Apache-2.0](LICENSE); see [third-party notices](THIRD_PARTY_NOTICES.md) and
+the [rights review](docs/m4-rights-review.md) for remaining decisions.
 
 ## Real-data examples
 

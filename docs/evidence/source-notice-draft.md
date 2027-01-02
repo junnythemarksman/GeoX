@@ -7,6 +7,14 @@ the relevant extracts, results and figures. The [Linux installation draft](third
 covers a different distribution. The [rights review](../m4-rights-review.md)
 tracks decisions still needed before publication.
 
+The [notice index](../../THIRD_PARTY_NOTICES.md) also accompanies private
+installations. The [source asset checksums](source-assets.sha256) in the
+checkout cover 52 files across the example, fixture, benchmark, evaluation
+and CRS directories. The [first-run benchmark](../../benchmarks/README.md)
+times the synthetic CSV. The [agent evaluation guide](../../evals/agents/README.md)
+describes the public prompt packet, scripted controls and pilot reports.
+No private trial directory is an input to this manifest.
+
 ## Examples and figures
 
 ### Weather

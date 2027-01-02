@@ -69,6 +69,9 @@ def install_reference(share):
     files = [
         SKILL, "LICENSE", "Cargo.lock", "rust-toolchain.toml", "docs/worker-lockdown.md",
         "docs/numerical-area.md", "docs/install-linux.md", "spec/grammar.ebnf",
+        "THIRD_PARTY_NOTICES.md", "docs/evidence/source-notice-draft.md",
+        "docs/evidence/third-party-notice-draft.md", "docs/evidence/LICENSES-cargo.md",
+        "docs/evidence/LICENSES-native.md", "docs/evidence/cargo-inventory-linux-x86_64.json",
         *(f"fixtures/first-run/{name}" for name in FIXTURES),
         *(p.relative_to(ROOT) for p in (ROOT / "spec").glob("*.md")),
         *(p.relative_to(ROOT) for p in (ROOT / "spec/schemas").glob("*.json")),

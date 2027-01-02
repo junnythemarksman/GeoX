@@ -143,7 +143,55 @@ class InstallTest(unittest.TestCase):
         self.assertEqual(library.read_bytes(), b"wrong library")
         self.assertTrue(os.access(engine, os.X_OK))
         self.assertTrue(os.access(engine.with_name("geox-worker"), os.X_OK))
+        manifest = (prefix / "SHA256SUMS").read_text()
+        for notice in ("THIRD_PARTY_NOTICES.md", "docs/evidence/source-notice-draft.md",
+                       "docs/evidence/third-party-notice-draft.md", "docs/evidence/LICENSES-cargo.md",
+                       "docs/evidence/LICENSES-native.md", "docs/evidence/cargo-inventory-linux-x86_64.json"):
+            destination = Path("share/geox") / notice
+            self.assertEqual((prefix / destination).read_bytes(), (INSTALLER.parents[1] / notice).read_bytes())
+            self.assertIn(f"  {destination}\n", manifest)
         return prefix
+
+    def test_missing_license_appendix_cleans_prefix(self):
+        real_copy = shutil.copyfile
+
+        def copyfile(source, destination, **kwargs):
+            if source.name == "LICENSES-native.md":
+                raise FileNotFoundError(source)
+            return real_copy(source, destination, **kwargs)
+
+        with patch.object(shutil, "copyfile", side_effect=copyfile), \
+                self.assertRaisesRegex(SystemExit, "LICENSES-native.md"):
+            self.install()
+        self.assertFalse((self.root / "new prefix").exists())
+
+    def test_notice_generation_refuses_unverified_archives(self):
+        notices = runpy.run_path(str(INSTALLER.with_name("release-notices.py")))
+        cache = self.root / "cache"
+        cache.mkdir()
+        archive = cache / "example-1.2.3.crate"
+        archive.write_bytes(b"changed")
+        package = dict(name="example", version="1.2.3", license="MIT")
+        with self.assertRaisesRegex(ValueError, "checksum-matched Cargo archive"):
+            list(notices["package_texts"](self.root, package, "0" * 64))
+        with self.assertRaisesRegex(ValueError, "pinned DuckDB"):
+            notices["native"](archive)
+
+    def test_asset_manifest_excludes_private_data_and_refuses_symlinks(self):
+        assets = runpy.run_path(str(INSTALLER.with_name("release-notices.py")))["assets"]
+        private = self.root / ".geox-private"
+        private.mkdir()
+        (private / "capture.json").write_bytes(b"private")
+        examples = self.root / "examples"
+        examples.mkdir()
+        with patch.dict(assets.__globals__, ROOT=self.root), \
+                patch.object(sys, "stdout", io.StringIO()) as output:
+            assets()
+            self.assertEqual(output.getvalue(), "")
+            (examples / "alias").symlink_to(private)
+            with self.assertRaisesRegex(ValueError, "regular files"):
+                assets()
+            self.assertEqual(output.getvalue(), "")
 
     def test_default_installs_bounded_entry(self):
         prefix = self.install()

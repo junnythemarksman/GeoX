@@ -15,7 +15,11 @@ SCRIPTS = Path(__file__).resolve().parent
 STUB = """
 bounded.check_core = lambda: None
 
-def supervise(identity, project, prefix, argv):
+def start_manager(prefix, argv):
+    return main(["--manager", "test", prefix, "--", *argv])
+
+def launch(unit, prefix, argv):
+    project = Path.cwd()
     Path("request.json").write_text(json.dumps([prefix, *argv]))
     try:
         options, args = job(Path(prefix), argv)

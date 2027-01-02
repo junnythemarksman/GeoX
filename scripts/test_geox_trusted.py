@@ -16,7 +16,7 @@ import geox_trusted as manager
 from geox_trusted import bounded
 import volume_preflight
 
-UNIT = "geox-bounded-" + "a" * 32 + ".service"
+UNIT = "geox-job-" + "a" * 32 + ".service"
 PREVIEW = ["preview", "main.geox", "--limit", "1", "--json"]
 RUN = ["run", "main.geox", "--output", "out/result.json"]
 COUNTS = dict(input=1, filtered=0, invalid=0, processed=1, groups=1, output=1)
@@ -113,10 +113,116 @@ def peer(tmp, argv):
         manager.client(UNIT, identity, tmp, tmp, argv)
 
 
+class ManagerScope(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = patch.object(bounded, "ROOT", Path(tmp.name))
+        root.start()
+        self.addCleanup(root.stop)
+        self.scope = manager.manager_scope(UNIT)
+        self.envelope = self.scope.parent
+        self.service = bounded.service_group(UNIT)
+        self.scope.mkdir(parents=True)
+        populate(self.scope, os.getpid())
+        populate(self.envelope)
+        account(self.envelope, 1)
+        for key, value in bounded.PARENT.items():
+            (self.envelope / key).write_text(value)
+            (self.scope / key).write_text(value)
+        (self.envelope / "cgroup.subtree_control").write_text("cpu memory pids")
+
+    def test_scope_and_service_share_one_transaction_bound_slice(self):
+        command = manager.scope_command(UNIT)
+        self.assertEqual(command[0], "/usr/bin/busctl")
+        self.assertEqual(command.count(self.envelope.name), 2)
+        self.assertIn("fail", command)
+        self.assertIn(str(os.getpid()), command)
+        for key, value in {"MemoryMax": 512 << 20, "MemorySwapMax": 0, "TasksMax": 64,
+                           "CPUQuotaPerSecUSec": 1000000, "CPUQuotaPeriodUSec": 100000,
+                           "RuntimeMaxUSec": 75000000, "TimeoutStopUSec": 2000000,
+                           "StopWhenUnneeded": "true"}.items():
+            self.assertEqual(command[command.index(key) + 2], str(value))
+        self.assertEqual(self.service.parent, self.envelope)
+        self.assertEqual(self.envelope.name, "app-geox" + "a" * 32 + ".slice")
+        service = bounded.service_command(UNIT, "marker", "client")
+        self.assertIn("--slice=" + self.envelope.name, service)
+        for bad in (UNIT + "/", UNIT.upper(), UNIT.replace("job", "bounded"),
+                    UNIT.replace("job", "aggregate"), UNIT.replace("aa", "../")):
+            with self.assertRaises(ValueError):
+                manager.scope_command(bad)
+
+    def test_reexec_only_after_verified_placement(self):
+        current = f"0::/{self.scope.relative_to(bounded.ROOT)}\n"
+        original = Path.read_text
+        current_reads = iter(("0::/old.scope\n", current))
+
+        def read(path):
+            return next(current_reads) if path == Path("/proc/self/cgroup") else original(path)
+
+        with patch.object(manager.secrets, "token_hex", return_value="a" * 32), \
+                patch.object(bounded, "capture", return_value=(0, b"")) as bus, \
+                patch.object(bounded, "check_core"), patch.object(manager, "membership") as membership, \
+                patch.object(manager.resource, "setrlimit") as disable, patch.object(Path, "read_text", read), \
+                patch.object(signal, "signal"), patch.object(os, "execv", side_effect=OSError) as execute, \
+                self.assertRaises(OSError):
+            manager.main(["--live", "/prefix", "--", *RUN])
+        disable.assert_called_once_with(manager.resource.RLIMIT_CORE, (0, 0))
+        self.assertNotIn("main.geox", bus.call_args.args[0])
+        membership.assert_called_once_with(os.getpid(), self.scope)
+        self.assertEqual(execute.call_args.args[1][1:3], ["-I", "-B"])
+        self.assertEqual(execute.call_args.args[1][4:], ["--manager", UNIT, "/prefix", "--", *RUN])
+
+    def test_failed_request_or_missing_placement_never_reexecutes(self):
+        for status in (0, 1):
+            with patch.object(bounded, "capture", return_value=(status, b"")), \
+                    patch.object(time, "monotonic", side_effect=[0, 4]), \
+                    patch.object(os, "execv") as execute, self.assertRaises(ValueError):
+                manager.start_manager("/prefix", RUN)
+            execute.assert_not_called()
+
+    def test_scope_rejects_wrong_limits_members_and_extra_siblings(self):
+        with patch.object(manager, "membership") as verified:
+            manager.check_scope(UNIT)
+            self.service.mkdir()
+            with self.assertRaises(ValueError):
+                manager.check_scope(UNIT)
+            runner = os.getpid() + 1
+            populate(self.scope, f"{os.getpid()}\n{runner}")
+            manager.check_scope(UNIT, runner)
+            verified.assert_any_call(runner, self.scope)
+            for key in (*bounded.PARENT, "cgroup.subtree_control"):
+                path = self.envelope / key
+                old = path.read_text()
+                path.write_text("max")
+                with self.subTest(key=key), self.assertRaises(ValueError):
+                    manager.check_scope(UNIT, runner)
+                path.write_text(old)
+            (self.envelope / "unexpected").mkdir()
+            with self.assertRaises(ValueError):
+                manager.check_scope(UNIT, runner)
+
+    def test_aggregate_oom_and_counter_loss_block_final_delivery(self):
+        for key, value in (("memory.events", "max 1\noom 1\noom_kill 1\noom_group_kill 0"),
+                           ("memory.peak", "0"), ("pids.events", "max 1"), ("memory.swap.max", "1")):
+            def alter(*args):
+                account(self.envelope, 2)
+                (self.envelope / key).write_text(value)
+                return 0, b"report\n"
+            with self.subTest(key=key), patch.object(manager, "membership"), patch.object(signal, "signal"), \
+                    patch.object(bounded, "check_core"), patch.object(manager, "supervise", side_effect=alter), \
+                    patch.object(manager.resource, "getrlimit", return_value=(0, 0)), \
+                    patch.object(bounded, "write_report") as output, self.assertRaises((RuntimeError, ValueError)):
+                manager.main(["--manager", UNIT, "/prefix", "--", *RUN])
+            output.assert_not_called()
+            account(self.envelope, 1)
+
+
 class Integration(unittest.TestCase):
     def exchange(self, argv, alter=None, *, removal_error=None):
         with tempfile.TemporaryDirectory() as tmp, patch.object(bounded, "ROOT", Path(tmp)), \
-                patch.object(manager, "membership"), patch.object(bounded, "confirm_removed") as removed, \
+                patch.object(manager, "membership"), patch.object(manager, "check_scope"), \
+                patch.object(bounded, "confirm_removed") as removed, \
                 subprocess.Popen([sys.executable, "-I", "-B", __file__, "--peer", tmp, *argv],
                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                  stderr=subprocess.DEVNULL, bufsize=0) as process:
@@ -187,9 +293,11 @@ class Integration(unittest.TestCase):
                 patch.object(manager, "expect"), patch.object(manager, "monitor") as monitor, \
                 patch.object(bounded, "capture") as stop, patch.object(bounded, "check_core"), \
                 patch.object(bounded, "confirm_removed"), patch.object(subprocess, "Popen"), \
-                patch.object(manager.resource, "setrlimit"), patch.object(signal, "signal"), \
+                patch.object(manager.resource, "getrlimit", return_value=(0, 0)), \
+                patch.object(manager, "check_scope"), patch.object(manager, "accounting"), \
+                patch.object(Path, "stat"), patch.object(signal, "signal"), \
                 patch.object(bounded, "write_report") as report, self.assertRaisesRegex(RuntimeError, "missing unit"):
-            manager.main(["--live", "/prefix", "--", "run", "--json"])
+            manager.main(["--manager", UNIT, "/prefix", "--", "run", "--json"])
         stop.assert_not_called()
         monitor.assert_not_called()
         report.assert_not_called()
@@ -250,13 +358,12 @@ class Integration(unittest.TestCase):
     def test_interrupted_final_delivery_cannot_repeat_publication(self):
         with patch.object(manager, "launch", return_value=(0, b"published\n")) as launch, \
                 patch.object(bounded, "write_report", side_effect=InterruptedError) as send, \
-                patch.object(manager.resource, "setrlimit") as disable, \
+                patch.object(manager.resource, "getrlimit", return_value=(0, 0)), \
                 patch.object(signal, "signal") as install, self.assertRaises(InterruptedError):
-            manager.main(["--live", "/prefix", "--", *RUN])
+            manager.main(["--manager", UNIT, "/prefix", "--", *RUN])
         install.assert_any_call(signal.SIGINT, bounded.interrupted)
         install.assert_any_call(signal.SIGTERM, bounded.interrupted)
-        disable.assert_called_once_with(manager.resource.RLIMIT_CORE, (0, 0))
-        launch.assert_called_once_with("/prefix", RUN)
+        launch.assert_called_once_with(UNIT, "/prefix", RUN)
         send.assert_called_once_with(b"published\n", fd=1)
 
     def test_signal_and_timeout_stop_only_owned_service(self):
@@ -270,11 +377,12 @@ class Integration(unittest.TestCase):
                     process = popen.return_value.__enter__.return_value
                     process.poll.return_value = None
                     with self.assertRaises(type(failure)):
-                        manager.supervise([], "/project", "/prefix", PREVIEW)
+                        manager.supervise(UNIT, [], "/project", "/prefix", PREVIEW)
                     process.kill.assert_called_once()
                     removed.assert_called_once()
                     invocation = popen.call_args.args[0]
-                    for flag in ("DelegateSubgroup=client", "MemoryMax=512M", "TasksMax=64",
+                    for flag in ("--slice=" + manager.manager_scope(UNIT).parent.name,
+                                 "DelegateSubgroup=client", "MemoryMax=512M", "TasksMax=64",
                                  "RuntimeMaxSec=45s", "TimeoutStopSec=2s", "KillMode=control-group"):
                         self.assertIn(flag, invocation)
                     if pid == 10:
@@ -285,9 +393,10 @@ class Integration(unittest.TestCase):
     def test_no_fallback_when_volume_or_exit_uncertain(self):
         with patch.object(bounded, "check_core"), patch.object(manager, "supervise", side_effect=OSError), \
                 patch.object(bounded, "launch") as fallback, patch.object(bounded, "write_report") as send, \
-                patch.object(signal, "signal"), patch.object(manager.resource, "setrlimit"), \
+                patch.object(signal, "signal"), patch.object(manager.resource, "getrlimit", return_value=(0, 0)), \
+                patch.object(manager, "check_scope"), patch.object(manager, "accounting"), patch.object(Path, "stat"), \
                 self.assertRaises(OSError):
-            manager.main(["--live", "/prefix", "--", *RUN])
+            manager.main(["--manager", UNIT, "/prefix", "--", *RUN])
         send.assert_not_called()
         fallback.assert_not_called()
 

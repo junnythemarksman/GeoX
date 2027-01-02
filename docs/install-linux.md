@@ -4,6 +4,12 @@ Build the CLI and worker together in a new, fixed directory. This workflow
 is for trusted local testing. Redistribution, licensing and a public release
 are pending review.
 
+Use the [junnythemarksman/GeoX repository](https://github.com/junnythemarksman/GeoX)
+for this project. The [Cargo registry](https://index.crates.io/ge/ox/geox)
+and [PyPI](https://pypi.org/project/geox/) already have other projects
+called `geox`. Neither `cargo install geox` nor `pip install geox` installs
+this language.
+
 The bundled agent skill is experimental. Review generated programs, data
 bindings and requested access; use `geox check` and inspect `geox plan`, then
 validate results against independent fixtures before authorizing real-data
@@ -20,8 +26,9 @@ The optional join check requires the system [GEOS runtime](../spec/spatial-join.
 The provisional bounded entry point also requires the following
 for `run` and `preview`.
 
-- Use `/usr/bin/python3`, Bubblewrap with working unprivileged user namespaces
-  and a user systemd manager that supports `DelegateSubgroup=client`.
+- Use `/usr/bin/python3`, `busctl`, Bubblewrap with working unprivileged user
+  namespaces and a user systemd manager that supports transient slices,
+  scopes and `DelegateSubgroup=client`.
   The target is Ubuntu 24.04 with systemd 255. The manager must delegate
   the cgroup v2 CPU, memory and PID controllers under the user's `app.slice`.
   The observer needs writable subgroup controls and `cgroup.kill`, plus
@@ -32,6 +39,8 @@ for `run` and `preview`.
   on a device of at most 1 GiB. Keep the volume stable and exclusive, with
   no nested or aliased mounts.
 - Use a host core-dump configuration without a pipe or socket handler.
+  A piped Apport handler causes refusal even with a zero core size limit.
+  Check `cat /proc/sys/kernel/core_pattern` before planning an installation.
   The installer does not provision storage or change host settings.
 
 ```sh
@@ -71,7 +80,10 @@ entry point and is outside the proposed preview workflow. This is a
 trusted-local profile, not a hostile-user security boundary. The profile is
 still under review and is not an approved public release.
 
-Each bounded job starts a fresh user service. Its admission client parses
+Each bounded job starts a fresh user slice. The trusted manager enters a
+scope in that slice, verifies the aggregate limits and replaces its Python
+process image before opening the project. The manager then starts a separate
+service under the same slice. Its admission client parses
 the job options and checks the private engine, worker and library paths.
 The client starts an observer in a sibling subgroup. The observer checks
 the project volume, launches the workload in a third subgroup and validates
@@ -82,11 +94,15 @@ allowing the observer to remove it.
 
 | Scope | Memory maximum | Task maximum | Swap | CPU bandwidth |
 | --- | ---: | ---: | ---: | --- |
+| Shared slice including the manager scope and execution service | 512 MiB | 64 | 0 | One CPU |
+| Manager scope including service commands and final report delivery | 512 MiB | 64 | 0 | One CPU |
 | Parent service including all three subgroups | 512 MiB | 64 | 0 | One CPU |
 | Workload within that parent | 448 MiB | 56 | 0 | One CPU |
 
-The workload counts toward the parent limits. The service runtime limit is
-45 seconds. CPU bandwidth limits the rate of consumption. The project device
+The manager and the entire service share a single 512 MiB limit. Their
+individual allowances do not add together. The manager scope requests a
+75-second runtime limit and the service requests 45 seconds. CPU bandwidth
+limits the rate of consumption. The project device
 limit bounds live capacity. Neither sets a cumulative usage budget.
 
 Source and output names must be relative to the project root and cannot
@@ -152,17 +168,18 @@ can cause this outcome after publication. The launcher refuses to start a
 bounded job if its alarm timer is already in use or blocked. Uninterruptible
 kernel waits may exceed the deadline.
 
-The outer `bin/geox` process runs the trusted manager. It selects the command,
-checks the installed helper paths, pins the project directory and submits
-the request. It allows 55 seconds for the service exchange. It buffers up to
-8 MiB of report data plus framing and forwards the report only after successful
-service exit and confirmed cgroup removal. The manager runs **outside the
-512 MiB service limit**, as do the systemd tools and user service manager.
-Caller-side report redirection, host logs and backing storage overhead also
-fall outside the service budget. Whole-job verification remains open and
-the public preview has not been approved.
+The initial launcher selects the command, checks installed helper paths and
+requests the scope through `busctl`. This bootstrap runs outside the job
+budget. The scoped manager pins the project directory, submits the service
+and allows 55 seconds for the service exchange. It buffers up to 8 MiB of
+report data plus framing and forwards the report only after successful
+service exit and confirmed service cgroup removal. The manager, `systemd-run`,
+`systemctl` and report relay share the aggregate cap. The OS service manager,
+caller-side redirection, host logs and backing storage overhead are external.
+The [resource review](m4-whole-job-resources.md) records the verification scope.
 
-The installed `share/geox` directory contains `LICENSE`, `versions.json`, the Rust
+The installed `share/geox` directory contains `LICENSE`,
+[third-party notices](../THIRD_PARTY_NOTICES.md), `versions.json`, the Rust
 toolchain pin and Cargo lockfile, skill, contracts, schemas and synthetic
 fixtures. Source references in those documents may point back to the checkout.
 The local checksums help detect accidental changes. They do not authenticate

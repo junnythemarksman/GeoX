@@ -18,6 +18,8 @@ trap 'rm -rf "$work"' EXIT
 mkdir "$work/source" "$work/install"
 # Use working copies of build inputs, including new modules. Avoid local fixture outputs.
 cp -a --parents -t "$work/source" Cargo.toml Cargo.lock LICENSE rust-toolchain.toml \
+    THIRD_PARTY_NOTICES.md docs/evidence/{source-notice-draft,third-party-notice-draft,LICENSES-cargo,LICENSES-native}.md \
+    docs/evidence/cargo-inventory-linux-x86_64.json \
     worker/{Cargo.toml,build.rs,src} src scripts/{install-linux.py,setup-duckdb.sh} \
     scripts/{geox_preview_entry.py,geox_bounded.py,geox_trusted.py,volume_preflight.py} \
     scripts/{check_trusted_launcher.py,check_aggregate_parent.py} \
@@ -60,11 +62,13 @@ base=(
     --chdir /source python3 -I scripts/install-linux.py --with-geos /install/geox
 
 # An omitted license would leave a self-consistent checksum file.
-license=$(sha256sum LICENSE)
-if ! grep -Fxq "${license%% *}  share/geox/LICENSE" "$work/install/geox/SHA256SUMS"; then
-    echo "Missing or mismatched GeoX license in the installed checksums" >&2
-    exit 1
-fi
+for name in LICENSE THIRD_PARTY_NOTICES.md docs/evidence/*; do
+    license=$(sha256sum "$name")
+    if ! grep -Fxq "${license%% *}  share/geox/$name" "$work/install/geox/SHA256SUMS"; then
+        echo "Missing or mismatched $name in the installed checksums" >&2
+        exit 1
+    fi
+done
 
 # Run the installed quickstart again with just the core runtime and test tools.
 # No checkout, Rust, build cache, system DuckDB or GEOS is mounted here.

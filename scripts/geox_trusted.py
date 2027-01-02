@@ -5,9 +5,10 @@ From a stable, dedicated project volume, use a matching private installation:
 
 Use scripts/install-linux.py from this checkout and verify the prefix's
 SHA256SUMS before use. This path trusts the matching installed engine,
-worker and DuckDB. The user service contains the admission client, observer,
-sandbox and engine. The trusted manager, management commands, service manager
-and caller's redirections are external. No provisioning or fallback. Exit 125
+worker and DuckDB. A transient user slice covers the manager and relay,
+its systemd clients, admission client, observer, sandbox and engine. Initial
+dispatch and scope setup, the OS service manager and caller redirections
+are outside. No provisioning or fallback. Exit 125
 means completion is uncertain. Check the destination before retrying a run.
 """
 
@@ -31,6 +32,71 @@ from geox_bounded import require
 
 MAX_FRAME = bounded.LIMIT + 4096
 MAX_USAGE = 4096
+
+
+def manager_scope(unit):
+    require(unit.startswith("geox-job-"))
+    service = bounded.service_group(unit)
+    return service.with_name(service.stem + ".scope")
+
+
+def scope_command(unit):
+    # Create both units in one transaction. No project arguments, data or
+    # environment strings go to busctl. StopWhenUnneeded retires the slice
+    # once both the manager scope and the execution service disappear.
+    scope = manager_scope(unit)
+    # Request the same controls on the scope so systemd enables all three
+    # controllers below the slice even before the service exists.
+    limits = [
+        "MemoryMax", "t", bounded.PARENT["memory.max"], "MemorySwapMax", "t", "0",
+        "CPUQuotaPerSecUSec", "t", "1000000", "CPUQuotaPeriodUSec", "t", "100000",
+        "TasksMax", "t", bounded.PARENT["pids.max"],
+    ]
+    return [
+        "/usr/bin/busctl", "--user", "--timeout=3", "call", "org.freedesktop.systemd1",
+        "/org/freedesktop/systemd1", "org.freedesktop.systemd1.Manager", "StartTransientUnit",
+        "ssa(sv)a(sa(sv))", scope.name, "fail", "10", "PIDs", "au", "1", str(os.getpid()),
+        "Slice", "s", scope.parent.name, "RuntimeMaxUSec", "t", "75000000",
+        "TimeoutStopUSec", "t", "2000000", "KillMode", "s", "control-group",
+        *limits, "1", scope.parent.name, "6", *limits, "StopWhenUnneeded", "b", "true",
+    ]
+
+
+def check_scope(unit, runner=None):
+    scope = manager_scope(unit)
+    envelope = scope.parent
+    groups = {scope}
+    pids = {os.getpid()}
+    if runner is not None:
+        groups.add(bounded.service_group(unit))
+        require(runner > 0 and runner != os.getpid())
+        pids.add(runner)
+    require(not members(envelope) and {p for p in envelope.iterdir() if p.is_dir()} == groups)
+    require(not any(p.is_dir() for p in scope.iterdir()) and members(scope) == pids)
+    for pid in pids:
+        membership(pid, scope)
+    bounded.check_limits(scope, bounded.PARENT)
+    bounded.check_limits(envelope, bounded.PARENT)
+    require(bounded.CONTROLLERS <= set((envelope / "cgroup.subtree_control").read_text().split()))
+
+
+def start_manager(prefix, argv):
+    unit = "geox-job-" + secrets.token_hex(16) + ".service"
+    scope = manager_scope(unit)
+    status, _ = bounded.capture(scope_command(unit), 4, 256)
+    require(status == 0)
+    # The reply acknowledges a queued job. Wait for actual process placement.
+    deadline = time.monotonic() + 3
+    expected = f"0::/{scope.relative_to(bounded.ROOT)}\n"
+    while Path("/proc/self/cgroup").read_text() != expected:
+        require(time.monotonic() < deadline)
+        time.sleep(.01)
+    check_scope(unit)
+    # A migration alone leaves the old interpreter's pages charged to the
+    # caller. Replace it before opening the project or submitting any job.
+    os.execv("/usr/bin/python3", ["/usr/bin/python3", "-I", "-B", str(Path(__file__).resolve()),
+                                 "--manager", unit, prefix, "--", *argv])
+    raise RuntimeError("manager exec returned")
 
 
 def report_format(argv):
@@ -181,6 +247,7 @@ def receive_report(process, deadline, unit, fmt, *, usage=False):
 
 def monitor(process, deadline, unit, pid, fmt):
     parent = bounded.service_group(unit)
+    check_scope(unit, process.pid)
     leaf = parent / "workload"
     reader, writer = process.stdout.fileno(), process.stdin.fileno()
     if {p.name for p in parent.iterdir() if p.is_dir()} == {"client"}:
@@ -197,6 +264,7 @@ def monitor(process, deadline, unit, pid, fmt):
     before = {group: accounting(group) for group in (parent, leaf)}
     send(writer, frame(unit, "ack ready"))
     expect(reader, frame(unit, "drained"), deadline)
+    check_scope(unit, process.pid)
     check_tree(parent, pid, observer)
     require(all(os.path.samestat(old, group.stat()) for group, old in identities.items()))
     workload = accounting(leaf, before[leaf], active=True)
@@ -212,8 +280,7 @@ def monitor(process, deadline, unit, pid, fmt):
     return receive_report(process, deadline, unit, fmt)
 
 
-def supervise(identity, project, prefix, argv):
-    unit = "geox-bounded-" + secrets.token_hex(16) + ".service"
+def supervise(unit, identity, project, prefix, argv):
     marker = "GeoX trusted " + secrets.token_hex(16)
     parent = bounded.service_group(unit)
     command = [*bounded.service_command(unit, marker, "client"), Path(__file__).resolve(),
@@ -247,14 +314,21 @@ def supervise(identity, project, prefix, argv):
             raise
 
 
-def launch(prefix, argv):
+def launch(unit, prefix, argv):
     bounded.check_report_timer()
     bounded.check_core()
+    check_scope(unit)
+    scope = manager_scope(unit)
+    identities = {path: path.stat() for path in (scope, scope.parent)}
+    before = accounting(scope.parent)
     project = Path.cwd()
     fd = os.open(".", os.O_DIRECTORY | os.O_NOFOLLOW | os.O_PATH)
     try:
         identity = bounded.directory_identity(fd)
-        result = supervise(identity, project, prefix, argv)
+        result = supervise(unit, identity, project, prefix, argv)
+        check_scope(unit)
+        require(all(os.path.samestat(old, path.stat()) for path, old in identities.items()))
+        accounting(scope.parent, before, active=True)
         info = os.lstat(project)
         require([info.st_dev, info.st_ino] == identity[:2] and bounded.directory_identity(fd) == identity)
         return result
@@ -269,14 +343,19 @@ def main(argv):
     if argv[:1] == ["--client"] and len(argv) >= 6:
         client(*argv[1:5], argv[5:])
         return 0
-    if len(argv) < 4 or argv[0] != "--live" or argv[2] != "--" or not Path(argv[1]).is_absolute():
+    # Only the installed entry dispatches --live. The internal re-exec must
+    # independently verify the exact scope and limits before touching data.
+    if len(argv) >= 4 and argv[0] == "--live" and argv[2] == "--" and Path(argv[1]).is_absolute():
+        resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+        bounded.check_report_timer()
+        bounded.check_core()
+        return start_manager(argv[1], argv[3:])
+    if len(argv) < 5 or argv[0] != "--manager" or argv[3] != "--" or not Path(argv[2]).is_absolute():
         bounded.warn(__doc__)
         return 2
-    # The external relay also sees the report. Disable its own core files
-    # before launching anything, without changing host crash policy.
-    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
-    code, data = launch(argv[1], argv[3:])
-    bounded.write_report(data, fd=2 if code and report_format(argv[3:]) == "text" else 1)
+    require(resource.getrlimit(resource.RLIMIT_CORE) == (0, 0))
+    code, data = launch(argv[1], argv[2], argv[4:])
+    bounded.write_report(data, fd=2 if code and report_format(argv[4:]) == "text" else 1)
     return code
 
 
@@ -285,5 +364,5 @@ if __name__ == "__main__":
         sys.exit(main(sys.argv[1:]))
     except (KeyboardInterrupt, OSError, KeyError, ValueError, RuntimeError, entry.UsageError,
             subprocess.SubprocessError):
-        bounded.warn("Trusted job unavailable or incomplete. Check for a committed file.")
+        bounded.warn("Bounded job unavailable or incomplete. Check for a committed file.")
         sys.exit(125)

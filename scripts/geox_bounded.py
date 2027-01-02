@@ -6,11 +6,11 @@ preview main.geox --limit 1  (or run main.geox --output out/result.json).
 
 Requires a stable dedicated ext4 device with internal journal, trusted host,
 user systemd with DelegateSubgroup, bwrap, scripts, project and matching binaries.
-The installed trusted launcher places its admission client, observer and
-workload under one limited service. This module also supports its original
+The installed trusted launcher places its manager scope and its service
+under one limited slice. This module also supports its original
 experimental observer-only entry. Capacity bounds
 live space and CPUQuota limits bandwidth. Caller redirection, system logs,
-management clients and backing-store overhead are outside the job. This
+initial scope setup and backing-store overhead are outside the job. This
 script returns JSON. Installed callers can request text inside the service.
 Final delivery has a separate five-second timeout for interruptible writes.
 The single-threaded launcher needs an unused, unblocked real-time alarm.
@@ -84,13 +84,17 @@ def counters(path):
 
 
 def user_service(unit):
-    require(re.fullmatch(r"geox-(?:bounded|aggregate)-[0-9a-f]{32}\.service", unit))
+    match = re.fullmatch(r"geox-(bounded|aggregate|job)-([0-9a-f]{32})\.service", unit)
+    require(match)
     uid = os.getuid()
-    return ROOT / "user.slice" / f"user-{uid}.slice" / f"user@{uid}.service" / "app.slice" / unit
+    app = ROOT / "user.slice" / f"user-{uid}.slice" / f"user@{uid}.service" / "app.slice"
+    if match[1] == "job":
+        return app / f"app-geox{match[2]}.slice" / unit
+    return app / unit
 
 
 def service_group(unit):
-    require(unit.startswith("geox-bounded-"))
+    require(unit.startswith(("geox-bounded-", "geox-job-")))
     return user_service(unit)
 
 
@@ -294,10 +298,14 @@ def inside(unit, identity, *args):
 
 def service_command(unit, marker, role):
     require(role in ("observer", "client"))
+    placement = []
+    if unit.startswith("geox-job-"):
+        require(role == "client")
+        placement = ["--slice=" + service_group(unit).parent.name]
     return [
         "/usr/bin/systemd-run", "--user", "--service-type=exec", "--wait", "--pipe",
         "--quiet", "--collect", "--expand-environment=no", "--description=" + marker,
-        "--unit=" + unit, "-p", "Delegate=cpu memory pids", "-p", "DelegateSubgroup=" + role,
+        "--unit=" + unit, *placement, "-p", "Delegate=cpu memory pids", "-p", "DelegateSubgroup=" + role,
         "-p", "MemoryMax=512M", "-p", "MemorySwapMax=0", "-p", "OOMPolicy=continue",
         "-p", "CPUQuota=100%", "-p", "CPUQuotaPeriodSec=100ms", "-p", "TasksMax=64",
         "-p", "RuntimeMaxSec=45s", "-p", "TimeoutStopSec=2s", "-p", "KillMode=control-group",

@@ -10,9 +10,12 @@ Existing one-shot collections use their own version numbers.
 
 ## Evidence status
 
-Only scripted rehearsals have run here. A private API connection and an
-independently isolated model host were unavailable. **All 180 model sessions
-remain outstanding.** There are no observed agent scores for this protocol.
+Scripted rehearsals and two single-task public Codex development pilots have
+run. The pilots were not independently isolated held-out sessions.
+**All 180 held-out model sessions remain outstanding.** There are no observed
+held-out agent scores for this protocol. A guest isolation feasibility probe
+is described in the [evaluation README](README.md#guest-isolation-feasibility-probe);
+it is not a held-out collector.
 The two arms are GeoX builds. This comparison does not test a diagnostic
 ablation, SQL or Python.
 

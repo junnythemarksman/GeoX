@@ -2,7 +2,9 @@
 
 **Review only. Incomplete. Do not distribute as the release notices.**
 This draft applies to the [private installation](install-linux-x86_64-2027-01-01.sha256)
-observed on 2027-01-01. It is outside the installed prefix.
+observed on 2027-01-01. Current private builds include this historical
+draft alongside the [Cargo](LICENSES-cargo.md) and [native](LICENSES-native.md)
+license appendices. See the [notice index](../../THIRD_PARTY_NOTICES.md).
 The [rights review](../m4-rights-review.md#private-installation-review)
 tracks remaining evidence, including the Rust library, other crates,
 native components, system GEOS and reference data. Each text block

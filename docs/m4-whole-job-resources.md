@@ -2,10 +2,11 @@
 
 **The public preview gate remains open.** On 2027-01-02 the owner required
 verified whole-job memory, CPU and disk limits before preview. The trusted-local
-Linux x86-64 profile places the admission client, observer and workload under
-a shared service limit. The external trusted manager and final relay are
-outside that limit. The whole-job requirement remains under review. This project does not claim
-protection against hostile multi-user resource exhaustion.
+Linux x86-64 profile places the trusted manager, its service commands, the
+admission client, observer, workload and final relay under one job limit.
+Initial setup and OS infrastructure exclusions are described below. The
+whole-job requirement remains under review pending candidate evidence. This
+project does not claim protection against hostile multi-user resource exhaustion.
 
 The [trusted-launcher test plan](m4-trusted-launcher-test-plan.md) specifies
 the separate evidence needed before a new invocation can satisfy this gate.
@@ -19,8 +20,14 @@ Unavailable controls cause refusal without an unbounded retry. The Cargo-built
 CLI, the private engine under `libexec/geox` and the explicit
 `--developer-unbounded` installation bypass this supervisor.
 
-Each invocation requests a fresh user service with `Delegate=cpu memory pids`
-and `DelegateSubgroup=client`. The target is systemd 255 on Ubuntu 24.04.
+Each execution invocation requests a new transient slice under `app.slice`
+and a manager scope inside that slice in one systemd transaction. The scope
+contains only the launcher PID at admission. The launcher waits for verified
+membership and replaces its interpreter image before opening the project.
+Moving a running process alone could leave its existing pages charged to
+the caller. The new manager requests a service in the same slice with
+`Delegate=cpu memory pids` and `DelegateSubgroup=client`. The target is
+systemd 255 on Ubuntu 24.04.
 The observer must find itself under the expected service in the user's
 `app.slice`, read back the limits and establish the delegated subtree. The
 caller and service must share a mount namespace and agree on the project
@@ -29,10 +36,20 @@ they see the same mounts or write permissions.
 
 | Scope | Memory maximum | Swap | CPU quota per 100 ms | Task maximum | Group OOM setting |
 | --- | ---: | ---: | ---: | ---: | --- |
+| Shared slice, including manager scope and service | 512 MiB | 0 | 100 ms | 64 | `memory.oom.group=0` |
+| Manager scope, including service commands and relay | 512 MiB | 0 | 100 ms | 64 | `memory.oom.group=0` |
 | Parent service, including client, observer and workload | 512 MiB | 0 | 100 ms | 64 | `memory.oom.group=0` |
 | Workload subgroup | 448 MiB | 0 | 100 ms | 56 | `memory.oom.group=1` |
 
-The parent caps all subgroups together. The lower workload ceiling leaves
+The shared slice caps the two sibling groups together. Explicit scope
+limits also make the controllers available before the service exists.
+The manager checks group identity, membership, aggregate counters and
+control values before releasing the final report. The manager scope has a
+75-second runtime limit and requests a two-second stop timeout. The slice
+uses `StopWhenUnneeded` so its cleanup can follow the last member's exit.
+An external observer must verify that final removal.
+
+The lower workload ceiling leaves
 room for the observer to inspect a failed workload. It does not guarantee
 observer survival. The internal CLI has a 40-second deadline within a
 42-second workload wait. The manager sets a 45-second service runtime
@@ -50,15 +67,25 @@ counters before removing the workload subgroup. The normal CLI report does not
 preserve these final counters as independent evidence of an OOM kill.
 
 The observer validates the framed JSON result and renders text inside the
-parent cap. The external manager pins the project directory, submits the
+parent cap. The scoped manager pins the project directory, submits the
 service, receives up to 8 MiB of report data and checks service removal
-before forwarding the report. That manager, `systemd-run`, `systemctl`,
-the service manager, caller-side redirection, host logs and backing-store
-overhead are outside the service budget. The manager's 55-second service
+before forwarding the report. The initial command dispatcher and `busctl`
+request, systemd itself, caller-side redirection, host logs and backing-store
+overhead are outside the slice. No project contents or result data are
+passed to `busctl`. The manager's 55-second service
 wait and five-second report delivery timeout
 cover separate phases. Cleanup can add time and uninterruptible kernel
 waits may exceed a deadline. Exit 125 can follow publication or a partial
 report write. Discard the report and check the destination before retrying.
+
+The supervisor refuses piped or socket crash handlers. Linux
+[core(5)](https://man7.org/linux/man-pages/man5/core.5.html) documents that
+a pipe can receive a core even with a zero core size limit.
+[execve(2)](https://man7.org/linux/man-pages/man2/execve.2.html) explains why
+disabling dumps on the launcher alone cannot cover the programs it starts.
+On the prepared Ubuntu guest, an isolated Python check observed the dumpable
+flag change from zero to one across exec while the core size limit stayed
+at zero. No crash was induced. The installer never changes host crash policy.
 
 ## Internal CLI and worker controls
 
@@ -205,14 +232,14 @@ relevant stages. Record platform and cgroup configuration and test the final
 candidate. Do not create or alter host-wide cgroups merely to complete this
 review.
 
-Verify both the delegated service and its workload subgroup on the release
-candidate. Record `memory.peak`, `memory.events`, `memory.events.local`,
+Verify the shared slice, manager scope, delegated service and its workload
+subgroup on the release candidate. Record `memory.peak`, `memory.events`, `memory.events.local`,
 `cpu.stat` and `pids.events` while the groups exist. Correlate status and
 counter changes with observed membership, empty groups and final removal.
-Missing controls, counters or cleanup are inconclusive. Account separately
-for the external client and its subprocesses when evaluating the full
-command. Observing the client alone cannot establish that a detached job
-was measured or terminated.
+Missing controls, counters or cleanup are inconclusive. Confirm that a
+blocked final write remains under the shared cap and the outer slice and
+scope disappear after manager exit. Initial launcher and D-Bus setup costs
+remain separate from the budget.
 
 For the delegated-parent approach, the following command performs a
 read-only eligibility check:

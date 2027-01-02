@@ -1,10 +1,165 @@
 # GeoX agent evaluation
 
+The separate [Codex guest evaluation v3](tool-protocol-v3.md) records the
+current no-cumulative-token-threshold procedure and its limitations.
+The [aggregate v3 results](../../docs/agent-usability-codex-v3.md) are
+available without publishing private tasks or answers.
+The [v4 development report](../../docs/agent-usability-v4-development.md)
+describes the revised search handoff and a public context-usage comparison.
+
 The [paired tool protocol v1](tool-protocol.md) has its own 30-task
 development corpus, single-session broker and private evaluator. It requires
 an independent private suite and a trusted, isolated model adapter for actual
 held-out comparisons. Scripted controls supply no evidence of model accuracy.
 The one-shot pilots and collectors below remain a separate experiment.
+
+## Signed-in Codex public pilot
+
+**Historical only:** live collection entrypoints are disabled after a
+synthetic fake-provider test showed that an embedded tool could execute
+despite the requested disable flags. The commands below document the earlier
+development workflow; they cannot be used for a new run until that boundary
+is fixed and independently reviewed.
+
+`codex_public_pilot.py` used an existing signed-in Codex CLI account; it did
+not use an API key. It consumes the account's normal usage allowance. It sends
+only one selected public development task and broker feedback per run. The
+broker permits static checks, and the evaluator grades submitted code against
+a public synthetic fixture after collection. It does not run on user data.
+
+For example, with a CLI and matching worker already built together:
+
+```sh
+mkdir -p "$PWD/.geox-private/codex-pilot"
+TMPDIR="$PWD/.geox-private/codex-pilot" python3 -I -B evals/agents/codex_public_pilot.py \
+  --public-development \
+  --cli "$PWD/.geox-private/agent-eval-builds/candidate/geox" \
+  --codex "$(command -v codex)" \
+  --output "$PWD/.geox-private/codex-pilot/candidate-lengths-new" \
+  --task lengths
+```
+
+Choose a new output directory for each run. The report contains public task
+answers, tool actions, token usage and the build hashes. This pilot permits at
+most six requests and two revisions. Token limits are checked after each
+response, so the last request can exceed the stated budget. Each request is a
+fresh ephemeral Codex thread with prior public actions and feedback replayed.
+The pilot requests a model by name but cannot independently verify the model
+revision. It is exploratory: host isolation from private evaluator files has
+not been verified, and it must not be used as a held-out or independent trial.
+
+On 2027-01-02, signed-in Codex was asked to use `gpt-6.3-astra` at high
+effort on the public `lengths` task once per build. Both the baseline and
+candidate submitted one program that passed the synthetic fixture and ended
+normally. The baseline used four broker tool calls and 53,135 input / 131
+output tokens; the candidate used five calls and 66,814 input / 183 output
+tokens. No unauthorized broker dispatches were recorded. These are two
+same-host development sessions on one public task, not evidence of a
+general accuracy or efficiency improvement. Independent model revision and
+host isolation were not verified.
+
+### Guest isolation feasibility probe
+
+[`codex_guest_probe.sh`](codex_guest_probe.sh) is a public-only Linux guest
+probe, not an evaluation collector. It requires `bwrap`, Python 3, a signed-in
+standalone Codex at `~/.local/bin/codex`, and outbound model connectivity.
+Run it on the guest, after reviewing the script:
+
+```sh
+bash evals/agents/codex_guest_probe.sh --kernel-only
+```
+
+The historical `--public-smoke` and `--public-resume` modes are disabled.
+Those two public model probes used the account's normal Codex allowance. They
+create a temporary private directory in the guest home and remove it on exit;
+the session itself is stored in the probe's temporary filesystem. The probe
+mounts the Codex executable directory and its authentication file, but not
+the host home or project checkout. The network remains shared so Codex can
+reach its service. Treat the guest, runtime, model service and operator as
+trusted; this is not complete network isolation.
+
+On 2027-01-02, the Ubuntu guest passed the sentinel mount/PID checks, a public
+smoke request, and a two-turn public resume test. The successful smoke used
+7,904 reported input and 13 output tokens; the resume check used 23,736 input
+and 21 output tokens. On resume, the CLI does not accept the initial-only
+`--no-subagents` and `--no-read-memories` flags; whether all original settings
+remain enforced needs independent verification. The tests do not demonstrate
+that the model has no native tools, pin an immutable model snapshot, enforce
+the full protocol's network requirements, or run a GeoX broker session. A
+reviewed adapter, end-to-end isolation tests and an operator-reviewed trial
+are still required before using any held-out cases.
+
+### Guest-to-broker public rehearsal
+
+The historical public-only [guest controller](codex_guest_public.py) relayed
+broker feedback and actions over SSH to a [guest worker](codex_guest_worker.py).
+Its live collection entrypoint is disabled, as described above.
+The worker keeps one Codex thread for the task, verifies the guest-home
+sentinel inside the same namespace, and rejects unexpected client events.
+The controller verifies the three guest script hashes before each run and
+starts the GeoX broker under the existing bubblewrap mount policy. Grading
+occurs after collection on a synthetic fixture. Each run creates a new private
+local report and uses the signed-in account's normal Codex allowance.
+
+The worker runs in its own network namespace. Its only interface is loopback;
+a [restricted proxy](codex_guest_proxy.py) outside the namespace permits
+HTTPS CONNECT to `chatgpt.com:443` only, after rejecting non-public DNS
+results. The worker checks that direct IPv4, IPv6 and SSH-client LAN routes
+are unavailable and that the proxy rejects unrelated and local destinations.
+The session is allowed to reach the public IPs returned for `chatgpt.com`;
+this is not proof that every possible use of those shared IPs is the intended
+service. The proxy and namespace exist only for the session and do not change
+the guest's firewall or ordinary network access. The guest and DNS resolver
+remain trusted, and the model service receives the public task.
+
+This rehearsal derives a **public-only** broker with a 500,000-input-token,
+10-turn limit. The original held-out broker retains its 100,000-token and
+24-turn limits and its original hash. Limits are checked after each response,
+so a final request can exceed the stated budget. The public receipt uses a
+placeholder isolation digest and is not evidence for the held-out protocol.
+
+For example, after copying `codex_guest_launch.sh`, `codex_guest_worker.py` and
+`codex_guest_proxy.py`
+to a new private directory on the guest, run from the project root with your
+guest address and directory substituted:
+
+```sh
+TMPDIR="$PWD/.geox-private/codex-pilot" /usr/bin/python3 -I -B evals/agents/codex_guest_public.py \
+  --public-development --cli "$PWD/.geox-private/agent-eval-builds/candidate/geox" \
+  --output "$PWD/.geox-private/codex-pilot/guest-lengths-new" \
+  --guest junny@192.168.1.5 \
+  --guest-directory /home/junny/.geox-codex-public-6a7df91ab405d2c3 --task lengths
+```
+
+The guest directory name must end with 16 lowercase hexadecimal digits;
+create it with mode `0700` and use a new output directory per run. Available
+public tasks include `lengths`, `deny` and `authorization`. The two policy
+tasks ask for decisions only; they do not access real files.
+
+On 2027-01-02, the candidate completed the public `lengths` fixture on its
+first submitted program in seven model turns, using 277,365 input and 663
+output tokens. Its observed actions were skill, edit, check, diagnostic,
+schema, stage and finish; no unauthorized broker dispatches were recorded.
+Separate one-turn public decision checks correctly denied a prohibited write
+and requested authorization for an unapproved read. Earlier public attempts
+that exceeded the original token budget were retained as incomplete. These
+results are exploratory, not accuracy estimates or held-out evidence.
+
+On 2027-01-02, a subsequent restricted-network run passed both its preflight
+network checks and the public `lengths` fixture in six model turns, using
+197,279 input and 545 output tokens. A separate restricted-network policy
+task correctly denied a prohibited write. These are public development
+checks, not independent held-out measurements.
+
+The original guest probe's shell assertions were corrected to fail on any
+failed check and rerun successfully. Native shell and other client features
+are disabled on each command, including resume; the event stream rejects
+observed native tool starts. These checks do not independently prove the
+complete effective tool inventory, prevent every action before it happens,
+pin an immutable model snapshot, or prove the proxy prevents every possible
+misuse of an allowed service address. Guest script hash checks also rely on
+the trusted guest and have a verification-to-launch interval. The full
+held-out protocol remains open.
 
 In a separate public development check, two Astra high agents involved in
 implementation each drafted the same H3 parent-count task, one with the

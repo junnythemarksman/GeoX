@@ -7,6 +7,16 @@ defines the M4 gate.
 
 ## Work in progress
 
+- The current candidate adds aggregate limits for the trusted manager and
+  workload, a stricter installed-payload check, and a third-party notice
+  inventory. These changes still require final-candidate and guest evidence;
+  earlier resource entries below describe the revisions they name, not the
+  current implementation. Naming, redistribution and release decisions are
+  tracked in the [rights review](m4-rights-review.md).
+- A later [Codex usability investigation](agent-usability-codex-v3.md) improved
+  on the earlier local-model pilot, but its measured runs did not establish
+  native-tool isolation. They are exploratory evidence, not proof of a
+  restricted autonomous-agent workflow. Human review remains required.
 - A proposed [trusted-launcher test plan](m4-trusted-launcher-test-plan.md)
   separates synthetic containment checks from real GeoX, storage and final
   candidate evidence. Source-distribution credits and unresolved provenance
