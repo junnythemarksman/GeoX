@@ -72,6 +72,8 @@ defines the M4 gate.
   export. The static parity tests cover all 47 checked-in GeoX programs.
   Preparation, upstream data checks, GeoParquet export, spatial edge suites
   and release-wide incremental parity remain outside the selection matrix.
+  The bounded preview scope is accepted in the [parity decision](m4-incremental-parity.md);
+  release verification still requires the complete CI jobs.
 - The [compressed-input and preview limit checks](m4-adversarial-review.md#compressed-input-and-preview-limits)
   exercise real workers with small Parquet inputs that expand to larger
   outputs, including the exact 64 MiB publication boundary. Sampled RSS
@@ -84,12 +86,14 @@ defines the M4 gate.
   recorded 0/7 with sampled executable cases withheld from prompts; decision
   labels were public. It shared the evaluator's host without enforced
   filesystem or network isolation. Independently isolated trials and broader
-  comparisons remain open. The [two-machine Ubuntu plan](../evals/agents/ubuntu-isolated-trial.md)
-  describes the proposed next trial; it is not evidence that it has run.
+  comparisons remain limited. Two subsequent guest trials each scored 0/7;
+  the [agent evaluation reassessment](m4-agent-evaluation.md) records their
+  scope, evidence and isolation limitations.
 - [Incremental static checks](../spec/incremental.md) provide a bounded,
   process-local Rust API with parity fixtures. The affected-test runner
   compares the selected cases with clean runs. The CLI remains uncached;
-  broader test selection and release-wide parity remain open.
+  broader test selection and release-wide parity are outside the accepted
+  preview scope.
 - The [Linux installation workflow](install-linux.md) builds matching CLI and
   worker binaries into a new fixed prefix. Local smoke tests check the
   installed skill text and version pins, offline H3 docs, CSV and Parquet
@@ -99,7 +103,9 @@ defines the M4 gate.
   Five first answers and all seven final answers passed in scripted controls.
   Two exploratory one-task model pilots separately produced a syntax rejection
   and a successful clarification. The local full-corpus pilot is described
-  above; independently isolated and comparative evaluations remain open.
+  above. The later guest trial results and the human-reviewed preview decision
+  are recorded in the [reassessment](m4-agent-evaluation.md); broader
+  comparative evaluation remains future work.
 - A [security and privacy review](m4-security-review.md) records the local
   trust boundaries. Further [denial, privacy and resource checks](m4-adversarial-review.md)
   removed error text from worker failure replies and fixed failure to handle
@@ -146,9 +152,11 @@ Preview approval requires evidence for each item below.
   x86-64 is accepted for the tested revision as described above; release
   candidate and additional advertised-profile evidence remain conditional.
 - Incremental checks and affected tests that agree with clean runs, including
-  invalidation and failure cases.
+  invalidation and failure cases. Accepted for the [bounded preview scope](m4-incremental-parity.md);
+  full release checks remain required.
 - A versioned evaluation corpus, held-out expected results and raw
-  measurements from actual trials.
+  measurements from actual trials. Accepted for the experimental,
+  human-reviewed scope in the [agent evaluation reassessment](m4-agent-evaluation.md).
 - Threat-model, privacy and denied-capability reviews, including red-team
   inputs within the supported scope.
 - Ownership, name, namespace, dependency, data and public-history checks.

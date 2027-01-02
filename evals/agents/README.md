@@ -8,8 +8,9 @@ Those reports predate the separate `corpus_version` field.
 The [local pilot](#local-one-shot-pilot) covers all seven tasks; sampled
 executable fixture instances were withheld from the prompts. Decision labels
 are public. This same-host pilot did not meet the independently isolated
-trial procedure below. Independent host isolation, repetitions and comparisons
-across models remain open.
+trial procedure below. Two later Ubuntu guest trials and their isolation
+limitations are recorded in the [M4 reassessment](../../docs/m4-agent-evaluation.md).
+Broader repetitions and comparisons across models remain future work.
 
 For a two-machine trial using an Ubuntu Hyper-V guest and a local Ollama
 model, follow the [isolated trial plan](ubuntu-isolated-trial.md). It specifies

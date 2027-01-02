@@ -19,6 +19,13 @@ available; fresh Ubuntu 24.04 x86-64 installation evidence is accepted for
 the [tested revision](docs/m4-clean-host.md#installation-reassessment).
 The eventual release candidate still needs its own evidence review.
 
+The bundled agent skill is experimental. Treat generated GeoX programs as
+drafts: review their assumptions, data bindings and requested access, run
+`geox check`, inspect `geox plan`, and validate results against independent
+fixtures before authorizing real-data use. A successful check does not prove
+that a program answers the intended question. Two limited held-out trials
+scored 0/7; see the [agent evaluation reassessment](docs/m4-agent-evaluation.md).
+
 GeoX is a working name that has not been cleared. The language, types and commands can change. The project is licensed under [Apache-2.0](LICENSE); third-party dependency, data and distribution rights remain under review.
 
 ## Real-data examples

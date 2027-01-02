@@ -4,6 +4,11 @@ Build the CLI and worker together in a new, fixed directory. This workflow
 is for trusted local testing. Redistribution, licensing and a public release
 are pending review.
 
+The bundled agent skill is experimental. Review generated programs, data
+bindings and requested access; use `geox check` and inspect `geox plan`, then
+validate results against independent fixtures before authorizing real-data
+use. Static checks do not prove that a program answers the intended question.
+
 ## Prepare once with network access
 
 From a trusted source checkout on Ubuntu 24.04 x86-64, use rustup, a C linker,

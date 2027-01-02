@@ -787,8 +787,8 @@ local evidence from the remaining release, fresh-machine and owner decisions.
 The preview gate remains open.
 
 - [ ] Ship installed skill, searchable reference, predictable errors, versioned docs.
-- [ ] Implement and prove incremental check/test parity against clean runs.
-- [ ] Build agent evaluation corpus with hidden expected results and raw measurements.
+- [x] Implement and prove incremental check/test parity against clean runs for the [bounded preview scope](docs/m4-incremental-parity.md); full release verification remains required.
+- [x] Build agent evaluation corpus with hidden expected results and raw measurements. Accepted for the human-reviewed experimental preview scope; see the [reassessment](docs/m4-agent-evaluation.md) for results and isolation limitations.
 - [ ] Run packaging smoke tests on supported OS/CPU.
 - [ ] Threat-model review, privacy review, red-team input and denied-capability cases.
 - [ ] Name/namespace/license/data ownership checks; public history secret scan.

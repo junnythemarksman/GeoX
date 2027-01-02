@@ -1,5 +1,8 @@
 # Incremental checks and affected tests
 
+The accepted M4 preview boundary and its release-verification requirements
+are recorded in the [parity scope decision](../docs/m4-incremental-parity.md).
+
 ## Static checks
 
 Rust callers can keep one `geox::incremental::Session` per project and trust
